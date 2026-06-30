@@ -52,6 +52,7 @@ Additional rules:
 ```bash
 uv sync                              # install deps
 uv run discord-bot                   # run entry point
+uv run discord-bot-migrate           # apply Alembic migrations (DATABASE_URL)
 uv run pre-commit install            # install local quality hooks
 uv run pre-commit run --all-files    # run full local gate
 uv run ruff check .                  # lint

@@ -20,6 +20,9 @@ uv sync
 cp .env.example .env
 # Edit .env with your local values (see Secrets policy below)
 
+# Apply persistence migrations (requires Postgres and DATABASE_URL in .env)
+uv run discord-bot-migrate
+
 # Run the skeleton entry point
 uv run discord-bot
 
@@ -37,6 +40,8 @@ The current entry point prints a skeleton message and exits — live Discord int
 | Task | Command |
 | ---- | ------- |
 | Run bot | `uv run discord-bot` or `uv run python -m discord_bot` |
+| Apply DB migrations | `uv run discord-bot-migrate` (uses `DATABASE_URL`) |
+| Create migration revision | `uv run alembic -c src/discord_bot/adapters/persistence/alembic.ini revision -m "description"` |
 | Lint | `uv run ruff check .` |
 | Format | `uv run ruff format .` |
 | Type-check | `uv run mypy` |

@@ -1,9 +1,15 @@
 """Domain entities, value objects, and ports (interfaces)."""
 
 from discord_bot.domain.models import (
+    ActiveEvaluable,
     AgentResult,
     AssistanceMode,
     ChannelMetadata,
+    ConfigStoreField,
+    ConfigStoreFieldAvailable,
+    ConfigStoreFieldResult,
+    ConfigStoreFieldUnavailable,
+    ConfigStoreFieldValue,
     CrisisLevel,
     DiscordSurface,
     GuildId,
@@ -11,6 +17,7 @@ from discord_bot.domain.models import (
     OriginVisibility,
     ParticipantRole,
     Resolved,
+    SourceVersion,
     SpecialistReply,
     StmSnapshot,
     SubjectId,
@@ -22,9 +29,15 @@ from discord_bot.domain.models import (
 )
 
 __all__ = [
+    "ActiveEvaluable",
     "AgentResult",
     "AssistanceMode",
     "ChannelMetadata",
+    "ConfigStoreField",
+    "ConfigStoreFieldAvailable",
+    "ConfigStoreFieldResult",
+    "ConfigStoreFieldUnavailable",
+    "ConfigStoreFieldValue",
     "CrisisLevel",
     "DiscordSurface",
     "GuildId",
@@ -32,6 +45,7 @@ __all__ = [
     "OriginVisibility",
     "ParticipantRole",
     "Resolved",
+    "SourceVersion",
     "SpecialistReply",
     "StmSnapshot",
     "SubjectId",

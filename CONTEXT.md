@@ -207,8 +207,24 @@ The non-canonical embedding layer behind `VectorStore`. Swappable adapter; must 
 _Avoid_: second knowledge base
 
 **Config Store**:
-Official course dates, rules, modality, active evaluables. Written only by A6 config pipeline; read by A3, A4, `OutputPolicy`.
+Official course dates, rules, modality, active evaluables. Written only by A6 config pipeline; read by A3, A4, `OutputPolicy`. Exposed via per-field reads keyed by `config_store_field`.
 _Avoid_: settings, admin config
+
+**config_store_field**:
+One published Config Store category: `dates`, `rules`, `modality`, or `active_evaluables`. Each field is read independently with its own value and `source_version`.
+_Avoid_: config key, setting name, config_field
+
+**active_evaluable**:
+A published evaluable in Config Store `active_evaluables`: a `label` plus `assistance_mode_floor` for `OutputPolicy`.
+_Avoid_: assignment, homework item
+
+**source_version**:
+Opaque identifier for the published revision of one `config_store_field` in one `subject_id`. Returned on every available read; assigned on write.
+_Avoid_: updated_at, row id
+
+**config_store_field_unavailable**:
+Read result when no row exists for the requested `(subject_id, config_store_field)`. Distinct from an available empty value (e.g. zero active evaluables).
+_Avoid_: not found, missing config
 
 **Crisis case**:
 A restricted audited record keyed by `user_id + subject_id`, separate from learning memory and feedback. Pauses pro-active follow-up while active.
@@ -227,3 +243,13 @@ _Avoid_: gpt-4, claude-3 (as literals in application code)
 **LITELLM_EMBEDDING_MODEL**:
 Env alias for the embedding model used on `kb_chunk` ingest and A2 query embedding. Separate from chat model aliases.
 _Avoid_: hard-coded embedding model IDs in application code
+
+## Persistence
+
+**persistence_migrations**:
+Alembic revisions under `adapters/persistence/alembic/versions/`. Apply with `uv run discord-bot-migrate` (reads `DATABASE_URL`) or `upgrade_to_head(database_url)` from `adapters/persistence/migrations.py`. Integration tests call the same helper via `tests/helpers/config_store_seed.py`.
+_Avoid_: repo-root alembic.ini, migrations in domain/application
+
+**DATABASE_URL**:
+SQLAlchemy connection string for Postgres (`postgresql+psycopg://…`). Required for `discord-bot-migrate` and persistence integration tests against a real database; throwaway SQLite URLs are fine in isolated tests.
+_Avoid_: hard-coded DSNs in adapter code

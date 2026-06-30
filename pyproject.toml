@@ -18,6 +18,7 @@ dependencies = [
 
 [project.scripts]
 discord-bot = "discord_bot.main:main"
+discord-bot-migrate = "discord_bot.adapters.persistence.migrations:main"
 
 [dependency-groups]
 dev = [

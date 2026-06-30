@@ -10,6 +10,14 @@ from typing import NewType
 SubjectId = NewType("SubjectId", str)
 UserId = NewType("UserId", str)
 GuildId = NewType("GuildId", str)
+SourceVersion = NewType("SourceVersion", str)
+
+
+class ConfigStoreField(StrEnum):
+    DATES = "dates"
+    RULES = "rules"
+    MODALITY = "modality"
+    ACTIVE_EVALUABLES = "active_evaluables"
 
 
 class OriginVisibility(StrEnum):
@@ -43,6 +51,33 @@ class ParticipantRole(StrEnum):
     TEACHER = "teacher"
     ASSISTANT = "assistant"
     UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveEvaluable:
+    """Published evaluable with the minimum assistance strictness for OutputPolicy."""
+
+    label: str
+    assistance_mode_floor: AssistanceMode
+
+
+ConfigStoreFieldValue = str | tuple[ActiveEvaluable, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigStoreFieldAvailable:
+    """Published value for a Config Store field."""
+
+    value: ConfigStoreFieldValue
+    source_version: SourceVersion
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigStoreFieldUnavailable:
+    """No row exists for the requested subject and Config Store field."""
+
+
+ConfigStoreFieldResult = ConfigStoreFieldAvailable | ConfigStoreFieldUnavailable
 
 
 @dataclass(frozen=True, slots=True)

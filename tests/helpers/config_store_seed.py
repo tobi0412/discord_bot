@@ -1,0 +1,42 @@
+"""Test helpers for persistence-backed Config Store."""
+
+from __future__ import annotations
+
+from sqlalchemy.orm import Session
+
+from discord_bot.adapters.persistence.config_store_row_mapping import (
+    map_config_store_value_to_row_text,
+)
+from discord_bot.adapters.persistence.migrations import upgrade_to_head
+from discord_bot.adapters.persistence.models import ConfigStoreFieldRow
+from discord_bot.domain.models import (
+    ConfigStoreField,
+    ConfigStoreFieldValue,
+    SourceVersion,
+    SubjectId,
+)
+
+
+def upgrade_config_store_to_head(database_url: str) -> None:
+    """Apply all Config Store Alembic migrations to the database at database_url."""
+    upgrade_to_head(database_url)
+
+
+def seed_config_store_field(
+    session: Session,
+    *,
+    subject_id: SubjectId,
+    field: ConfigStoreField,
+    value: ConfigStoreFieldValue,
+    source_version: SourceVersion,
+) -> None:
+    """Insert or replace a Config Store field row for integration tests."""
+    session.merge(
+        ConfigStoreFieldRow(
+            subject_id=str(subject_id),
+            field_key=field.value,
+            value_text=map_config_store_value_to_row_text(field, value),
+            source_version=str(source_version),
+        )
+    )
+    session.commit()
