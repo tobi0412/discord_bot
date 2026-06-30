@@ -15,20 +15,20 @@ _Avoid_: user-only keys for learning memory
 ## Routing
 
 **guild_id**:
-Discord lookup input for `SubjectRouter`. Maps to exactly one `subject_id` for in-guild turns (channels, threads, guild slash commands).
-_Avoid_: using guild_id as a store partition key
+Discord lookup input for `SubjectRouter`. Maps to exactly one `subject_id` for in-guild turns (channels, threads, guild slash commands). When `guild_id` is present, DM-only inputs (`bound_subject_id`, `switched_subject_id`) are ignored.
+_Avoid_: using guild_id as a store partition key, mixing DM binding into in-guild resolution
 
 **dm_subject_binding**:
-The `subject_id` in effect for a DM turn when no guild is present. Resolved by open STM session, then explicit subject-switch command, then disambiguation prompt.
-_Avoid_: last_guild, implicit guess from message text
+The `subject_id` in effect for a DM turn when no guild is present. Resolved by valid `switched_subject_id` on the same turn, then valid `bound_subject_id` from open STM, then single-candidate silent resolve or disambiguation prompt. A binding not in the student's current eligible subjects is ignored and resolution falls through to the next step.
+_Avoid_: last_guild, implicit guess from message text, trusting stale bindings
 
 **dm_subject_candidates**:
-Subjects offered in a DM disambiguation prompt. Mutual guilds with the bot, mapped via `subject_registry`, filtered to rows where the user has `student_role_id`.
-_Avoid_: all mutual guilds, enrollment table
+Subjects a student may choose among in a DM disambiguation prompt. Mutual guilds with the bot, mapped via `subject_registry`, filtered to rows where the user has `student_role_id`. When exactly one candidate remains after binding/switch checks, `SubjectRouter` resolves silently; prompting applies only when zero or multiple candidates remain. Candidate lists are returned in stable sorted order by `subject_id`.
+_Avoid_: all mutual guilds, enrollment table, prompting when only one candidate, non-deterministic list order
 
 **subject_switch**:
-Student slash command that sets or changes `dm_subject_binding`. Does not replace `SubjectRouter`; it writes the binding STM uses on the next DM turn.
-_Avoid_: /materia (literal command name until registered in Discord)
+Student slash command that sets or changes `dm_subject_binding`. Does not replace `SubjectRouter`; it writes the binding STM uses on later DM turns. On the turn the command runs, a valid `switched_subject_id` takes precedence over an existing `bound_subject_id`; an ineligible target is ignored and resolution falls through.
+_Avoid_: /materia (literal command name until registered in Discord), trusting ineligible switch targets
 
 **subject_registry**:
 Bootstrap persistence mapping each `subject_id` to `guild_id`, fixed Discord surface channel IDs (public, material, digest, crisis), authorized role IDs (`student_role_id`, `teacher_role_id`, `assistant_role_id`), and per-subject schedule fields (`course_timezone`, `quiet_hours_start`, `quiet_hours_end`, digest day/hour). Ops-owned at course onboarding; not written by A6 Config pipeline.

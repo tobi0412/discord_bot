@@ -94,4 +94,26 @@ class SpecialistReply:
     requested_assistance_mode: AssistanceMode | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Resolved:
+    """DM or in-guild routing resolved to exactly one subject."""
+
+    subject_id: SubjectId
+
+
+@dataclass(frozen=True, slots=True)
+class NeedsDisambiguation:
+    """DM routing could not pick one subject; caller must prompt or handle empty eligibility."""
+
+    eligible_subjects: tuple[SubjectId, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class UnknownGuild:
+    """In-guild turn referenced a guild absent from the subject registry."""
+
+
+SubjectResolution = Resolved | NeedsDisambiguation | UnknownGuild
+
+
 AgentResult = SpecialistReply
