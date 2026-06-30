@@ -6,8 +6,8 @@ import sys
 
 
 def main() -> None:
-    """Minimal Phase 1 entry point — proves package layout without live Discord."""
-    print("discord-bot skeleton ready (Phase 1)")
+    """Minimal entry point — proves package layout without live Discord."""
+    print("discord-bot skeleton ready")
     print("Package layout: domain / application / adapters / infrastructure")
 
 

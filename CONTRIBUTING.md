@@ -14,7 +14,7 @@ Use short, descriptive prefixes:
 | `refactor/` | Behavior-preserving restructuring |
 | `test/` | Test additions or fixes |
 
-Examples: `feat/a3-config-query`, `fix/output-policy-leak`, `docs/phase-2-entrypoints`.
+Examples: `feat/a3-config-query`, `fix/output-policy-leak`, `docs/update-readme`.
 
 ## Pull requests
 
@@ -69,7 +69,7 @@ When your PR touches **safety, privacy, routing, memory, Discord output, feedbac
 
 ## Issue tracker
 
-[GitHub Issues](https://github.com/lgonzalezrouco/discord_bot/issues) — file bugs and feature work as vertical-slice issues when possible. See [`TODO.md`](TODO.md) Phase 5 for suggested first slices.
+[GitHub Issues](https://github.com/lgonzalezrouco/discord_bot/issues) — file bugs and feature work as vertical-slice issues when possible. See the open milestone for the current set of slices.
 
 Suggested labels: `infrastructure`, `agent`, `adapter`, `safety`, `good-first-issue`.
 

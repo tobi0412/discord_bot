@@ -10,7 +10,7 @@ Read these files in order:
 2. `agents.md` - concise contracts for the six logical agents.
 3. `critical-flows.md` - request lifecycle, safety, privacy, follow-up, feedback, and teacher updates.
 
-Setup and stack choices (Phase 0): `adr/0000-team-sync.md`.
+Setup and stack choices: `adr/0000-team-sync.md`.
 
 Optional: `task.md` is a compressed English version of the original exam statement. It should not be necessary for implementation context; the files above already encode the decisions to follow.
 

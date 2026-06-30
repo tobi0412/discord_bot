@@ -1,4 +1,4 @@
-"""Smoke tests for Phase 1 package layout."""
+"""Smoke tests for package layout."""
 
 import pytest
 

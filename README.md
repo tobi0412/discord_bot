@@ -8,7 +8,7 @@ Discord-based multi-agent assistant for university courses. One bot identity and
 
 - **Python 3.12+**
 - **[uv](https://docs.astral.sh/uv/)** — package manager (lockfile: `uv.lock`)
-- **Optional:** Docker or a local Postgres instance for persistence work (not required for the Phase 1 skeleton)
+- **Optional:** Docker or a local Postgres instance for persistence work (not required for the current skeleton)
 
 ## Quickstart
 
@@ -30,7 +30,7 @@ uv run pytest
 uv run pre-commit install
 ```
 
-The current entry point prints a skeleton message and exits — live Discord integration arrives in later phases.
+The current entry point prints a skeleton message and exits — live Discord integration arrives later.
 
 ## Commands
 
@@ -47,7 +47,7 @@ The current entry point prints a skeleton message and exits — live Discord int
 
 ## Quality gates
 
-Local pre-commit hooks mirror the [CI workflow](.github/workflows/ci.yml): Ruff check, Ruff format check, mypy, and unit tests (`pytest -m "not integration"`). Integration tests that need Discord tokens or live services are excluded until Phase 6.
+Local pre-commit hooks mirror the [CI workflow](.github/workflows/ci.yml): Ruff check, Ruff format check, mypy, and unit tests (`pytest -m "not integration"`). Integration tests that need Discord tokens or live services are excluded until live Discord integration is in place.
 
 After the repository is on GitHub and CI has run at least once, a maintainer with admin access should enable branch protection on the default branch and require the **CI** workflow (job: _Lint, type-check, unit tests_) to pass before merge.
 
@@ -75,7 +75,7 @@ Full folder rules and dependency constraints: [`docs/adr/0001-hexagonal-layout.m
 - Shared development credentials (Discord bot token, shared Postgres, LLM keys) are provisioned by the team through a **secure channel** — not in the repository or public chat.
 - `.env.example` documents required variables; it must not contain live secrets.
 
-### GitHub Actions secrets (Phase 6)
+### GitHub Actions secrets
 
 Do not add live credentials until the dev Discord server and shared services exist. When CI integration tests are enabled, maintainers add these as repository secrets (Settings → Secrets and variables → Actions):
 
@@ -104,5 +104,4 @@ Optional: `LITELLM_MODEL_DEFAULT`, `LITELLM_MODEL_REVIEW`, `ANTHROPIC_API_KEY` i
 | Agent / contributor guide | [`AGENTS.md`](AGENTS.md) |
 | Architecture ADR | [`docs/adr/0001-hexagonal-layout.md`](docs/adr/0001-hexagonal-layout.md) |
 | Stack ADR | [`docs/adr/0000-team-sync.md`](docs/adr/0000-team-sync.md) |
-| Setup checklist | [`TODO.md`](TODO.md) |
 | Issue tracker | [GitHub Issues](https://github.com/lgonzalezrouco/discord_bot/issues) |

@@ -1,4 +1,4 @@
-# ADR-0000: Phase 0 stack defaults
+# ADR-0000: Stack defaults
 
 **Status:** Accepted  
 **Date:** 2026-06-29  
@@ -6,7 +6,7 @@
 
 ## Context
 
-Before Phase 1 (project skeleton), the team agreed on database, ORM, Discord SDK, LLM integration, and issue tracking. The architecture in `docs/architecture.md` requires multi-tenant `subject_id` isolation, versioned stores, crisis audit, and fail-closed safety paths.
+Before scaffolding the project skeleton, the team agreed on database, ORM, Discord SDK, LLM integration, and issue tracking. The architecture in `docs/architecture.md` requires multi-tenant `subject_id` isolation, versioned stores, crisis audit, and fail-closed safety paths.
 
 ## Decision
 
@@ -15,18 +15,18 @@ Before Phase 1 (project skeleton), the team agreed on database, ORM, Discord SDK
 - **Choice:** PostgreSQL
 - **Rationale:** `subject_id` store partitioning, `user_id + subject_id` memory isolation, versioned KB/Config, crisis audit records, and future concurrency.
 - **Local dev:** Postgres via Docker or a shared dev instance. SQLite is acceptable only for isolated throwaway tests — not the shared project default.
-- **Connection:** `DATABASE_URL` (documented in Phase 1 `.env.example`)
+- **Connection:** `DATABASE_URL` (documented in `.env.example`)
 
 ### ORM & migrations
 
 - **Choice:** SQLAlchemy 2.x + Alembic
 - **Rationale:** Hexagonal layout — domain/application depend on ports; `adapters/persistence/` owns SQLAlchemy models and migration scripts.
-- **Driver:** `asyncpg` or `psycopg` (pinned in Phase 1 `pyproject.toml`)
+- **Driver:** `asyncpg` or `psycopg` (pinned in `pyproject.toml`)
 
 ### Discord
 
 - **Choice:** `discord.py`
-- **Version:** Pin exact version in Phase 1 `pyproject.toml`
+- **Version:** Pin exact version in `pyproject.toml`
 
 ### LLM (LiteLLM)
 
@@ -44,7 +44,7 @@ LITELLM_MODEL_REVIEW=openai/gpt-4o
 OPENAI_API_KEY=...
 ```
 
-API keys and Discord tokens live in `.env` locally and are never committed. Provision when you need live integration (LLM in development; Discord token in Phase 6).
+API keys and Discord tokens live in `.env` locally and are never committed. Provision when you need live integration (LLM in development; Discord token when live integration testing begins).
 
 ### Issue tracker
 
@@ -64,7 +64,7 @@ API keys and Discord tokens live in `.env` locally and are never committed. Prov
 
 **Positive**
 
-- Phase 1 can pin dependencies and scaffold persistence without reopening stack questions.
+- The project skeleton can pin dependencies and scaffold persistence without reopening stack questions.
 - Hexagonal boundaries stay clean: ports in domain/application, SQLAlchemy and `discord.py` in adapters.
 - LiteLLM aliases allow swapping providers without touching agent logic.
 

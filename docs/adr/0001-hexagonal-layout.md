@@ -6,7 +6,7 @@
 
 ## Context
 
-Phase 0 locked the stack ([`0000-team-sync.md`](0000-team-sync.md)). Product boundaries live in [`docs/README.md`](../README.md), [`docs/architecture.md`](../architecture.md), [`docs/agents.md`](../agents.md), and [`docs/critical-flows.md`](../critical-flows.md).
+The stack defaults are locked in [`0000-team-sync.md`](0000-team-sync.md). Product boundaries live in [`docs/README.md`](../README.md), [`docs/architecture.md`](../architecture.md), [`docs/agents.md`](../agents.md), and [`docs/critical-flows.md`](../critical-flows.md).
 
 The implementation must keep domain logic independent of Discord, Postgres, and LLM providers. Five developers will work in parallel on vertical slices; a single folder convention reduces coupling and review friction.
 
