@@ -124,10 +124,10 @@ Stack defaults **confirmed** — see [`docs/adr/0000-team-sync.md`](docs/adr/000
 ### GitHub repository setup (optional)
 
 - [x] Create the GitHub remote and push the default branch (e.g. `main`)
-- [ ] Confirm CI workflow runs green on the first push (uses `actions/checkout@v7`, `astral-sh/setup-uv@v8.1.0` per current docs)
+- [x] Confirm CI workflow runs green on the first push (uses `actions/checkout@v7`, `astral-sh/setup-uv@v8.1.0` per current docs)
 - [x] Add the GitHub Issues URL to [`README.md`](README.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md)
-- [ ] Enable branch protection on the default branch — require the **CI** status check before merge (see [`CONTRIBUTING.md`](CONTRIBUTING.md))
-- [ ] Set repository description, topics, and default branch name if the team uses conventions beyond `main`
+- [x] Enable branch protection on the default branch — require the **CI** status check before merge (see [`CONTRIBUTING.md`](CONTRIBUTING.md))
+- [x] Set repository description, topics, and default branch name if the team uses conventions beyond `main`
 - [ ] Configure collaborator access and (optional) team code-review assignment rules
 - [x] Add repository secrets placeholder list in team docs — live tokens wait until Phase 6 (`DISCORD_TOKEN`, shared Postgres, LLM keys)
 
@@ -178,7 +178,7 @@ Do **not** split purely by agent (6 agents + heavy infrastructure, 5 people). Pr
 
 ### Issue tracker setup
 
-- [ ] Create GitHub labels (or Linear equivalent): `infrastructure`, `agent`, `adapter`, `safety`, `good-first-issue`
+- [x] Create GitHub labels (or Linear equivalent): `infrastructure`, `agent`, `adapter`, `safety`, `good-first-issue`
 - [ ] Run `/to-issues` on architecture docs or paste slices above into issues
 - [ ] Assign owners when filing issues
 - [ ] Milestone: "MVP — one subject, one public channel, one DM flow"
