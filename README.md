@@ -75,6 +75,19 @@ Full folder rules and dependency constraints: [`docs/adr/0001-hexagonal-layout.m
 - Shared development credentials (Discord bot token, shared Postgres, LLM keys) are provisioned by the team through a **secure channel** — not in the repository or public chat.
 - `.env.example` documents required variables; it must not contain live secrets.
 
+### GitHub Actions secrets (Phase 6)
+
+Do not add live credentials until the dev Discord server and shared services exist. When CI integration tests are enabled, maintainers add these as repository secrets (Settings → Secrets and variables → Actions):
+
+| Secret | Purpose |
+| ------ | ------- |
+| `DISCORD_TOKEN` | Bot token for integration tests against the dev guild |
+| `DISCORD_GUILD_ID` | Dev/test guild ID |
+| `DATABASE_URL` | Shared or ephemeral Postgres for integration tests |
+| `OPENAI_API_KEY` | LiteLLM provider key (or the key for your configured provider) |
+
+Optional: `LITELLM_MODEL_DEFAULT`, `LITELLM_MODEL_REVIEW`, `ANTHROPIC_API_KEY` if the team uses them in CI.
+
 ## Contributing
 
 - Use small, vertical-slice PRs; name branches like `feat/a3-config-query` or `fix/output-policy-leak`.
@@ -91,4 +104,4 @@ Full folder rules and dependency constraints: [`docs/adr/0001-hexagonal-layout.m
 | Architecture ADR | [`docs/adr/0001-hexagonal-layout.md`](docs/adr/0001-hexagonal-layout.md) |
 | Stack ADR | [`docs/adr/0000-team-sync.md`](docs/adr/0000-team-sync.md) |
 | Setup checklist | [`TODO.md`](TODO.md) |
-| Issue tracker | _TODO: add GitHub Issues URL once remote is configured_ |
+| Issue tracker | [GitHub Issues](https://github.com/lgonzalezrouco/discord_bot/issues) |

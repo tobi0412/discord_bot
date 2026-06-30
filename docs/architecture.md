@@ -1,0 +1,82 @@
+# Architecture
+
+## Core Decision
+
+Use one Discord bot and six logical agents parameterized by `subject_id`.
+
+Do not clone agents per course. Add a course by registering a Discord guild, roles, channels, and isolated store partitions. The same agent contracts run against the resolved subject context.
+
+The implementation should stay stack- and provider-agnostic. Model calls, Discord SDK calls, persistence, scheduling, and indexing should sit behind adapters.
+
+## Discord Model
+
+Tenant model: one Discord guild per subject.
+
+Surfaces:
+
+- Student public channel: explicit mentions or slash commands; output is public.
+- Student DM: private tutoring, code-sensitive help, quizzes, follow-up.
+- Teacher material channel: authorized teachers/assistants run `/incorporar-material`, `@bot incorporar`, or `/actualizar-catedra`.
+- Teacher digest channel: aggregated voluntary feedback from A5.
+- Teacher crisis channel: private channel where the bot creates or updates one thread per active crisis case.
+
+Threads inherit parent visibility. Any channel readable by more than student+bot is `public`, even if role-restricted.
+
+## Deterministic Infrastructure
+
+These are not agents:
+
+- `AuthRoleCheck`: validates role and access before agent execution.
+- `SubjectRouter`: resolves `guild_id -> subject_id`; in ambiguous DM, asks for the subject before specialist work.
+- `InputExtractor`: extracts code only from the current directed message, either fenced code block or textual attachment.
+- `SafetyClassifier`: assigns `crisis_level` before normal routing; also used by A2/A5 as a second barrier.
+- `MemoryStore`: owns STM, LTM, preferences, retention, and visibility labels.
+- `OutputPolicy`: assigns `assistance_mode`, blocks over-help, and prevents privacy leaks.
+- `Scheduler`: evaluates A4 opportunities 2-5 days after session close.
+- `CrisisCaseStore`: stores crisis state and audit data, separate from learning memory.
+- `CrisisEscalationProtocol`: creates/updates private teacher crisis threads.
+- `OutboundDispatcher`: the only component that writes to Discord and records delivery failures.
+
+If `OutputPolicy`, `SafetyClassifier`, or `OutboundDispatcher` cannot run, fail closed: do not publish a substantive answer.
+
+## Stores
+
+All stores are partitioned by `subject_id` unless stated otherwise.
+
+- KB Store: pedagogical material, versioned and cited; written by A6 content pipeline, read by A2.
+- Config Store: official dates, rules, modality, active evaluables; written only by A6 config pipeline, read by A3, A4, and `OutputPolicy`.
+- Memory Store: STM, LTM, preferences; partitioned by `user_id + subject_id`.
+- Feedback Store: voluntary feedback and digests by subject; not inferred from quizzes or activity.
+- Crisis Case Store: active/closed crisis cases by `user_id + subject_id`; restricted purpose and access.
+
+Do not persist raw code or conversations by default. Store minimal learning facts only. Crisis packages are the exception.
+
+## Teacher Knowledge Updates
+
+There are two teacher ingestion paths:
+
+- `/incorporar-material` or `@bot incorporar`: always goes to KB Store as content. If it looks administrative, A6 may suggest `/actualizar-catedra`, but must not write Config.
+- `/actualizar-catedra`: writes Config Store after structured validation of dates, rules, modality, and active evaluables.
+
+A3 and `OutputPolicy` consume administrative truth only from Config Store. A2 consumes pedagogical truth from KB Store.
+
+## Memory Model
+
+STM lasts only for the session and stores routing state such as `subject_id`, `active_intent`, `conversation_owner_agent`, `last_turn_at`, and confidence.
+
+LTM lasts for the course plus a configurable retention window unless deleted. It can store topic, open/closed doubt, quiz to revisit, stuck/progress state, follow-up preferences, `dm_contactable`, delivery failures, and `origin_visibility`.
+
+Student controls:
+
+- `/mi-historial`
+- `/borrar-historial`
+- `/restablecer-perfil`
+- `/seguimiento activar`
+- `/seguimiento desactivar`
+- `/activar-dm`
+
+## Privacy Model
+
+Every memory fact has `origin_visibility`.
+
+When responding publicly, MemoryStore must not provide DM-origin details and OutputPolicy must block any DM-origin publication. In DM, the bot may reuse same-subject private context. A public transfer of DM content requires explicit student request, a specific fragment, policy approval, and traceable publication.
