@@ -1,0 +1,94 @@
+# Discord Bot — Multi-Agent Course Assistant
+
+Discord-based multi-agent assistant for university courses. One bot identity and six logical agents support students and teachers across multiple subjects — tutoring, administrative orientation, follow-up, feedback, knowledge curation, and crisis escalation — with deterministic infrastructure handling routing, policy, memory, and Discord writes.
+
+**Product source of truth:** [`docs/README.md`](docs/README.md) (invariants, glossary, read order). See also [`docs/architecture.md`](docs/architecture.md), [`docs/agents.md`](docs/agents.md), and [`docs/critical-flows.md`](docs/critical-flows.md).
+
+## Prerequisites
+
+- **Python 3.12+**
+- **[uv](https://docs.astral.sh/uv/)** — package manager (lockfile: `uv.lock`)
+- **Optional:** Docker or a local Postgres instance for persistence work (not required for the Phase 1 skeleton)
+
+## Quickstart
+
+```bash
+# Install dependencies
+uv sync
+
+# Configure environment
+cp .env.example .env
+# Edit .env with your local values (see Secrets policy below)
+
+# Run the skeleton entry point
+uv run discord-bot
+
+# Run tests
+uv run pytest
+
+# Install pre-commit hooks (recommended)
+uv run pre-commit install
+```
+
+The current entry point prints a skeleton message and exits — live Discord integration arrives in later phases.
+
+## Commands
+
+| Task | Command |
+| ---- | ------- |
+| Run bot | `uv run discord-bot` or `uv run python -m discord_bot` |
+| Lint | `uv run ruff check .` |
+| Format | `uv run ruff format .` |
+| Type-check | `uv run mypy` |
+| Test | `uv run pytest` |
+| Unit tests only | `uv run pytest -m "not integration"` |
+| Install pre-commit | `uv run pre-commit install` |
+| Run all pre-commit hooks | `uv run pre-commit run --all-files` |
+
+## Quality gates
+
+Local pre-commit hooks mirror the [CI workflow](.github/workflows/ci.yml): Ruff check, Ruff format check, mypy, and unit tests (`pytest -m "not integration"`). Integration tests that need Discord tokens or live services are excluded until Phase 6.
+
+After the repository is on GitHub and CI has run at least once, a maintainer with admin access should enable branch protection on the default branch and require the **CI** workflow (job: _Lint, type-check, unit tests_) to pass before merge.
+
+## Project layout
+
+Hexagonal (ports-and-adapters) layout under `src/discord_bot/`:
+
+```text
+src/discord_bot/
+  domain/           # entities, ports (interfaces)
+  application/      # use cases, agents (A1–A6), pipeline
+  adapters/
+    discord/        # inbound events; OutboundDispatcher (only Discord writer)
+    persistence/    # SQLAlchemy, Alembic, store implementations
+    llm/            # LiteLLM adapter
+  infrastructure/   # deterministic ports (SubjectRouter, OutputPolicy, SafetyClassifier, …)
+```
+
+Full folder rules and dependency constraints: [`docs/adr/0001-hexagonal-layout.md`](docs/adr/0001-hexagonal-layout.md). Stack choices: [`docs/adr/0000-team-sync.md`](docs/adr/0000-team-sync.md).
+
+## Secrets policy
+
+- **Never commit `.env`** or real tokens, API keys, or database credentials.
+- Copy [`.env.example`](.env.example) to `.env` locally and fill in values for your environment.
+- Shared development credentials (Discord bot token, shared Postgres, LLM keys) are provisioned by the team through a **secure channel** — not in the repository or public chat.
+- `.env.example` documents required variables; it must not contain live secrets.
+
+## Contributing
+
+- Use small, vertical-slice PRs; name branches like `feat/a3-config-query` or `fix/output-policy-leak`.
+- Call out touched invariants when changing safety, privacy, routing, or Discord output.
+- See [`CONTRIBUTING.md`](CONTRIBUTING.md) for branch naming, review expectations, and checklists.
+- Human and AI contributors: read [`AGENTS.md`](AGENTS.md) before coding.
+
+## Links
+
+| Resource | Path |
+| -------- | ---- |
+| Product docs | [`docs/`](docs/) |
+| Agent / contributor guide | [`AGENTS.md`](AGENTS.md) |
+| Architecture ADR | [`docs/adr/0001-hexagonal-layout.md`](docs/adr/0001-hexagonal-layout.md) |
+| Stack ADR | [`docs/adr/0000-team-sync.md`](docs/adr/0000-team-sync.md) |
+| Setup checklist | [`TODO.md`](TODO.md) |
+| Issue tracker | _TODO: add GitHub Issues URL once remote is configured_ |
