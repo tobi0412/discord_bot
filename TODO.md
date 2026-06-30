@@ -86,16 +86,16 @@ Stack defaults **confirmed** — see [`docs/adr/0000-team-sync.md`](docs/adr/000
 ### AGENTS.md + CLAUDE.md
 
 - [x] Create `AGENTS.md` — how human and AI agents work in this repo:
-  - Read order: `docs/README.md` → `architecture.md` → `agents.md` → `critical-flows.md` → ADR-0001
+  - Read order: `docs/README.md` → `architecture.md` → `agents.md` → `critical-flows.md` → ADR-0001 → `CONTEXT.md`
   - Non-negotiable invariants (short list + pointer to `docs/README.md`)
   - Code conventions: hexagonal layout, no agent writes directly to Discord, fail-closed rules
   - Tooling commands (lint, test, run)
-  - When to update `docs/` vs add an ADR vs update optional `CONTEXT.md`
+  - When to update `docs/` vs add an ADR vs update `CONTEXT.md`
 - [x] Create `CLAUDE.md` — single line or short pointer: read and follow `AGENTS.md`
 
-### Optional: CONTEXT.md
+### CONTEXT.md
 
-- [ ] Create empty or stub `CONTEXT.md` only if needed for implementation jargon that emerges during coding (Matt Pocock's `/grill-with-docs` can maintain this). Do **not** copy `docs/` content here.
+- [x] Create `CONTEXT.md` for implementation jargon from coding sessions (maintained via `/domain-modeling` and `/grill-with-docs`). Do **not** copy `docs/` content here.
 
 ### CONTRIBUTING.md (optional but helpful for 5 people)
 
@@ -145,22 +145,22 @@ Select **both** Cursor and Claude Code as install targets.
 
 ### Run once per repo
 
-- [ ] Install skills via `npx skills@latest add mattpocock/skills`
-- [ ] Run `/setup-matt-pocock-skills` in agent — configure issue tracker, triage labels, docs paths
+- [x] Install skills via `npx skills@latest add mattpocock/skills` — `skills-lock.json` + `.agents/skills/`
+- [x] Run `/setup-matt-pocock-skills` in agent — `AGENTS.md` § Agent skills + `docs/agents/{issue-tracker,triage-labels,domain}.md`
 
 ### Recommended skills for daily use
 
-- [ ] **User-invoked:** `/grill-with-docs` — before major features
-- [ ] **User-invoked:** `/to-issues` — break plan into vertical-slice issues
-- [ ] **User-invoked:** `/to-prd` — only if you need a formal PRD from conversation
-- [ ] **Model-invoked:** `tdd` — red-green-refactor
-- [ ] **Model-invoked:** `diagnosing-bugs`
-- [ ] **Model-invoked:** `codebase-design` — supports hexagonal / deep modules
+- [x] **User-invoked:** `/grill-with-docs` — before major features
+- [x] **User-invoked:** `/to-issues` — break plan into vertical-slice issues
+- [x] **User-invoked:** `/to-prd` — only if you need a formal PRD from conversation
+- [x] **Model-invoked:** `tdd` — red-green-refactor
+- [x] **Model-invoked:** `diagnosing-bugs`
+- [x] **Model-invoked:** `codebase-design` — supports hexagonal / deep modules
 
 ### Project-specific skill (after first code lands)
 
-- [ ] Create `.cursor/skills/hexagonal-module/` (or equivalent) — implement a module following ADR-0001, invariants, and folder layout
-- [ ] Mirror or document same skill for Claude Code if paths differ
+- [x] Create `.cursor/skills/hexagonal-module/` (or equivalent) — `.agents/skills/hexagonal-implementation/`
+- [x] Mirror or document same skill for Claude Code if paths differ — shared `.agents/skills/`; no separate mirror needed
 
 ---
 
@@ -216,10 +216,8 @@ Minimum before calling the repo ready:
 
 Can follow later without blocking day-one coding:
 
-- Phase 4 skills (helpful but not blocking)
 - Phase 6 dev Discord
 - Phase 7 full integration test suite
-- Custom hexagonal implementation skill
 
 ---
 
@@ -230,6 +228,6 @@ Can follow later without blocking day-one coding:
 | `docs/`      | Product + architecture truth (done)                                  |
 | `AGENTS.md`  | How to work in this repo (human + AI)                                |
 | `CLAUDE.md`  | Pointer to `AGENTS.md` only                                          |
-| `CONTEXT.md` | Optional implementation jargon from coding sessions                  |
+| `CONTEXT.md` | Implementation vocabulary for code, tests, and issues                |
 | `docs/adr/`  | Stack and structural ADRs (`0000-team-sync.md`, ADR-0001 in Phase 1) |
 | `TODO.md`    | This checklist — delete or archive when setup is complete            |

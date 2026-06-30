@@ -4,7 +4,7 @@
 
 Use one Discord bot and six logical agents parameterized by `subject_id`.
 
-Do not clone agents per course. Add a course by registering a Discord guild, roles, channels, and isolated store partitions. The same agent contracts run against the resolved subject context.
+Do not clone agents per course. Add a course by registering a Discord guild, surface channels, roles, and isolated store partitions at onboarding. The same agent contracts run against the resolved subject context.
 
 The implementation should stay stack- and provider-agnostic. Model calls, Discord SDK calls, persistence, scheduling, and indexing should sit behind adapters.
 
@@ -27,12 +27,12 @@ Threads inherit parent visibility. Any channel readable by more than student+bot
 These are not agents:
 
 - `AuthRoleCheck`: validates role and access before agent execution.
-- `SubjectRouter`: resolves `guild_id -> subject_id`; in ambiguous DM, asks for the subject before specialist work.
+- `SubjectRouter`: resolves `guild_id -> subject_id`; in DM without guild context, resolves from open session binding, an explicit subject-switch command, or a disambiguation prompt among subjects where the student shares the guild and holds the student role.
 - `InputExtractor`: extracts code only from the current directed message, either fenced code block or textual attachment.
-- `SafetyClassifier`: assigns `crisis_level` before normal routing; also used by A2/A5 as a second barrier.
+- `SafetyClassifier`: assigns `crisis_level` on every inbound student message before A1; also used by A2/A5 as a second barrier on their sub-tasks.
 - `MemoryStore`: owns STM, LTM, preferences, retention, and visibility labels.
 - `OutputPolicy`: assigns `assistance_mode`, blocks over-help, and prevents privacy leaks.
-- `Scheduler`: evaluates A4 opportunities 2-5 days after session close.
+- `Scheduler`: evaluates A4 opportunities 2-5 days after session close; runs weekly A5 digests and supports on-demand teacher digest triggers.
 - `CrisisCaseStore`: stores crisis state and audit data, separate from learning memory.
 - `CrisisEscalationProtocol`: creates/updates private teacher crisis threads.
 - `OutboundDispatcher`: the only component that writes to Discord and records delivery failures.
@@ -58,11 +58,13 @@ There are two teacher ingestion paths:
 - `/incorporar-material` or `@bot incorporar`: always goes to KB Store as content. If it looks administrative, A6 may suggest `/actualizar-catedra`, but must not write Config.
 - `/actualizar-catedra`: writes Config Store after structured validation of dates, rules, modality, and active evaluables.
 
-A3 and `OutputPolicy` consume administrative truth only from Config Store. A2 consumes pedagogical truth from KB Store.
+A3 and `OutputPolicy` consume administrative truth only from Config Store. A2 consumes pedagogical truth from KB Store via semantic retrieval over versioned chunks (canonical text in KB Store; vector index is a separate adapter concern).
 
 ## Memory Model
 
-STM lasts only for the session and stores routing state such as `subject_id`, `active_intent`, `conversation_owner_agent`, `last_turn_at`, and confidence.
+Session closes after a configurable inactivity timeout (default 30 minutes) since `last_turn_at`.
+
+STM lasts only for the session and stores routing state such as `subject_id`, `active_intent`, `last_turn_at`, and confidence. There is no conversation owner: every new student message enters through A1.
 
 LTM lasts for the course plus a configurable retention window unless deleted. It can store topic, open/closed doubt, quiz to revisit, stuck/progress state, follow-up preferences, `dm_contactable`, delivery failures, and `origin_visibility`.
 

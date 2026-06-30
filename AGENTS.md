@@ -11,6 +11,7 @@ Before implementing features, read in this order:
 3. [`docs/agents.md`](docs/agents.md) — A1–A6 contracts
 4. [`docs/critical-flows.md`](docs/critical-flows.md) — turn lifecycle, safety, privacy, follow-up
 5. [`docs/adr/0001-hexagonal-layout.md`](docs/adr/0001-hexagonal-layout.md) — folder layout and dependency rules
+6. [`CONTEXT.md`](CONTEXT.md) — implementation vocabulary for code, tests, and issues (not product behavior)
 
 Stack defaults: [`docs/adr/0000-team-sync.md`](docs/adr/0000-team-sync.md).
 
@@ -62,16 +63,30 @@ uv run pytest -m "not integration"   # unit tests only
 
 ## When to update which doc
 
-| Change type                                | Update                                                                |
-| ------------------------------------------ | --------------------------------------------------------------------- |
-| Product behavior, invariants, flows        | `docs/` (architecture, agents, critical-flows)                        |
-| Stack or structural layout decision        | New ADR in `docs/adr/`                                                |
-| Contributor workflow, agent rules          | `AGENTS.md`                                                           |
-| Onboarding, install, commands              | `README.md`                                                           |
-| Team PR/review process                     | `CONTRIBUTING.md`                                                     |
-| Implementation jargon from coding sessions | `CONTEXT.md` (create only when needed — do **not** copy `docs/` here) |
+| Change type                                | Update                                                                      |
+| ------------------------------------------ | --------------------------------------------------------------------------- |
+| Product behavior, invariants, flows        | `docs/` (architecture, agents, critical-flows)                              |
+| Stack or structural layout decision        | New ADR in `docs/adr/`                                                      |
+| Contributor workflow, agent rules          | `AGENTS.md`                                                                 |
+| Onboarding, install, commands              | `README.md`                                                                 |
+| Team PR/review process                     | `CONTRIBUTING.md`                                                           |
+| Implementation jargon from coding sessions | `CONTEXT.md` (update when terms crystallize — do **not** copy `docs/` here) |
 
 Do not duplicate product truth from `docs/` into root-level files. Link instead.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues via `gh` CLI; external PRs are not a triage surface. See [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+Default vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See [`docs/agents/triage-labels.md`](docs/agents/triage-labels.md).
+
+### Domain docs
+
+Single-context: `CONTEXT.md` at repo root + `docs/adr/`. See [`docs/agents/domain.md`](docs/agents/domain.md).
 
 ## Secrets
 

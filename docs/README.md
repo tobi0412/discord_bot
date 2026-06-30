@@ -35,8 +35,8 @@ Support students and teachers across multiple courses without replacing teachers
 ## Glossary
 
 - Conversation: coherent turn sequence around one intent, in one channel or thread.
-- Session: continuous usage interval for one user and one subject; closes by inactivity or end of local course day.
-- STM: volatile intra-session state, such as active intent and previous owner agent.
+- Session: continuous usage interval for one user and one subject; closes after inactivity timeout (default 30 minutes).
+- STM: volatile intra-session state, such as active intent and routing hints; no specialist conversation owner.
 - LTM: minimal cross-session learning facts used for continuity and follow-up.
 - `origin_visibility`: `public` for channels/threads readable by more than student+bot, `dm` for one-to-one student-bot DM.
 - `assistance_mode`: `normal`, `guided_only`, or `refuse_solution`, assigned by `OutputPolicy`.

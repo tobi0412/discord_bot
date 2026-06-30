@@ -1,0 +1,225 @@
+# Discord Bot
+
+Implementation vocabulary for this repo. Product goals, invariants, and agent contracts live in [`docs/README.md`](docs/README.md) and sibling files under `docs/` — read those for behavior; use this file for naming in code, tests, and issues.
+
+## Partitioning
+
+**subject_id**:
+The tenant key for a course. One Discord guild maps to one subject. Every store partition, memory key, and turn context carries a `subject_id`.
+_Avoid_: course_id, tenant_id, guild_id (guild_id is the Discord lookup input, not the domain partition key)
+
+**user_id + subject_id**:
+The composite key for student-scoped data (STM, LTM, crisis cases). Never read or write memory across this boundary.
+_Avoid_: user-only keys for learning memory
+
+## Routing
+
+**guild_id**:
+Discord lookup input for `SubjectRouter`. Maps to exactly one `subject_id` for in-guild turns (channels, threads, guild slash commands).
+_Avoid_: using guild_id as a store partition key
+
+**dm_subject_binding**:
+The `subject_id` in effect for a DM turn when no guild is present. Resolved by open STM session, then explicit subject-switch command, then disambiguation prompt.
+_Avoid_: last_guild, implicit guess from message text
+
+**dm_subject_candidates**:
+Subjects offered in a DM disambiguation prompt. Mutual guilds with the bot, mapped via `subject_registry`, filtered to rows where the user has `student_role_id`.
+_Avoid_: all mutual guilds, enrollment table
+
+**subject_switch**:
+Student slash command that sets or changes `dm_subject_binding`. Does not replace `SubjectRouter`; it writes the binding STM uses on the next DM turn.
+_Avoid_: /materia (literal command name until registered in Discord)
+
+**subject_registry**:
+Bootstrap persistence mapping each `subject_id` to `guild_id`, fixed Discord surface channel IDs (public, material, digest, crisis), authorized role IDs (`student_role_id`, `teacher_role_id`, `assistant_role_id`), and per-subject schedule fields (`course_timezone`, `quiet_hours_start`, `quiet_hours_end`, digest day/hour). Ops-owned at course onboarding; not written by A6 Config pipeline.
+_Avoid_: channel config in Config Store, env-only channel lists
+
+**AuthRoleCheck**:
+Infrastructure port that validates guild, `discord_surface`, and Discord role membership before `teacher_ingest` or other restricted flows. Uses role IDs from `subject_registry`.
+_Avoid_: permission heuristics, LLM auth
+
+**discord_surface**:
+One of the five per-guild channel roles the bot recognizes: `student_public`, `teacher_material`, `teacher_digest`, `teacher_crisis`. DM is a visibility surface, not a registered channel.
+_Avoid_: channel type, channel kind
+
+## Layers and components
+
+**Port**:
+An interface in `domain/ports/` that `application` depends on. Implemented by `adapters/` (I/O) or `infrastructure/` (deterministic rules).
+_Avoid_: adapter interface, repository (unless the port is explicitly a store)
+
+**Adapter**:
+Outer-layer implementation under `adapters/` — Discord SDK, SQLAlchemy stores, LiteLLM.
+_Avoid_: driver, client wrapper (use the folder name)
+
+**interaction_defer**:
+Slash-command / button path only. Bot must call Discord's defer within ~3 seconds to say "still working"; Discord shows "Bot is thinking…", then the bot edits or sends the real reply when the pipeline finishes (may take many seconds).
+_Avoid_: immediate empty reply, stub message, defer on @mentions (not supported)
+
+**typing_indicator**:
+Discord message path (mentions, DMs): channel typing while the pipeline runs. No defer available for plain messages.
+_Avoid_: procesando message, fake ack
+
+**runtime_deployment**:
+Single long-running process (bot + in-process `Scheduler`) in prod; Postgres and `VectorStore` backend as external services. Local/dev via Docker Compose (Postgres; optional vector DB when chosen).
+_Avoid_: split scheduler worker in v1, serverless gateway
+
+**Infrastructure**:
+Deterministic port implementations under `infrastructure/` — routing, safety, policy, scheduling. Not LLM agents.
+_Avoid_: utils, helpers
+
+**Logical agent (A1–A6)**:
+A concrete class in `application/agents/`. Produces decisions or drafts; never writes to Discord or stores directly.
+_Avoid_: port, service (in prose — "agent" or "A1" etc. is fine)
+
+**Pipeline**:
+Turn orchestration in `application/pipeline/`. One module per major flow — not one per agent.
+_Avoid_: handler, controller, use case
+
+**student_turn**:
+Pipeline for inbound student interactions (public channel, DM, memory/follow-up slash commands). Every message enters through A1 after `SafetyClassifier`; may invoke `crisis_escalation`.
+_Avoid_: message_handler, student_handler, specialist bypass
+
+**turn_decomposition**:
+A1 splits one inbound message into zero or more specialist sub-tasks (e.g. A2 + A3). No `conversation_owner_agent` — mixed-intent turns have no single owner.
+_Avoid_: conversation_owner, sticky routing
+
+**specialist_reply**:
+One publishable fragment from one specialist sub-task. Each passes `OutputPolicy` and `OutboundDispatcher` independently when ready — no A1 assembly step.
+_Avoid_: composed_reply, merged answer, single bubble
+
+**staggered_dispatch**:
+Multi-agent turns may produce multiple Discord messages in completion order (faster specialist first). Each dispatch is its own policy-checked publish.
+_Avoid_: wait-for-all, batch reply
+
+**specialist_failure_isolation**:
+On multi-agent turns, one specialist sub-task may fail while another still publishes after `OutputPolicy` approval. Turn-level `SafetyClassifier` failure before A1 fails the whole turn.
+_Avoid_: all-or-nothing reply, rollback published fragments
+
+**teacher_ingest**:
+Pipeline for A6 `/incorporar-material`, `@bot incorporar`, `/actualizar-catedra` in the registered material channel.
+_Avoid_: a6_pipeline, curator_handler
+
+**feedback_intake**:
+Pipeline for `/feedback` → A5 store and digest scheduling.
+_Avoid_: survey_handler
+
+**digest_schedule**:
+Weekly automatic A5 digest per `subject_id` via `Scheduler`, plus on-demand teacher trigger. No minimum-sample gate in v1.
+_Avoid_: feedback cron, digest_queue as public name
+
+**follow_up_dispatch**:
+Pipeline invoked by `Scheduler` (not Discord ingress). Runs A4 eligibility and dispatches one DM.
+_Avoid_: a4_cron, proactive_handler
+
+**crisis_escalation**:
+Pipeline shared by `student_turn` and `feedback_intake` when safety levels require a crisis case and teacher thread.
+_Avoid_: safety_handler, emergency_flow
+
+**turn_context**:
+Shared builder that loads `subject_id`, visibility, STM, and role checks before a pipeline runs agent work.
+_Avoid_: request_context, TurnDTO
+
+**follow_up_queue**:
+Postgres-backed rows with `run_at` for eligible A4 DMs. Enqueued on session close; claimed by `Scheduler` ticks. Deferred to next allowed window when inside per-subject quiet hours.
+_Avoid_: cron table, reminder jobs
+
+**Scheduler**:
+In-process infrastructure port that ticks on an interval, claims due `follow_up_queue` rows, runs A4, and dispatches via `OutboundDispatcher`. Same process as the Discord bot in v1.
+_Avoid_: celery, separate worker (until scale requires it)
+
+## Publishing and policy
+
+**OutboundDispatcher**:
+The only component that writes to Discord. All publishable output passes through it after `OutputPolicy` approval.
+_Avoid_: discord client, bot.send, direct channel writes from agents
+
+**OutputPolicy**:
+Assigns `assistance_mode`, blocks over-help and privacy leaks. Must run before publish; if unavailable, fail closed. Deterministic: reads Config `active_evaluables` and solution-request patterns; A2 may request a stricter mode but cannot loosen policy.
+_Avoid_: content filter, moderation (crisis is separate)
+
+**assistance_mode_floor**:
+Minimum strictness from Config `active_evaluables` (e.g. active TP → at least `guided_only`). `OutputPolicy` may raise to `refuse_solution`; never lower below the floor.
+_Avoid_: help level from A2 alone, LLM policy
+
+**Fail closed**:
+When `SafetyClassifier`, `OutputPolicy`, or `OutboundDispatcher` cannot run, do not publish a substantive answer.
+_Avoid_: graceful degradation, best-effort reply
+
+**SafetyClassifier**:
+Infrastructure port in `infrastructure/` — not logic inside the A1 agent class. `student_turn` invokes it on every inbound student message before A1.
+_Avoid_: safety in A1, pre-router hook without naming the port
+
+**safety_escalation_floor**:
+Deterministic phrase rules that may only raise `crisis_level`, never lower an LLM classification. Used with LLM-on-ambiguous (implementation B).
+_Avoid_: keyword blocklist as sole classifier
+
+**a1_entry_every_turn**:
+Every new inbound student message is classified and routed by A1 after safety — no STM specialist bypass on later messages.
+_Avoid_: conversation_owner_agent, continuity routing
+
+## Memory and visibility
+
+**STM**:
+Volatile intra-session state (active intent, routing hints, `last_turn_at`). No specialist owner field. Dies with the session.
+_Avoid_: cache, short-term cache, conversation_owner
+
+**session_close**:
+Closes a session on inactivity timeout only — no calendar-day boundary. Clears STM; A4 eligibility uses time since `last_turn_at` at close.
+_Avoid_: course day, end_of_day, midnight rollover
+
+**session_inactivity_timeout**:
+30 minutes since `last_turn_at`. Global default; not per-subject in v1.
+_Avoid_: idle_ttl, session_ttl
+
+**LTM**:
+Minimal cross-session learning facts for continuity and follow-up. Partitioned by `user_id + subject_id`; no raw code or full transcripts by default.
+_Avoid_: user profile, history table
+
+**origin_visibility**:
+`public` or `dm` — labels where a memory fact came from. DM-origin content must not leak to public output without an explicit traced transfer request.
+_Avoid_: visibility flag, channel_type
+
+**assistance_mode**:
+`normal`, `guided_only`, or `refuse_solution` — assigned by `OutputPolicy` for pedagogical limits.
+_Avoid_: help level, tutoring mode
+
+## Stores
+
+**KB Store**:
+Versioned pedagogical material with citations. Written by A6 content pipeline; read by A2. Chunk text and citation metadata live here (Postgres).
+_Avoid_: knowledge base table, docs store
+
+**VectorStore**:
+Port for semantic KB retrieval. Index only — embeddings keyed by `chunk_id` + `subject_id`; chunk text and citations remain in KB Store (Postgres). Backend TBD (Pinecone, Chroma, etc.).
+_Avoid_: pinecone client in application, vectors as source of truth for text
+
+**kb_chunk**:
+Atomic retrievable unit with `chunk_id`, `subject_id`, `source_version`, and citation offsets. Written to KB Store on `teacher_ingest`; embedding upserted to `VectorStore`; superseded versions tombstoned in both.
+_Avoid_: document, page
+
+**vector_index**:
+The non-canonical embedding layer behind `VectorStore`. Swappable adapter; must not be the only copy of chunk text.
+_Avoid_: second knowledge base
+
+**Config Store**:
+Official course dates, rules, modality, active evaluables. Written only by A6 config pipeline; read by A3, A4, `OutputPolicy`.
+_Avoid_: settings, admin config
+
+**Crisis case**:
+A restricted audited record keyed by `user_id + subject_id`, separate from learning memory and feedback. Pauses pro-active follow-up while active.
+_Avoid_: incident, safety ticket
+
+**crisis_resources**:
+Student-facing support contacts in crisis replies. Faculty-wide defaults with per-subject overrides in `subject_registry`; not edited via A6 Config pipeline.
+_Avoid_: crisis in Config Store, teacher-managed hotlines
+
+## Models and env
+
+**LiteLLM model alias**:
+Model names come from `LITELLM_MODEL_DEFAULT` and `LITELLM_MODEL_REVIEW` env vars — never hard-coded provider strings in agent logic.
+_Avoid_: gpt-4, claude-3 (as literals in application code)
+
+**LITELLM_EMBEDDING_MODEL**:
+Env alias for the embedding model used on `kb_chunk` ingest and A2 query embedding. Separate from chat model aliases.
+_Avoid_: hard-coded embedding model IDs in application code

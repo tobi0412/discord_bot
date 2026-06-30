@@ -4,11 +4,11 @@
 
 1. Gateway receives an explicit mention, slash command, or DM.
 2. `AuthRoleCheck`, `SubjectRouter`, and optional `InputExtractor` prepare role, subject, visibility, and current-message code.
-3. A1 runs `SafetyClassifier` before continuity or routing.
-4. A1 routes, or composes mixed answers; specialists may return `handoff_required=true`.
-5. For practice/code, `OutputPolicy` assigns `assistance_mode`.
-6. `OutputPolicy` validates final privacy and pedagogical limits.
-7. `OutboundDispatcher` writes to Discord and records delivery status.
+3. `SafetyClassifier` runs before A1 on every inbound student message.
+4. A1 classifies intent and decomposes mixed messages into specialist sub-tasks. Every new student message enters through A1; there is no specialist bypass on later messages.
+5. Each specialist produces a reply fragment. For practice/code sub-tasks, `OutputPolicy` assigns `assistance_mode` before that fragment publishes.
+6. `OutputPolicy` validates each fragment's privacy and pedagogical limits.
+7. `OutboundDispatcher` publishes each approved fragment to Discord as ready (faster specialists may publish before slower ones) and records delivery status.
 
 ## Code And Evaluables
 
@@ -39,15 +39,17 @@ If Config Store lacks a source, say that the information is not available and re
 
 ## Mixed Questions
 
-A1 decomposes mixed messages and coordinates specialists.
+A1 decomposes mixed messages into parallel specialist sub-tasks. Multi-agent turns have no conversation owner.
 
-Example: for theory + due date + code, A3 reads Config, `OutputPolicy` assigns code mode, A2 explains and hints, and A1 assembles one response without altering A3 wording.
+Example: for theory + due date + code, A3 reads Config and publishes when ready; `OutputPolicy` assigns code mode for A2; A2 explains and hints in a separate Discord message when ready. A1 does not assemble a single merged reply.
+
+Specialists may return `handoff_required=true` on their sub-task when the fragment belongs to another agent, is out of scope, or needs crisis handling.
 
 If order matters, safety and privacy always come first, then subject resolution, then routing.
 
 ## Memory And Follow-up
 
-Session close: inactivity or end of local course day.
+Session close: inactivity timeout (default 30 minutes) since `last_turn_at`.
 
 A2 may request LTM writes for minimal learning facts only. A4 is the only pro-active learning agent.
 
@@ -70,7 +72,7 @@ Feedback starts only through `/feedback` or an accepted optional survey. A5 clas
 
 Default anonymity is anonymous. Pseudonymous or identified feedback requires explicit student consent and course configuration.
 
-Teacher digests contain period, sample size, anonymity mode, aggregate axes, and anonymized comments. They do not include quiz results, inferred activity, raw private conversations, or crisis content.
+Teacher digests contain period, sample size, anonymity mode, aggregate axes, and anonymized comments. Digests run on a weekly schedule per subject and on teacher trigger; publication is not gated on a minimum sample size. They do not include quiz results, inferred activity, raw private conversations, or crisis content.
 
 Hate or personal attacks are escalated to the configured authority and are not stored as ordinary feedback. Honest criticism is preserved and aggregated.
 
@@ -96,13 +98,13 @@ Levels:
 
 Flow:
 
-1. A1 runs `SafetyClassifier` before routing; A2/A5 are second barriers through continuity or feedback.
+1. `SafetyClassifier` runs on every inbound student message before A1; A2/A5 are second barriers on their sub-tasks.
 2. For self-harm/risk levels, normal agent work stops.
 3. `CrisisCaseStore` searches active case by `user_id + subject_id`.
 4. If active case exists, update the same thread; do not create duplicates.
 5. If none exists, `CrisisEscalationProtocol` creates a private teacher crisis thread.
 6. The crisis package includes user, subject, origin, timestamps, level, trigger message, bot response, and available transcript.
-7. The bot sends a brief non-diagnostic support message telling the student to contact a trusted person and the institution/emergency resources configured by the faculty.
+7. The bot sends a brief non-diagnostic support message telling the student to contact a trusted person and institution/emergency resources. Faculty-wide defaults apply; per-subject overrides may refine well-being contacts at course onboarding.
 8. Teachers escalate to psychology, student well-being, or the institutional procedure.
 9. A4 follow-up is paused while the case is `open`, `acknowledged`, or `escalated_to_psychology`.
 
@@ -110,4 +112,6 @@ Crisis data is not ordinary memory, not feedback, not digest material, and not u
 
 ## Failure And Degradation
 
-Specialist outages degrade only their capability where possible: A2 pedagogical help, A3 admin, A4 follow-up, A5 feedback, A6 new updates. Existing confirmed sources remain usable. MemoryStore outages remove personalization/follow-up. `OutputPolicy`, `SafetyClassifier`, `CrisisEscalationProtocol`, or Dispatcher failures must fail closed.
+Specialist outages degrade only their capability where possible: A2 pedagogical help, A3 admin, A4 follow-up, A5 feedback, A6 new updates. Existing confirmed sources remain usable. MemoryStore outages remove personalization/follow-up.
+
+On multi-agent student turns, each specialist reply is independent: a successful fragment may still publish if another sub-task fails. `OutputPolicy`, `SafetyClassifier`, or `OutboundDispatcher` failures on a given fragment fail closed for that publish only. Turn-level `SafetyClassifier` outage before A1, or `CrisisEscalationProtocol` outage during crisis handling, fails closed for the whole turn.

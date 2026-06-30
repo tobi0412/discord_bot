@@ -2,7 +2,7 @@
 
 Discord-based multi-agent assistant for university courses. One bot identity and six logical agents support students and teachers across multiple subjects — tutoring, administrative orientation, follow-up, feedback, knowledge curation, and crisis escalation — with deterministic infrastructure handling routing, policy, memory, and Discord writes.
 
-**Product source of truth:** [`docs/README.md`](docs/README.md) (invariants, glossary, read order). See also [`docs/architecture.md`](docs/architecture.md), [`docs/agents.md`](docs/agents.md), and [`docs/critical-flows.md`](docs/critical-flows.md).
+**Product source of truth:** [`docs/README.md`](docs/README.md) (invariants, glossary, read order). See also [`docs/architecture.md`](docs/architecture.md), [`docs/agents.md`](docs/agents.md), and [`docs/critical-flows.md`](docs/critical-flows.md). **Implementation vocabulary:** [`CONTEXT.md`](CONTEXT.md) (code and test naming — not product behavior).
 
 ## Prerequisites
 
@@ -100,6 +100,7 @@ Optional: `LITELLM_MODEL_DEFAULT`, `LITELLM_MODEL_REVIEW`, `ANTHROPIC_API_KEY` i
 | Resource | Path |
 | -------- | ---- |
 | Product docs | [`docs/`](docs/) |
+| Implementation vocabulary | [`CONTEXT.md`](CONTEXT.md) |
 | Agent / contributor guide | [`AGENTS.md`](AGENTS.md) |
 | Architecture ADR | [`docs/adr/0001-hexagonal-layout.md`](docs/adr/0001-hexagonal-layout.md) |
 | Stack ADR | [`docs/adr/0000-team-sync.md`](docs/adr/0000-team-sync.md) |

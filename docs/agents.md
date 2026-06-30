@@ -4,24 +4,25 @@ The six agents produce decisions or drafts. They do not own credentials, storage
 
 ## A1 Frontier / Coordinator
 
-Role: entry point for student interactions.
+Role: entry point for every inbound student message.
 
 Inputs: resolved or missing `subject_id`, sanitized message, channel metadata, role, visibility, optional validated code, STM, safety tools, agent catalog.
 
 Responsibilities:
 
-- run safety classification before continuity or specialist routing;
+- coordinate with `SafetyClassifier` before routing (infrastructure runs on every student message before A1);
 - ask for subject when DM context is ambiguous;
 - classify each turn intent;
-- route theory, practice, code, quiz, and checklist to A2;
-- route dates, modality, and rules to A3;
+- decompose mixed messages into specialist sub-tasks;
+- route theory, practice, code, quiz, and checklist sub-tasks to A2;
+- route dates, modality, and rules sub-tasks to A3;
 - route `/feedback` to A5;
-- compose mixed pedagogical + administrative answers;
+- dispatch each specialist reply independently as it becomes ready (no single merged assembly step);
 - handle memory/follow-up commands through infrastructure;
 - handle explicit DM-to-public transfer requests;
 - respond with boundary + human referral for out-of-domain or unsupported requests.
 
-Guardrails: never invent sources, mix subjects, expose DM details publicly, solve personal administrative cases, publish directly, or create duplicate active crisis threads.
+Guardrails: never invent sources, mix subjects, expose DM details publicly, solve personal administrative cases, publish directly, assign a conversation owner, or create duplicate active crisis threads.
 
 ## A2 Tutor
 
@@ -37,7 +38,7 @@ Responsibilities:
 - generate short quizzes and formative feedback, never official grades;
 - build study checklists;
 - propose minimal memory facts: topic and state, never raw code;
-- return `handoff_required=true` when the turn is admin, feedback, subject change, out of scope, low confidence, or crisis.
+- return `handoff_required=true` when the sub-task is admin, feedback, subject change, out of scope, low confidence, or crisis.
 
 `assistance_mode` behavior:
 
@@ -87,7 +88,7 @@ Guardrails: never use public fallback, never contact after opt-out, never contac
 
 Role: voluntary student feedback intake and teacher digest.
 
-Inputs: `/feedback` or accepted survey, `subject_id`, anonymity policy, minimum sample size, digest channel, moderation target, safety tools.
+Inputs: `/feedback` or accepted survey, `subject_id`, anonymity policy, digest channel, moderation target, safety tools.
 
 Feedback axes:
 
