@@ -49,7 +49,7 @@ The current entry point prints a skeleton message and exits — live Discord int
 
 Local pre-commit hooks mirror the [CI workflow](.github/workflows/ci.yml): Ruff check, Ruff format check, mypy, and unit tests (`pytest -m "not integration"`). Integration tests that need Discord tokens or live services are excluded until live Discord integration is in place.
 
-After the repository is on GitHub and CI has run at least once, a maintainer with admin access should enable branch protection on the default branch and require the **CI** workflow (job: _Lint, type-check, unit tests_) to pass before merge.
+`main` requires pull requests (no direct pushes), allows **squash and merge** only, and requires the **CI** workflow (job: _Lint, type-check, unit tests_) to pass before merge. See [`CONTRIBUTING.md`](CONTRIBUTING.md#branch-protection).
 
 ## Project layout
 

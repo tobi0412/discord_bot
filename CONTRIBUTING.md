@@ -65,7 +65,12 @@ When your PR touches **safety, privacy, routing, memory, Discord output, feedbac
 
 ## Branch protection
 
-`main` is protected: the **CI** status check (_Lint, type-check, unit tests_) must pass before merge. Branches should be up to date with `main` when merging.
+`main` is protected:
+
+- **Pull requests only** — direct commits to `main` are not allowed; land changes via a PR.
+- **Squash and merge only** — merge commits and rebase merges are disabled.
+- **CI must pass** — the **CI** status check (_Lint, type-check, unit tests_) must pass before merge.
+- Branches should be up to date with `main` when merging.
 
 ## Issue tracker
 
