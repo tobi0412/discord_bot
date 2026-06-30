@@ -1,14 +1,15 @@
-"""In-memory subject registry for deterministic routing tests and bootstrap."""
+"""In-memory SubjectRegistry implementation for deterministic routing tests and bootstrap."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 from discord_bot.domain.models import GuildId, SubjectId, UserId
+from discord_bot.domain.ports.subject_registry import SubjectRegistry
 
 
 @dataclass
-class SubjectRegistry:
+class InMemorySubjectRegistry(SubjectRegistry):
     """Maps guilds to subjects and lists DM-eligible subjects per user."""
 
     guild_to_subject: dict[GuildId, SubjectId] = field(default_factory=dict)

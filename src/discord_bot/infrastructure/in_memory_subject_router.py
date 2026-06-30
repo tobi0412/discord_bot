@@ -1,4 +1,4 @@
-"""Deterministic SubjectRouter implementation."""
+"""In-memory SubjectRouter implementation."""
 
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ from discord_bot.domain.models import (
     SubjectResolution,
     UnknownGuild,
 )
+from discord_bot.domain.ports.subject_registry import SubjectRegistry
 from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouterRequest
-from discord_bot.infrastructure.subject_registry import SubjectRegistry
 
 
 class InMemorySubjectRouter(SubjectRouter):
-    """Resolve subjects from an injected in-memory registry."""
+    """Resolve subjects from an injected subject registry."""
 
     def __init__(self, registry: SubjectRegistry) -> None:
         self._registry = registry

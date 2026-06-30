@@ -11,7 +11,7 @@ from discord_bot.domain.models import (
     UserId,
 )
 from discord_bot.domain.ports.subject_router import SubjectRouterRequest
-from discord_bot.infrastructure.subject_router import InMemorySubjectRouter
+from discord_bot.infrastructure.in_memory_subject_router import InMemorySubjectRouter
 from tests.fakes.subject_registry import make_subject_registry
 
 USER = UserId("student-1")
