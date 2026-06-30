@@ -76,6 +76,8 @@ Do not duplicate product truth from `docs/` into root-level files. Link instead.
 
 ## Agent skills
 
+Skills: [`.agents/skills/`](.agents/skills/) (Cursor), [`.claude/skills/`](.claude/skills/) (Claude Code). Entry point: `/slice`. Pipeline: [`docs/agents/workflow.md`](docs/agents/workflow.md).
+
 ### Issue tracker
 
 GitHub Issues via `gh` CLI; external PRs are not a triage surface. See [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md).
