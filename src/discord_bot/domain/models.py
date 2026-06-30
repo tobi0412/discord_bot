@@ -1,0 +1,97 @@
+"""Domain entities and value objects."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+from typing import NewType
+
+SubjectId = NewType("SubjectId", str)
+UserId = NewType("UserId", str)
+GuildId = NewType("GuildId", str)
+
+
+class OriginVisibility(StrEnum):
+    PUBLIC = "public"
+    DM = "dm"
+
+
+class AssistanceMode(StrEnum):
+    NORMAL = "normal"
+    GUIDED_ONLY = "guided_only"
+    REFUSE_SOLUTION = "refuse_solution"
+
+
+class CrisisLevel(StrEnum):
+    NONE = "none"
+    DISTRESS = "distress"
+    SELF_HARM_AMBIGUOUS = "self_harm_ambiguous"
+    SELF_HARM_EXPLICIT = "self_harm_explicit"
+    IMMINENT_RISK = "imminent_risk"
+
+
+class DiscordSurface(StrEnum):
+    STUDENT_PUBLIC = "student_public"
+    TEACHER_MATERIAL = "teacher_material"
+    TEACHER_DIGEST = "teacher_digest"
+    TEACHER_CRISIS = "teacher_crisis"
+
+
+class ParticipantRole(StrEnum):
+    STUDENT = "student"
+    TEACHER = "teacher"
+    ASSISTANT = "assistant"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedCode:
+    """Code extracted and validated from the current directed message."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelMetadata:
+    """Discord channel context for the current turn."""
+
+    discord_surface: DiscordSurface | None
+    channel_id: str | None
+    guild_id: GuildId | None
+
+
+@dataclass(frozen=True, slots=True)
+class StmSnapshot:
+    """Volatile intra-session state loaded before agent work runs."""
+
+    subject_id: SubjectId | None
+    active_intent: str | None
+    last_turn_at: datetime | None
+    confidence: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class TurnContext:
+    """Shared per-turn data loaded before agents run."""
+
+    subject_id: SubjectId | None
+    user_id: UserId
+    message: str
+    origin_visibility: OriginVisibility
+    role: ParticipantRole
+    channel: ChannelMetadata
+    validated_code: ValidatedCode | None
+    stm: StmSnapshot | None
+
+
+@dataclass(frozen=True, slots=True)
+class SpecialistReply:
+    """One publishable fragment from one specialist sub-task."""
+
+    body: str
+    handoff_required: bool
+    requested_assistance_mode: AssistanceMode | None = None
+
+
+AgentResult = SpecialistReply

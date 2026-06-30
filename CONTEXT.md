@@ -38,6 +38,10 @@ _Avoid_: channel config in Config Store, env-only channel lists
 Infrastructure port that validates guild, `discord_surface`, and Discord role membership before `teacher_ingest` or other restricted flows. Uses role IDs from `subject_registry`.
 _Avoid_: permission heuristics, LLM auth
 
+**participant_role**:
+Resolved role kind for the current turn after `AuthRoleCheck`: `student`, `teacher`, `assistant`, or `unknown`. Carried on `turn_context`; distinct from raw Discord role IDs in `subject_registry`.
+_Avoid_: role_id, discord_role, member role string
+
 **discord_surface**:
 One of the five per-guild channel roles the bot recognizes: `student_public`, `teacher_material`, `teacher_digest`, `teacher_crisis`. DM is a visibility surface, not a registered channel.
 _Avoid_: channel type, channel kind
@@ -85,7 +89,7 @@ A1 splits one inbound message into zero or more specialist sub-tasks (e.g. A2 + 
 _Avoid_: conversation_owner, sticky routing
 
 **specialist_reply**:
-One publishable fragment from one specialist sub-task. Each passes `OutputPolicy` and `OutboundDispatcher` independently when ready — no A1 assembly step.
+One publishable fragment from one specialist sub-task, with a `body` for `OutputPolicy` and `OutboundDispatcher`. Each passes policy and dispatch independently when ready — no A1 assembly step. `body` may be empty when `handoff_required` routes without publishing.
 _Avoid_: composed_reply, merged answer, single bubble
 
 **staggered_dispatch**:
@@ -117,7 +121,7 @@ Pipeline shared by `student_turn` and `feedback_intake` when safety levels requi
 _Avoid_: safety_handler, emergency_flow
 
 **turn_context**:
-Shared builder that loads `subject_id`, visibility, STM, and role checks before a pipeline runs agent work.
+Shared builder that loads the sanitized inbound `message`, visibility, STM, and role checks before a pipeline runs agent work. Carries `subject_id` when resolved; `None` during DM disambiguation before a subject is chosen.
 _Avoid_: request_context, TurnDTO
 
 **follow_up_queue**:
@@ -161,7 +165,7 @@ _Avoid_: conversation_owner_agent, continuity routing
 ## Memory and visibility
 
 **STM**:
-Volatile intra-session state (active intent, routing hints, `last_turn_at`). No specialist owner field. Dies with the session.
+Volatile intra-session state (`subject_id` binding for DM, active intent, routing hints, `last_turn_at`). No specialist owner field. Dies with the session.
 _Avoid_: cache, short-term cache, conversation_owner
 
 **session_close**:
