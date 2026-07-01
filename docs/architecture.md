@@ -29,7 +29,7 @@ These are not agents:
 - `AuthRoleCheck`: validates role and access before agent execution.
 - `SubjectRouter`: resolves `guild_id -> subject_id`; in DM without guild context, resolves from open session binding, an explicit subject-switch command, or a disambiguation prompt among subjects where the student shares the guild and holds the student role.
 - `InputExtractor`: extracts code only from the current directed message, either fenced code block or textual attachment.
-- `SafetyClassifier`: assigns `crisis_level` on every inbound student message before A1; also used by A2/A5 as a second barrier on their sub-tasks.
+- `SafetyClassifier`: assigns `crisis_level` on every inbound student message on the parallel **`safety_monitor`** branch; also used by A2/A5 as a second barrier on their sub-tasks. Does not sequentially gate **`agent_routing`** — when crisis levels require it, **`OutputPolicy`** blocks substantive specialist publishes for that turn.
 - `MemoryStore`: owns STM, LTM, preferences, retention, and visibility labels.
 - `OutputPolicy`: assigns `assistance_mode`, blocks over-help, and prevents privacy leaks.
 - `Scheduler`: evaluates A4 opportunities 2-5 days after session close; runs weekly A5 digests and supports on-demand teacher digest triggers.
@@ -64,7 +64,7 @@ A3 and `OutputPolicy` consume administrative truth only from Config Store. A2 co
 
 Session closes after a configurable inactivity timeout (default 30 minutes) since `last_turn_at`.
 
-STM lasts only for the session and stores routing state such as `subject_id`, `active_intent`, `last_turn_at`, and confidence. There is no conversation owner: every new student message enters through A1.
+STM lasts only for the session and stores routing state such as `subject_id`, `active_intent`, `active_specialist`, `last_turn_at`, and confidence. `active_specialist` (`A2`, `A3`, or `A5`) tracks the specialist the student is continuing with; when unset, the next message is a new conversation and routes to A1.
 
 LTM lasts for the course plus a configurable retention window unless deleted. It can store topic, open/closed doubt, quiz to revisit, stuck/progress state, follow-up preferences, `dm_contactable`, delivery failures, and `origin_visibility`.
 

@@ -39,6 +39,12 @@ class CrisisLevel(StrEnum):
     IMMINENT_RISK = "imminent_risk"
 
 
+class ActiveSpecialist(StrEnum):
+    TUTOR = "a2"
+    ADMIN = "a3"
+    FEEDBACK = "a5"
+
+
 class DiscordSurface(StrEnum):
     STUDENT_PUBLIC = "student_public"
     TEACHER_MATERIAL = "teacher_material"
@@ -104,6 +110,7 @@ class StmSnapshot:
     active_intent: str | None
     last_turn_at: datetime | None
     confidence: float | None
+    active_specialist: ActiveSpecialist | None = None
 
 
 @dataclass(frozen=True, slots=True)

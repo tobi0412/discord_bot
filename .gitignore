@@ -13,3 +13,15 @@ wheels/
 .env
 .env.local
 .env.*.local
+
+# macOS
+.DS_Store
+
+# Tool caches
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Test coverage
+.coverage
+htmlcov/

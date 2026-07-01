@@ -81,12 +81,24 @@ Turn orchestration in `application/pipeline/`. One module per major flow — not
 _Avoid_: handler, controller, use case
 
 **student_turn**:
-Pipeline for inbound student interactions (public channel, DM, memory/follow-up slash commands). Every message enters through A1 after `SafetyClassifier`; may invoke `crisis_escalation`.
-_Avoid_: message_handler, student_handler, specialist bypass
+Pipeline for inbound student interactions (public channel, DM, memory/follow-up slash commands). After `turn_context` is built, forks in parallel into **`safety_monitor`** and **`agent_routing`**; may invoke `crisis_escalation` from the safety branch.
+_Avoid_: message_handler, student_handler
+
+**safety_monitor**:
+Parallel branch on every inbound student message. Runs `SafetyClassifier`; on risk, invokes `crisis_escalation`. Independent of **`agent_routing`**; substantive specialist publishes are blocked at **`OutputPolicy`** when crisis levels require it.
+_Avoid_: pre-A1 gate, sequential safety block
+
+**agent_routing**:
+Parallel branch that routes to **A1** (new conversation / handoff) or **directly to `active_specialist`** (continuing conversation). Specialists hand off to A1 via `handoff_required`.
+_Avoid_: a1_entry_every_turn, every message through A1
 
 **turn_decomposition**:
-A1 splits one inbound message into zero or more specialist sub-tasks (e.g. A2 + A3). No `conversation_owner_agent` — mixed-intent turns have no single owner.
-_Avoid_: conversation_owner, sticky routing
+A1 splits one inbound message into zero or more specialist sub-tasks (e.g. A2 + A3) and may dispatch them **in parallel**. Each specialist publishes independently.
+_Avoid_: merged answer, single bubble assembly
+
+**active_specialist**:
+STM field: `a2`, `a3`, or `a5`. When set, **`agent_routing`** sends the next message directly to that specialist; when unset, routes to A1. Updated by A1 on route or by the specialist after a successful handle. Cleared on session close.
+_Avoid_: conversation_owner_agent (legacy name), sticky routing without handoff
 
 **specialist_reply**:
 One publishable fragment from one specialist sub-task, with a `body` for `OutputPolicy` and `OutboundDispatcher`. Each passes policy and dispatch independently when ready — no A1 assembly step. `body` may be empty when `handoff_required` routes without publishing.
@@ -97,7 +109,7 @@ Multi-agent turns may produce multiple Discord messages in completion order (fas
 _Avoid_: wait-for-all, batch reply
 
 **specialist_failure_isolation**:
-On multi-agent turns, one specialist sub-task may fail while another still publishes after `OutputPolicy` approval. Turn-level `SafetyClassifier` failure before A1 fails the whole turn.
+On multi-agent turns, one specialist sub-task may fail while another still publishes after `OutputPolicy` approval. A **`safety_monitor`** outage fails the whole turn (no substantive agent publishes).
 _Avoid_: all-or-nothing reply, rollback published fragments
 
 **teacher_ingest**:
@@ -151,22 +163,22 @@ When `SafetyClassifier`, `OutputPolicy`, or `OutboundDispatcher` cannot run, do 
 _Avoid_: graceful degradation, best-effort reply
 
 **SafetyClassifier**:
-Infrastructure port in `infrastructure/` — not logic inside the A1 agent class. `student_turn` invokes it on every inbound student message before A1.
-_Avoid_: safety in A1, pre-router hook without naming the port
+Infrastructure port in `infrastructure/` — not logic inside the A1 agent class. Invoked by **`safety_monitor`** on every inbound student message, in parallel with **`agent_routing`**.
+_Avoid_: safety in A1, pre-router sequential gate
 
 **safety_escalation_floor**:
 Deterministic phrase rules that may only raise `crisis_level`, never lower an LLM classification. Used with LLM-on-ambiguous (implementation B).
 _Avoid_: keyword blocklist as sole classifier
 
-**a1_entry_every_turn**:
-Every new inbound student message is classified and routed by A1 after safety — no STM specialist bypass on later messages.
-_Avoid_: conversation_owner_agent, continuity routing
+**specialist_handoff**:
+When `active_specialist` receives a message outside its domain (or mixed intent), it returns `handoff_required=true` and **`agent_routing`** invokes A1 to re-route — including parallel dispatch when needed.
+_Avoid_: a1_entry_every_turn, silent wrong-agent replies
 
 ## Memory and visibility
 
 **STM**:
-Volatile intra-session state (`subject_id` binding for DM, active intent, routing hints, `last_turn_at`). No specialist owner field. Dies with the session.
-_Avoid_: cache, short-term cache, conversation_owner
+Volatile intra-session state (`subject_id` binding for DM, `active_intent`, `active_specialist`, routing hints, `last_turn_at`). Dies with the session.
+_Avoid_: cache, short-term cache
 
 **session_close**:
 Closes a session on inactivity timeout only — no calendar-day boundary. Clears STM; A4 eligibility uses time since `last_turn_at` at close.

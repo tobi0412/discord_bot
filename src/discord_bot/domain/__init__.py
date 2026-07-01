@@ -2,6 +2,7 @@
 
 from discord_bot.domain.models import (
     ActiveEvaluable,
+    ActiveSpecialist,
     AgentResult,
     AssistanceMode,
     ChannelMetadata,
@@ -30,6 +31,7 @@ from discord_bot.domain.models import (
 
 __all__ = [
     "ActiveEvaluable",
+    "ActiveSpecialist",
     "AgentResult",
     "AssistanceMode",
     "ChannelMetadata",

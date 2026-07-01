@@ -4,11 +4,33 @@
 
 1. Gateway receives an explicit mention, slash command, or DM.
 2. `AuthRoleCheck`, `SubjectRouter`, and optional `InputExtractor` prepare role, subject, visibility, and current-message code.
-3. `SafetyClassifier` runs before A1 on every inbound student message.
-4. A1 classifies intent and decomposes mixed messages into specialist sub-tasks. Every new student message enters through A1; there is no specialist bypass on later messages.
-5. Each specialist produces a reply fragment. For practice/code sub-tasks, `OutputPolicy` assigns `assistance_mode` before that fragment publishes.
-6. `OutputPolicy` validates each fragment's privacy and pedagogical limits.
-7. `OutboundDispatcher` publishes each approved fragment to Discord as ready (faster specialists may publish before slower ones) and records delivery status.
+3. The same inbound event forks into **two independent branches** that run in parallel on the prepared `turn_context`:
+   - **`safety_monitor`:** `SafetyClassifier` assigns `crisis_level` on every inbound student message. If risk requires escalation, `crisis_escalation` runs on this branch independently of agent work.
+   - **`agent_routing`:** routes the message to A1 or a specialist (see Agent Routing below).
+4. Each specialist produces a reply fragment. For practice/code sub-tasks, `OutputPolicy` assigns `assistance_mode` before that fragment publishes.
+5. `OutputPolicy` validates each fragment's privacy and pedagogical limits.
+6. `OutboundDispatcher` publishes each approved fragment to Discord as ready (faster specialists may publish before slower ones) and records delivery status.
+
+## Agent Routing
+
+Routing runs on the **`agent_routing`** branch only. Both branches run independently; when crisis levels require it, **`OutputPolicy`** blocks substantive specialist publishes for that turn (crisis support still publishes from **`safety_monitor`**).
+
+**New conversation** (no `active_specialist` in STM — e.g. first message in a session, or session reopened after inactivity timeout):
+
+- Route to **A1**.
+- A1 classifies intent, may decompose mixed messages into parallel specialist sub-tasks, and assigns `active_specialist` when routing.
+
+**Continuing conversation** (`active_specialist` is set in STM — A2, A3, or A5):
+
+- Route **directly** to that specialist with the full current message.
+- If the specialist determines the message is not its domain, it returns `handoff_required=true` without publishing (or with a minimal handoff stub) and **A1** re-routes to the appropriate agent(s).
+- On successful handle, the specialist updates `active_specialist` to itself.
+
+**A1 handoff and mixed intent:**
+
+- A1 may dispatch **multiple specialists in parallel** when one message contains several intents (e.g. exam date + exercise help → A3 and A2 concurrently).
+- Each specialist publishes its own fragment when ready; A1 does not merge replies.
+- After a parallel dispatch, A1 sets `active_specialist` to the specialist tied to the **dominant intent** (pedagogical sub-task preferred over admin when both exist).
 
 ## Code And Evaluables
 
@@ -39,13 +61,15 @@ If Config Store lacks a source, say that the information is not available and re
 
 ## Mixed Questions
 
-A1 decomposes mixed messages into parallel specialist sub-tasks. Multi-agent turns have no conversation owner.
+When a **new conversation** reaches A1, or when a continuing specialist hands off with mixed intent, A1 decomposes the message into parallel specialist sub-tasks.
 
-Example: for theory + due date + code, A3 reads Config and publishes when ready; `OutputPolicy` assigns code mode for A2; A2 explains and hints in a separate Discord message when ready. A1 does not assemble a single merged reply.
+Example: *"¿Cuándo es el examen? ¿Me ayudás con este ejercicio?"* → A1 routes admin sub-task to **A3** and pedagogical sub-task to **A2** in parallel. A3 publishes exam dates from Config when ready; `OutputPolicy` assigns code mode for A2; A2 explains the exercise in a separate Discord message when ready. A1 does not assemble a single merged reply.
 
-Specialists may return `handoff_required=true` on their sub-task when the fragment belongs to another agent, is out of scope, or needs crisis handling.
+On a **continuing conversation** routed directly to one specialist, a single-intent follow-up stays with that specialist. If the student mixes intents in one message, the active specialist returns `handoff_required=true` and A1 decomposes as above.
 
-If order matters, safety and privacy always come first, then subject resolution, then routing.
+Specialists may return `handoff_required=true` when the fragment belongs to another agent, is out of scope, or needs crisis handling.
+
+If order matters, subject resolution comes before agent routing; crisis escalation on the safety branch overrides unpublished agent work.
 
 ## Memory And Follow-up
 
@@ -98,8 +122,8 @@ Levels:
 
 Flow:
 
-1. `SafetyClassifier` runs on every inbound student message before A1; A2/A5 are second barriers on their sub-tasks.
-2. For self-harm/risk levels, normal agent work stops.
+1. **`safety_monitor`** runs `SafetyClassifier` on every inbound student message **in parallel** with **`agent_routing`**; A2/A5 may re-check safety on their sub-tasks as a second barrier.
+2. For self-harm/risk levels, **`crisis_escalation`** runs on the safety branch. **`OutputPolicy`** blocks substantive specialist publishes for that turn; crisis support still publishes. Already-published fragments are not rolled back.
 3. `CrisisCaseStore` searches active case by `user_id + subject_id`.
 4. If active case exists, update the same thread; do not create duplicates.
 5. If none exists, `CrisisEscalationProtocol` creates a private teacher crisis thread.
@@ -114,4 +138,4 @@ Crisis data is not ordinary memory, not feedback, not digest material, and not u
 
 Specialist outages degrade only their capability where possible: A2 pedagogical help, A3 admin, A4 follow-up, A5 feedback, A6 new updates. Existing confirmed sources remain usable. MemoryStore outages remove personalization/follow-up.
 
-On multi-agent student turns, each specialist reply is independent: a successful fragment may still publish if another sub-task fails. `OutputPolicy`, `SafetyClassifier`, or `OutboundDispatcher` failures on a given fragment fail closed for that publish only. Turn-level `SafetyClassifier` outage before A1, or `CrisisEscalationProtocol` outage during crisis handling, fails closed for the whole turn.
+On multi-agent student turns, each specialist reply is independent: a successful fragment may still publish if another sub-task fails. `OutputPolicy` or `OutboundDispatcher` failures on a given fragment fail closed for that publish only. A **`safety_monitor`** outage, or `CrisisEscalationProtocol` outage during crisis handling, fails closed for the whole turn (no substantive agent publishes).
