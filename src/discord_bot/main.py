@@ -4,18 +4,37 @@ from __future__ import annotations
 
 import sys
 
+from pydantic import ValidationError
+
+from discord_bot.adapters.llm import LiteLLMClient
 from discord_bot.application.agents.a1_coordinator import A1Coordinator
 from discord_bot.application.pipeline.student_turn import student_turn
+from discord_bot.domain.ports.llm_client import LLMClient
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
+from discord_bot.settings import AppSettings
+
+
+def build_llm_client(settings: AppSettings | None = None) -> LLMClient:
+    """Construct the production LLMClient from environment configuration."""
+    try:
+        resolved = settings or AppSettings()
+    except ValidationError as exc:
+        raise RuntimeError("LITELLM_MODEL_DEFAULT is required") from exc
+    return LiteLLMClient(model_alias=resolved.litellm_model_default)
 
 
 def main() -> None:
     """Minimal entry point — proves package layout without live Discord."""
+    llm_client = build_llm_client()
+    safety_classifier = HybridSafetyClassifier(llm_client)
+    a1_coordinator = A1Coordinator(llm_client)
+
     print("discord-bot skeleton ready")
     print("Package layout: domain / application / adapters / infrastructure")
     print("Student turn pipeline:", student_turn.__name__)
-    print("Safety classifier:", HybridSafetyClassifier.__name__)
-    print("A1 coordinator:", A1Coordinator.__name__)
+    print("Safety classifier:", safety_classifier.__class__.__name__)
+    print("A1 coordinator:", a1_coordinator.__class__.__name__)
+    print("LLM client:", llm_client.__class__.__name__)
 
 
 def run() -> int:

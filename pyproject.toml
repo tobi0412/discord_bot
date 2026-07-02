@@ -13,6 +13,7 @@ dependencies = [
     "discord-py>=2.7.1",
     "litellm>=1.90.1",
     "psycopg[binary]>=3.3.4",
+    "pydantic-settings>=2.14.2",
     "sqlalchemy>=2.0.51",
 ]
 
@@ -47,6 +48,7 @@ packages = ["discord_bot"]
 strict = true
 warn_return_any = true
 warn_unused_configs = true
+plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
