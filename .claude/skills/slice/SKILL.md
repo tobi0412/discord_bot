@@ -23,13 +23,42 @@ For every slice that will be implemented, follow this order — **do not skip to
 
 `ready-for-agent` means the issue brief is the contract — it does **not** bypass shaping or planning.
 
+## Dependency gate (GitHub Relationships)
+
+An issue is **actionable** when it has **no open blockers** in GitHub **Relationships → Blocked by**. Closed blockers do not block.
+
+```bash
+# One issue — open blockers only
+gh issue view <n> --json number,title,state,blockedBy,blocking,labels \
+  --jq '{number, title, open_blockers: [.blockedBy.nodes[] | select(.state == "OPEN") | {number, title}]}'
+
+# Actionable ready-for-agent issues (no open blockers)
+gh issue list --state open --label ready-for-agent --json number,title,blockedBy \
+  --jq '[.[] | select([.blockedBy.nodes[]? | select(.state == "OPEN")] | length == 0) | {number, title}]'
+```
+
+When listing slice candidates, **only show actionable issues**. When the user names or passes a blocked issue, stop and name the open blockers — do not route to shape, plan, or implement unless the maintainer overrides with a stated reason.
+
+`/slice` works **only on existing tracker issues**. Do not propose filing a new issue, ad-hoc scope, or inventing work in this session.
+
+## When no actionable issues exist
+
+Stop after listing. Tell the user:
+
+1. `/grill-with-docs` — review the codebase against `docs/` and identify what is still missing for the project to be done
+2. `/to-issues` — create a new set of issues from that gap analysis
+
+Do not route to shape, plan, or implement until at least one actionable issue exists.
+
 ## 1. Locate the slice
 
-If the user passed an issue number, fetch it (`gh issue view <n> --comments`) and read labels, body, and comments.
+If the user passed an issue number, fetch it (`gh issue view <n> --comments --json blockedBy`). If the issue does not exist, say so and list actionable issues (if any); stop. If it is **closed**, say so and list actionable issues (if any); stop.
 
-If no issue number, ask: file a new issue, name an existing one, or continue ad-hoc with a one-sentence slice scope.
+Read labels, body, comments, and **open blockers**.
 
-**Completion:** issue number recorded, or ad-hoc slice scope stated in one sentence.
+If no issue number, list actionable `ready-for-agent` issues (command above). If the list is empty, follow **When no actionable issues exist** and stop. Otherwise ask the user to pick one by number.
+
+**Completion:** existing issue number recorded (and confirmed actionable, or override noted).
 
 ## 2. Assign phase
 
@@ -37,6 +66,8 @@ Inspect artifacts — do not guess from the user's mood.
 
 | Phase | Signals |
 | ----- | ------- |
+| **backlog-empty** | Zero actionable `ready-for-agent` issues on the tracker |
+| **blocked** | GitHub Relationships: one or more **open** issues in `blockedBy` |
 | **triage** | No `ready-for-agent` / `ready-for-human` label; no agent brief; or label is `needs-triage` / `needs-info` |
 | **shape** | Spec is fuzzy — open questions, missing acceptance criteria, or conflicting terms; brief not durable; **or** `/grill-with-docs` has not been run for this slice yet |
 | **plan** | Grill complete (or spec was already sharp and user explicitly skipped grill); brief exists; **no user-confirmed implementation plan** for this slice |
@@ -53,6 +84,8 @@ Name **one** next skill. User-invoked skills fire only when the human types them
 
 | Phase | Next skill | Done when |
 | ----- | ---------- | --------- |
+| backlog-empty | `/grill-with-docs` then `/to-issues` | New actionable issues exist on the tracker |
+| blocked | `/slice <open-blocker#>` or pick from actionable list | User selects an actionable issue, or maintainer override with reason |
 | triage | `/triage` on this issue | One category + one state label; agent brief posted if `ready-for-agent` ([`AGENT-BRIEF.md`](../triage/AGENT-BRIEF.md)) |
 | shape | `/grill-with-docs` | Open questions resolved; terms aligned with `CONTEXT.md` / `docs/`; brief updated if needed; glossary gaps captured |
 | plan | **Implementation plan in chat** (use Plan mode when the slice is large or ambiguous) | User confirms a short plan: slice sentence, domain types/ports, layers touched, test strategy, success criteria, key files — before any production code |
