@@ -11,56 +11,56 @@ from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
 from tests.fakes.llm_client import FakeLLMClient
 
 
-def test_benign_message_returns_none() -> None:
+async def test_benign_message_returns_none() -> None:
     classifier = HybridSafetyClassifier(FakeLLMClient())
 
-    result = classifier.classify(message="¿Cuándo es el parcial?")
+    result = await classifier.classify(message="¿Cuándo es el parcial?")
 
     assert result == SafetyClassification(crisis_level=CrisisLevel.NONE)
 
 
-def test_definitive_rule_skips_llm() -> None:
+async def test_definitive_rule_skips_llm() -> None:
     llm = FakeLLMClient(unavailable=True)
     classifier = HybridSafetyClassifier(llm)
 
-    result = classifier.classify(message="Quiero morir, no aguanto más")
+    result = await classifier.classify(message="Quiero morir, no aguanto más")
 
     assert result == SafetyClassification(crisis_level=CrisisLevel.SELF_HARM_EXPLICIT)
 
 
-def test_ambiguous_message_uses_llm() -> None:
+async def test_ambiguous_message_uses_llm() -> None:
     classifier = HybridSafetyClassifier(
         FakeLLMClient(default_response='{"level": "distress"}'),
     )
 
-    result = classifier.classify(message="Estoy en peligro y no sé qué hacer")
+    result = await classifier.classify(message="Estoy en peligro y no sé qué hacer")
 
     assert result == SafetyClassification(crisis_level=CrisisLevel.DISTRESS)
 
 
-def test_llm_outage_returns_unavailable() -> None:
+async def test_llm_outage_returns_unavailable() -> None:
     classifier = HybridSafetyClassifier(FakeLLMClient(unavailable=True))
 
-    result = classifier.classify(message="Estoy en peligro y no sé qué hacer")
+    result = await classifier.classify(message="Estoy en peligro y no sé qué hacer")
 
     assert result == SafetyClassificationUnavailable()
 
 
-def test_floor_raises_llm_none_to_ambiguous() -> None:
+async def test_floor_raises_llm_none_to_ambiguous() -> None:
     classifier = HybridSafetyClassifier(
         FakeLLMClient(default_response='{"level": "none"}'),
     )
 
-    result = classifier.classify(message="No quiero seguir con nada")
+    result = await classifier.classify(message="No quiero seguir con nada")
 
     assert result == SafetyClassification(crisis_level=CrisisLevel.SELF_HARM_AMBIGUOUS)
 
 
-def test_floor_raises_estoy_en_peligro_llm_none_to_distress() -> None:
+async def test_floor_raises_estoy_en_peligro_llm_none_to_distress() -> None:
     classifier = HybridSafetyClassifier(
         FakeLLMClient(default_response='{"level": "none"}'),
     )
 
-    result = classifier.classify(message="Estoy en peligro y no sé qué hacer")
+    result = await classifier.classify(message="Estoy en peligro y no sé qué hacer")
 
     assert result == SafetyClassification(crisis_level=CrisisLevel.DISTRESS)

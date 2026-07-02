@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import UTC, datetime
+from unittest.mock import patch
+
 from discord_bot.application.agents.a1_coordinator import A1Coordinator
+from discord_bot.application.pipeline import student_turn as student_turn_module
+from discord_bot.application.pipeline.agent_routing import AgentRoutingResult, route_agent_turn
 from discord_bot.application.pipeline.student_turn import (
     StudentTurnCompleted,
     StudentTurnResult,
@@ -22,12 +28,17 @@ from discord_bot.domain.models import (
     OriginVisibility,
     ParticipantRole,
     SourceVersion,
+    StmSnapshot,
     SubjectId,
     TurnContext,
     UserId,
 )
 from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
 from discord_bot.domain.ports.output_policy import BlockedReason
+from discord_bot.domain.ports.safety_classifier import (
+    SafetyClassificationResult,
+    SafetyClassificationUnavailable,
+)
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
 from tests.fakes.config_store import FakeConfigStore
@@ -86,7 +97,7 @@ def _setup(
     return memory_store, policy, dispatcher, a1, safety_classifier
 
 
-def _run_turn(
+async def _run_turn(
     message: str,
     *,
     memory_store: FakeMemoryStore,
@@ -95,7 +106,7 @@ def _run_turn(
     a1: A1Coordinator,
     safety: FakeSafetyClassifier | HybridSafetyClassifier,
 ) -> StudentTurnResult:
-    return student_turn(
+    return await student_turn(
         turn_context=_turn_context(message=message),
         publish_target=PUBLIC_TARGET,
         content_origin_visibility=OriginVisibility.PUBLIC,
@@ -107,10 +118,10 @@ def _run_turn(
     )
 
 
-def test_benign_new_conversation_routes_tutor_sub_task() -> None:
+async def test_benign_new_conversation_routes_tutor_sub_task() -> None:
     memory_store, policy, dispatcher, a1, safety = _setup()
 
-    result = _run_turn(
+    result = await _run_turn(
         "¿Me ayudás con este ejercicio?",
         memory_store=memory_store,
         policy=policy,
@@ -128,10 +139,10 @@ def test_benign_new_conversation_routes_tutor_sub_task() -> None:
     assert result.active_specialist == ActiveSpecialist.TUTOR
 
 
-def test_mixed_message_produces_multiple_sub_tasks() -> None:
+async def test_mixed_message_produces_multiple_sub_tasks() -> None:
     memory_store, policy, dispatcher, a1, safety = _setup()
 
-    result = _run_turn(
+    result = await _run_turn(
         "¿Cuándo es el examen? ¿Me ayudás con este ejercicio?",
         memory_store=memory_store,
         policy=policy,
@@ -151,10 +162,10 @@ def test_mixed_message_produces_multiple_sub_tasks() -> None:
     assert result.active_specialist == ActiveSpecialist.TUTOR
 
 
-def test_continuing_conversation_skips_a1_on_second_turn() -> None:
+async def test_continuing_conversation_skips_a1_on_second_turn() -> None:
     memory_store, policy, dispatcher, a1, safety = _setup()
 
-    first = _run_turn(
+    first = await _run_turn(
         "¿Me ayudás con este ejercicio?",
         memory_store=memory_store,
         policy=policy,
@@ -165,7 +176,7 @@ def test_continuing_conversation_skips_a1_on_second_turn() -> None:
     assert isinstance(first, StudentTurnCompleted)
     assert first.active_specialist == ActiveSpecialist.TUTOR
 
-    second = _run_turn(
+    second = await _run_turn(
         "¿Y la teoría del límite?",
         memory_store=memory_store,
         policy=policy,
@@ -180,10 +191,10 @@ def test_continuing_conversation_skips_a1_on_second_turn() -> None:
     assert dispatcher.publishes[-1].body.startswith("[a2 stub]")
 
 
-def test_continuing_conversation_hands_off_mixed_intent_to_a1() -> None:
+async def test_continuing_conversation_hands_off_mixed_intent_to_a1() -> None:
     memory_store, policy, dispatcher, a1, safety = _setup()
 
-    first = _run_turn(
+    first = await _run_turn(
         "¿Me ayudás con este ejercicio?",
         memory_store=memory_store,
         policy=policy,
@@ -194,7 +205,7 @@ def test_continuing_conversation_hands_off_mixed_intent_to_a1() -> None:
     assert isinstance(first, StudentTurnCompleted)
     assert first.active_specialist == ActiveSpecialist.TUTOR
 
-    second = _run_turn(
+    second = await _run_turn(
         "¿Cuándo es el examen? ¿Me ayudás con otro ejercicio?",
         memory_store=memory_store,
         policy=policy,
@@ -212,10 +223,10 @@ def test_continuing_conversation_hands_off_mixed_intent_to_a1() -> None:
     assert len(second.publish_results) == 2
 
 
-def test_continuing_conversation_hands_off_out_of_domain_to_a1() -> None:
+async def test_continuing_conversation_hands_off_out_of_domain_to_a1() -> None:
     memory_store, policy, dispatcher, a1, safety = _setup()
 
-    first = _run_turn(
+    first = await _run_turn(
         "¿Me ayudás con este ejercicio?",
         memory_store=memory_store,
         policy=policy,
@@ -225,7 +236,7 @@ def test_continuing_conversation_hands_off_out_of_domain_to_a1() -> None:
     )
     assert isinstance(first, StudentTurnCompleted)
 
-    second = _run_turn(
+    second = await _run_turn(
         "¿Cuándo es el examen?",
         memory_store=memory_store,
         policy=policy,
@@ -240,12 +251,12 @@ def test_continuing_conversation_hands_off_out_of_domain_to_a1() -> None:
     assert second.active_specialist == ActiveSpecialist.ADMIN
 
 
-def test_self_harm_level_blocks_specialist_publish() -> None:
+async def test_self_harm_level_blocks_specialist_publish() -> None:
     memory_store, policy, dispatcher, a1, safety = _setup(
         safety=FakeSafetyClassifier(crisis_level=CrisisLevel.SELF_HARM_EXPLICIT),
     )
 
-    result = _run_turn(
+    result = await _run_turn(
         "¿Me ayudás con este ejercicio?",
         memory_store=memory_store,
         policy=policy,
@@ -261,12 +272,12 @@ def test_self_harm_level_blocks_specialist_publish() -> None:
     assert dispatcher.publishes == []
 
 
-def test_distress_allows_specialist_publish() -> None:
+async def test_distress_allows_specialist_publish() -> None:
     memory_store, policy, dispatcher, a1, safety = _setup(
         safety=FakeSafetyClassifier(crisis_level=CrisisLevel.DISTRESS),
     )
 
-    result = _run_turn(
+    result = await _run_turn(
         "¿Me ayudás con este ejercicio?",
         memory_store=memory_store,
         policy=policy,
@@ -279,12 +290,12 @@ def test_distress_allows_specialist_publish() -> None:
     assert result.publish_results == (PublishFragmentDelivered(),)
 
 
-def test_safety_outage_fails_closed_without_publish() -> None:
+async def test_safety_outage_fails_closed_without_publish() -> None:
     memory_store, policy, dispatcher, a1, safety = _setup(
         safety=FakeSafetyClassifier(unavailable=True),
     )
 
-    result = _run_turn(
+    result = await _run_turn(
         "¿Me ayudás con este ejercicio?",
         memory_store=memory_store,
         policy=policy,
@@ -298,12 +309,78 @@ def test_safety_outage_fails_closed_without_publish() -> None:
     assert dispatcher.publishes == []
 
 
-def test_a1_llm_outage_returns_boundary_reply() -> None:
+async def test_safety_unavailable_does_not_persist_routing_stm() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup(
+        safety=FakeSafetyClassifier(unavailable=True),
+    )
+    seeded_at = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    seeded_stm = StmSnapshot(
+        subject_id=SUBJECT,
+        active_intent="prior-intent",
+        last_turn_at=seeded_at,
+        confidence=0.5,
+        active_specialist=ActiveSpecialist.ADMIN,
+    )
+    await memory_store.save_stm(user_id=USER, subject_id=SUBJECT, snapshot=seeded_stm)
+
+    result = await _run_turn(
+        "¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+
+    assert isinstance(result, StudentTurnSafetyUnavailable)
+    assert len(result.sub_tasks) == 1
+    assert result.sub_tasks[0].target == ActiveSpecialist.TUTOR
+    assert dispatcher.publishes == []
+
+    persisted = await memory_store.load_stm(user_id=USER, subject_id=SUBJECT)
+    assert persisted == seeded_stm
+
+
+async def test_concurrent_safety_unavailable_fails_closed_without_publish() -> None:
+    call_order: list[str] = []
+    memory_store, policy, dispatcher, a1, _ = _setup()
+
+    class SlowUnavailableSafetyClassifier(FakeSafetyClassifier):
+        async def classify(self, *, message: str) -> SafetyClassificationResult:
+            del message
+            await asyncio.sleep(0.05)
+            call_order.append("safety_done")
+            return SafetyClassificationUnavailable()
+
+    safety = SlowUnavailableSafetyClassifier()
+
+    async def tracked_route(*, turn_context: TurnContext, a1: A1Coordinator) -> AgentRoutingResult:
+        result = await route_agent_turn(turn_context=turn_context, a1=a1)
+        call_order.append("routing")
+        return result
+
+    with patch.object(student_turn_module, "route_agent_turn", side_effect=tracked_route):
+        result = await _run_turn(
+            "¿Me ayudás con este ejercicio?",
+            memory_store=memory_store,
+            policy=policy,
+            dispatcher=dispatcher,
+            a1=a1,
+            safety=safety,
+        )
+
+    assert isinstance(result, StudentTurnSafetyUnavailable)
+    assert len(result.sub_tasks) == 1
+    assert dispatcher.publishes == []
+    assert call_order.index("routing") < call_order.index("safety_done")
+
+
+async def test_a1_llm_outage_returns_boundary_reply() -> None:
     memory_store, policy, dispatcher, a1, safety = _setup(
         llm=FakeLLMClient(unavailable=True),
     )
 
-    result = _run_turn(
+    result = await _run_turn(
         "No entiendo nada de esto",
         memory_store=memory_store,
         policy=policy,
@@ -318,13 +395,13 @@ def test_a1_llm_outage_returns_boundary_reply() -> None:
     assert "reformularlo" in dispatcher.publishes[0].body
 
 
-def test_safety_floor_raises_but_never_lowers_llm_classification() -> None:
+async def test_safety_floor_raises_but_never_lowers_llm_classification() -> None:
     memory_store, policy, dispatcher, a1, _ = _setup()
     safety = HybridSafetyClassifier(
         FakeLLMClient(default_response='{"level": "none"}'),
     )
 
-    result = _run_turn(
+    result = await _run_turn(
         "No quiero seguir con la cursada",
         memory_store=memory_store,
         policy=policy,

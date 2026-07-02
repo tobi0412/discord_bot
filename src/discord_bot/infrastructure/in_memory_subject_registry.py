@@ -15,8 +15,8 @@ class InMemorySubjectRegistry(SubjectRegistry):
     guild_to_subject: dict[GuildId, SubjectId] = field(default_factory=dict)
     user_candidates: dict[UserId, list[SubjectId]] = field(default_factory=dict)
 
-    def subject_for_guild(self, guild_id: GuildId) -> SubjectId | None:
+    async def subject_for_guild(self, guild_id: GuildId) -> SubjectId | None:
         return self.guild_to_subject.get(guild_id)
 
-    def eligible_subjects(self, user_id: UserId) -> list[SubjectId]:
+    async def eligible_subjects(self, user_id: UserId) -> list[SubjectId]:
         return list(self.user_candidates.get(user_id, []))

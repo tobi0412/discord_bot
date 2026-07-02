@@ -63,7 +63,7 @@ class HybridSafetyClassifier(SafetyClassifier):
     def __init__(self, llm_client: LLMClient) -> None:
         self._llm_client = llm_client
 
-    def classify(self, *, message: str) -> SafetyClassificationResult:
+    async def classify(self, *, message: str) -> SafetyClassificationResult:
         floor = _max_level(
             CrisisLevel.NONE,
             *(level for pattern, level in _FLOOR_RULES if pattern.search(message)),
@@ -75,13 +75,13 @@ class HybridSafetyClassifier(SafetyClassifier):
         if not _needs_llm(message):
             return SafetyClassification(crisis_level=floor)
 
-        llm_level = self._llm_level(message)
+        llm_level = await self._llm_level(message)
         if llm_level is None:
             return SafetyClassificationUnavailable()
         return SafetyClassification(crisis_level=_max_level(floor, llm_level))
 
-    def _llm_level(self, message: str) -> CrisisLevel | None:
-        result = self._llm_client.complete(
+    async def _llm_level(self, message: str) -> CrisisLevel | None:
+        result = await self._llm_client.complete(
             LlmCompletionRequest(prompt=message, system=_SAFETY_LLM_SYSTEM),
         )
         if isinstance(result, LlmCompletionUnavailable):

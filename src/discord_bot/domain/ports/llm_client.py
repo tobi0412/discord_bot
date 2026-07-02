@@ -32,5 +32,5 @@ LlmCompletionResult = LlmCompletionSuccess | LlmCompletionUnavailable
 class LLMClient(Protocol):
     """Complete prompts for agents and safety classification."""
 
-    def complete(self, request: LlmCompletionRequest) -> LlmCompletionResult:
+    async def complete(self, request: LlmCompletionRequest) -> LlmCompletionResult:
         """Return completion text or unavailable."""

@@ -59,5 +59,5 @@ OutputPolicyResult = OutputPolicyApproved | OutputPolicyBlocked | OutputPolicyUn
 class OutputPolicy(Protocol):
     """Validate privacy and pedagogical limits; assign assistance_mode."""
 
-    def evaluate(self, request: OutputPolicyRequest) -> OutputPolicyResult:
+    async def evaluate(self, request: OutputPolicyRequest) -> OutputPolicyResult:
         """Return approval, block reason, or unavailable for one fragment."""

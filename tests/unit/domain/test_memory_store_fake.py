@@ -16,7 +16,9 @@ from discord_bot.domain.models import (
 from tests.fakes.memory_store import FakeMemoryStore
 
 
-def test_fake_memory_store_partitions_by_user_and_subject(memory_store: FakeMemoryStore) -> None:
+async def test_fake_memory_store_partitions_by_user_and_subject(
+    memory_store: FakeMemoryStore,
+) -> None:
     algebra = SubjectId("algebra")
     calculus = SubjectId("calculus")
     alice = UserId("alice")
@@ -28,14 +30,14 @@ def test_fake_memory_store_partitions_by_user_and_subject(memory_store: FakeMemo
         confidence=0.8,
     )
 
-    memory_store.save_stm(user_id=alice, subject_id=algebra, snapshot=snapshot)
+    await memory_store.save_stm(user_id=alice, subject_id=algebra, snapshot=snapshot)
 
-    assert memory_store.load_stm(user_id=alice, subject_id=algebra) == snapshot
-    assert memory_store.load_stm(user_id=alice, subject_id=calculus) is None
-    assert memory_store.load_stm(user_id=bob, subject_id=algebra) is None
+    assert await memory_store.load_stm(user_id=alice, subject_id=algebra) == snapshot
+    assert await memory_store.load_stm(user_id=alice, subject_id=calculus) is None
+    assert await memory_store.load_stm(user_id=bob, subject_id=algebra) is None
 
 
-def test_turn_context_can_carry_stm_loaded_from_fake(memory_store: FakeMemoryStore) -> None:
+async def test_turn_context_can_carry_stm_loaded_from_fake(memory_store: FakeMemoryStore) -> None:
     subject_id = SubjectId("physics")
     user_id = UserId("student-7")
     snapshot = StmSnapshot(
@@ -44,7 +46,7 @@ def test_turn_context_can_carry_stm_loaded_from_fake(memory_store: FakeMemorySto
         last_turn_at=None,
         confidence=None,
     )
-    memory_store.save_stm(user_id=user_id, subject_id=subject_id, snapshot=snapshot)
+    await memory_store.save_stm(user_id=user_id, subject_id=subject_id, snapshot=snapshot)
 
     context = TurnContext(
         subject_id=subject_id,
@@ -58,7 +60,7 @@ def test_turn_context_can_carry_stm_loaded_from_fake(memory_store: FakeMemorySto
             guild_id=None,
         ),
         validated_code=None,
-        stm=memory_store.load_stm(user_id=user_id, subject_id=subject_id),
+        stm=await memory_store.load_stm(user_id=user_id, subject_id=subject_id),
     )
 
     assert context.stm == snapshot

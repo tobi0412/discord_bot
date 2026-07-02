@@ -65,7 +65,7 @@ class ConfigStoreOutputPolicy(OutputPolicy):
     def __init__(self, config_store: ConfigStore) -> None:
         self._config_store = config_store
 
-    def evaluate(self, request: OutputPolicyRequest) -> OutputPolicyResult:
+    async def evaluate(self, request: OutputPolicyRequest) -> OutputPolicyResult:
         if request.crisis_level in _CRISIS_BLOCK_LEVELS:
             return OutputPolicyBlocked(reason=BlockedReason.CRISIS)
 
@@ -75,7 +75,7 @@ class ConfigStoreOutputPolicy(OutputPolicy):
         ):
             return OutputPolicyBlocked(reason=BlockedReason.PRIVACY)
 
-        config_result = self._config_store.get_field(
+        config_result = await self._config_store.get_field(
             subject_id=request.subject_id,
             field=ConfigStoreField.ACTIVE_EVALUABLES,
         )

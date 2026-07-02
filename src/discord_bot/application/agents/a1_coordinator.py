@@ -85,9 +85,11 @@ class A1Coordinator:
     def __init__(self, llm_client: LLMClient) -> None:
         self._llm_client = llm_client
 
-    def route(self, *, message: str) -> A1Result:
+    async def route(self, *, message: str) -> A1Result:
         """Return sub-task descriptors or a boundary reply."""
-        targets = self._detect_targets(message) or self._llm_targets(message)
+        targets = self._detect_targets(message)
+        if not targets:
+            targets = await self._llm_targets(message)
         if not targets:
             return A1BoundaryReply(reply=_BOUNDARY_REPLY)
         return _decomposition(message, targets)
@@ -113,8 +115,8 @@ class A1Coordinator:
                 targets.add(specialist)
         return targets
 
-    def _llm_targets(self, message: str) -> set[ActiveSpecialist]:
-        result = self._llm_client.complete(
+    async def _llm_targets(self, message: str) -> set[ActiveSpecialist]:
+        result = await self._llm_client.complete(
             LlmCompletionRequest(prompt=message, system=_A1_LLM_SYSTEM),
         )
         if isinstance(result, LlmCompletionUnavailable):

@@ -33,7 +33,7 @@ class FakeConfigStore:
         """Insert or replace a published Config Store field value for tests."""
         self._fields[(subject_id, field)] = (value, source_version)
 
-    def get_field(
+    async def get_field(
         self,
         *,
         subject_id: SubjectId,

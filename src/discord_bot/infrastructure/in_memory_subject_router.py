@@ -19,19 +19,22 @@ class InMemorySubjectRouter(SubjectRouter):
     def __init__(self, registry: SubjectRegistry) -> None:
         self._registry = registry
 
-    def resolve(self, request: SubjectRouterRequest) -> SubjectResolution:
+    async def resolve(self, request: SubjectRouterRequest) -> SubjectResolution:
         if request.guild_id is not None:
-            return self._resolve_in_guild(request.guild_id)
-        return self._resolve_dm(request)
+            return await self._resolve_in_guild(request.guild_id)
+        return await self._resolve_dm(request)
 
-    def _resolve_in_guild(self, guild_id: GuildId) -> SubjectResolution:
-        subject_id = self._registry.subject_for_guild(guild_id)
+    async def _resolve_in_guild(self, guild_id: GuildId) -> SubjectResolution:
+        subject_id = await self._registry.subject_for_guild(guild_id)
         if subject_id is None:
             return UnknownGuild()
         return Resolved(subject_id=subject_id)
 
-    def _resolve_dm(self, request: SubjectRouterRequest) -> SubjectResolution:
-        eligible_subjects = sorted(self._registry.eligible_subjects(request.user_id), key=str)
+    async def _resolve_dm(self, request: SubjectRouterRequest) -> SubjectResolution:
+        eligible_subjects = sorted(
+            await self._registry.eligible_subjects(request.user_id),
+            key=str,
+        )
 
         for new_subject_id in (request.switched_subject_id, request.bound_subject_id):
             if new_subject_id is not None and new_subject_id in eligible_subjects:

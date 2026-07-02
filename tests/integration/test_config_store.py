@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import tempfile
 from pathlib import Path
 
@@ -26,7 +27,7 @@ VERSION = SourceVersion("018f5e12-3c4a-7000-8000-000000000001")
 
 
 @pytest.mark.integration
-def test_sqlalchemy_config_store_reads_seeded_fields() -> None:
+async def test_sqlalchemy_config_store_reads_seeded_fields() -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
         database_url = f"sqlite:///{Path(tmpdir) / 'config.db'}"
         engine = create_engine(database_url)
@@ -52,12 +53,12 @@ def test_sqlalchemy_config_store_reads_seeded_fields() -> None:
 
             store = SqlAlchemyConfigStore(session)
 
-            dates = store.get_field(subject_id=SUBJECT, field=ConfigStoreField.DATES)
-            evaluables = store.get_field(
+            dates = await store.get_field(subject_id=SUBJECT, field=ConfigStoreField.DATES)
+            evaluables = await store.get_field(
                 subject_id=SUBJECT,
                 field=ConfigStoreField.ACTIVE_EVALUABLES,
             )
-            missing = store.get_field(subject_id=SUBJECT, field=ConfigStoreField.MODALITY)
+            missing = await store.get_field(subject_id=SUBJECT, field=ConfigStoreField.MODALITY)
 
     assert dates == ConfigStoreFieldAvailable(
         value="Primer parcial: 15 de agosto.",
@@ -68,3 +69,51 @@ def test_sqlalchemy_config_store_reads_seeded_fields() -> None:
         source_version=VERSION,
     )
     assert missing == ConfigStoreFieldUnavailable()
+
+
+@pytest.mark.integration
+async def test_sqlalchemy_config_store_concurrent_reads_are_safe() -> None:
+    """Concurrent get_field calls must not share the sync Session across threads."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        database_url = f"sqlite:///{Path(tmpdir) / 'config.db'}"
+        engine = create_engine(database_url)
+        upgrade_config_store_to_head(database_url)
+
+        with Session(engine) as session:
+            seed_config_store_field(
+                session,
+                subject_id=SUBJECT,
+                field=ConfigStoreField.DATES,
+                value="Primer parcial: 15 de agosto.",
+                source_version=VERSION,
+            )
+            seed_config_store_field(
+                session,
+                subject_id=SUBJECT,
+                field=ConfigStoreField.ACTIVE_EVALUABLES,
+                value=(
+                    ActiveEvaluable(label="TP2", assistance_mode_floor=AssistanceMode.GUIDED_ONLY),
+                ),
+                source_version=VERSION,
+            )
+
+            store = SqlAlchemyConfigStore(session)
+
+            dates_one, evaluables, dates_two = await asyncio.gather(
+                store.get_field(subject_id=SUBJECT, field=ConfigStoreField.DATES),
+                store.get_field(subject_id=SUBJECT, field=ConfigStoreField.ACTIVE_EVALUABLES),
+                store.get_field(subject_id=SUBJECT, field=ConfigStoreField.DATES),
+            )
+
+    assert (
+        dates_one
+        == dates_two
+        == ConfigStoreFieldAvailable(
+            value="Primer parcial: 15 de agosto.",
+            source_version=VERSION,
+        )
+    )
+    assert evaluables == ConfigStoreFieldAvailable(
+        value=(ActiveEvaluable(label="TP2", assistance_mode_floor=AssistanceMode.GUIDED_ONLY),),
+        source_version=VERSION,
+    )

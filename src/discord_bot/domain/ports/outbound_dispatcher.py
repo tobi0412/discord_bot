@@ -64,5 +64,5 @@ OutboundDispatchResult = (
 class OutboundDispatcher(Protocol):
     """Write approved fragments to Discord and record delivery status."""
 
-    def dispatch(self, request: OutboundDispatchRequest) -> OutboundDispatchResult:
+    async def dispatch(self, request: OutboundDispatchRequest) -> OutboundDispatchResult:
         """Attempt delivery for one approved fragment."""

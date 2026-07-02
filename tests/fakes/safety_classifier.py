@@ -23,7 +23,7 @@ class FakeSafetyClassifier(SafetyClassifier):
         self._crisis_level = crisis_level
         self._unavailable = unavailable
 
-    def classify(self, *, message: str) -> SafetyClassificationResult:
+    async def classify(self, *, message: str) -> SafetyClassificationResult:
         del message
         if self._unavailable:
             return SafetyClassificationUnavailable()

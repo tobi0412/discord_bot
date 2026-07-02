@@ -10,10 +10,10 @@ from discord_bot.domain.models import StmSnapshot, SubjectId, UserId
 class MemoryStore(Protocol):
     """Load and persist short-term session state for a student in one subject."""
 
-    def load_stm(self, *, user_id: UserId, subject_id: SubjectId) -> StmSnapshot | None:
+    async def load_stm(self, *, user_id: UserId, subject_id: SubjectId) -> StmSnapshot | None:
         """Return the current STM snapshot, or None when no session exists."""
 
-    def save_stm(
+    async def save_stm(
         self,
         *,
         user_id: UserId,

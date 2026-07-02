@@ -26,5 +26,5 @@ class SubjectRouterRequest:
 class SubjectRouter(Protocol):
     """Resolve subject_id for a turn from guild context or DM binding rules."""
 
-    def resolve(self, request: SubjectRouterRequest) -> SubjectResolution:
+    async def resolve(self, request: SubjectRouterRequest) -> SubjectResolution:
         """Return how the turn's subject was resolved, or why it was not."""

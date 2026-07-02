@@ -42,7 +42,7 @@ class AgentRoutingDirect:
 AgentRoutingResult = AgentRoutingDecomposition | AgentRoutingBoundary | AgentRoutingDirect
 
 
-def route_agent_turn(*, turn_context: TurnContext, a1: A1Coordinator) -> AgentRoutingResult:
+async def route_agent_turn(*, turn_context: TurnContext, a1: A1Coordinator) -> AgentRoutingResult:
     """Route to A1 or directly to the active specialist."""
     stm = turn_context.stm
     if (
@@ -55,7 +55,7 @@ def route_agent_turn(*, turn_context: TurnContext, a1: A1Coordinator) -> AgentRo
             reply=_stub_specialist_reply(specialist, turn_context.message),
         )
 
-    a1_result = a1.route(message=turn_context.message)
+    a1_result = await a1.route(message=turn_context.message)
     if isinstance(a1_result, A1BoundaryReply):
         return AgentRoutingBoundary(reply=a1_result.reply)
     return AgentRoutingDecomposition(

@@ -25,7 +25,7 @@ class FakeOutboundDispatcher(OutboundDispatcher):
         self.fail_reason = fail_reason
         self.publishes: list[OutboundDispatchRequest] = []
 
-    def dispatch(self, request: OutboundDispatchRequest) -> OutboundDispatchResult:
+    async def dispatch(self, request: OutboundDispatchRequest) -> OutboundDispatchResult:
         if self.unavailable:
             return OutboundDispatchUnavailable()
         self.publishes.append(request)

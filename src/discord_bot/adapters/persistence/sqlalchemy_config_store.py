@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -25,8 +27,22 @@ class SqlAlchemyConfigStore(ConfigStore):
 
     def __init__(self, session: Session) -> None:
         self._session = session
+        self._lock = asyncio.Lock()
 
-    def get_field(
+    async def get_field(
+        self,
+        *,
+        subject_id: SubjectId,
+        field: ConfigStoreField,
+    ) -> ConfigStoreFieldResult:
+        async with self._lock:
+            return await asyncio.to_thread(
+                self._get_field_sync,
+                subject_id=subject_id,
+                field=field,
+            )
+
+    def _get_field_sync(
         self,
         *,
         subject_id: SubjectId,

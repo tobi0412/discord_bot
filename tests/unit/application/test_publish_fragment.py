@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from discord_bot.application.publishing.publish_fragment import (
     PublishFragmentDelivered,
     PublishFragmentDispatchUnavailable,
@@ -49,11 +51,11 @@ def _setup() -> tuple[ConfigStoreOutputPolicy, FakeOutboundDispatcher]:
     return ConfigStoreOutputPolicy(store), FakeOutboundDispatcher()
 
 
-def test_happy_path_delivers_and_records_publish() -> None:
+async def test_happy_path_delivers_and_records_publish() -> None:
     policy, dispatcher = _setup()
     fragment = SpecialistReply(body="Mirá este hint.", handoff_required=False)
 
-    result = publish_fragment(
+    result = await publish_fragment(
         fragment=fragment,
         inbound_message="¿Me das una pista?",
         subject_id=SUBJECT,
@@ -70,11 +72,11 @@ def test_happy_path_delivers_and_records_publish() -> None:
     assert dispatcher.publishes[0].assistance_mode == AssistanceMode.NORMAL
 
 
-def test_privacy_block_does_not_dispatch() -> None:
+async def test_privacy_block_does_not_dispatch() -> None:
     policy, dispatcher = _setup()
     fragment = SpecialistReply(body="Contenido privado.", handoff_required=False)
 
-    result = publish_fragment(
+    result = await publish_fragment(
         fragment=fragment,
         inbound_message="¿Me das una pista?",
         subject_id=SUBJECT,
@@ -89,13 +91,13 @@ def test_privacy_block_does_not_dispatch() -> None:
     assert dispatcher.publishes == []
 
 
-def test_policy_unavailable_fails_closed_without_dispatch() -> None:
+async def test_policy_unavailable_fails_closed_without_dispatch() -> None:
     store = FakeConfigStore()
     policy = ConfigStoreOutputPolicy(store)
     dispatcher = FakeOutboundDispatcher()
     fragment = SpecialistReply(body="Hola.", handoff_required=False)
 
-    result = publish_fragment(
+    result = await publish_fragment(
         fragment=fragment,
         inbound_message="¿Me das una pista?",
         subject_id=SUBJECT,
@@ -110,12 +112,12 @@ def test_policy_unavailable_fails_closed_without_dispatch() -> None:
     assert dispatcher.publishes == []
 
 
-def test_dispatcher_unavailable_fails_closed_without_recording() -> None:
+async def test_dispatcher_unavailable_fails_closed_without_recording() -> None:
     policy, dispatcher = _setup()
     dispatcher.unavailable = True
     fragment = SpecialistReply(body="Hola.", handoff_required=False)
 
-    result = publish_fragment(
+    result = await publish_fragment(
         fragment=fragment,
         inbound_message="¿Me das una pista?",
         subject_id=SUBJECT,
@@ -130,12 +132,12 @@ def test_dispatcher_unavailable_fails_closed_without_recording() -> None:
     assert dispatcher.publishes == []
 
 
-def test_empty_body_skips_policy_and_dispatch() -> None:
+async def test_empty_body_skips_policy_and_dispatch() -> None:
     class SpyOutputPolicy(OutputPolicy):
         def __init__(self) -> None:
             self.called = False
 
-        def evaluate(self, request: OutputPolicyRequest) -> OutputPolicyResult:
+        async def evaluate(self, request: OutputPolicyRequest) -> OutputPolicyResult:
             self.called = True
             return OutputPolicyApproved(assistance_mode=AssistanceMode.NORMAL)
 
@@ -143,7 +145,7 @@ def test_empty_body_skips_policy_and_dispatch() -> None:
     dispatcher = FakeOutboundDispatcher()
     fragment = SpecialistReply(body="   ", handoff_required=True)
 
-    result = publish_fragment(
+    result = await publish_fragment(
         fragment=fragment,
         inbound_message="¿Me das una pista?",
         subject_id=SUBJECT,
@@ -159,32 +161,34 @@ def test_empty_body_skips_policy_and_dispatch() -> None:
     assert dispatcher.publishes == []
 
 
-def test_independent_fragments_publish_separately() -> None:
+async def test_independent_fragments_publish_separately() -> None:
     policy, dispatcher = _setup()
 
-    first = publish_fragment(
-        fragment=SpecialistReply(body="Primero.", handoff_required=False),
-        inbound_message="Primera pregunta.",
-        subject_id=SUBJECT,
-        user_id=USER,
-        content_origin_visibility=OriginVisibility.PUBLIC,
-        publish_target=PUBLIC_TARGET,
-        output_policy=policy,
-        outbound_dispatcher=dispatcher,
-    )
-    second = publish_fragment(
-        fragment=SpecialistReply(body="Segundo.", handoff_required=False),
-        inbound_message="Segunda pregunta.",
-        subject_id=SUBJECT,
-        user_id=USER,
-        content_origin_visibility=OriginVisibility.PUBLIC,
-        publish_target=PUBLIC_TARGET,
-        output_policy=policy,
-        outbound_dispatcher=dispatcher,
+    first, second = await asyncio.gather(
+        publish_fragment(
+            fragment=SpecialistReply(body="Primero.", handoff_required=False),
+            inbound_message="Primera pregunta.",
+            subject_id=SUBJECT,
+            user_id=USER,
+            content_origin_visibility=OriginVisibility.PUBLIC,
+            publish_target=PUBLIC_TARGET,
+            output_policy=policy,
+            outbound_dispatcher=dispatcher,
+        ),
+        publish_fragment(
+            fragment=SpecialistReply(body="Segundo.", handoff_required=False),
+            inbound_message="Segunda pregunta.",
+            subject_id=SUBJECT,
+            user_id=USER,
+            content_origin_visibility=OriginVisibility.PUBLIC,
+            publish_target=PUBLIC_TARGET,
+            output_policy=policy,
+            outbound_dispatcher=dispatcher,
+        ),
     )
 
     assert first == PublishFragmentDelivered()
     assert second == PublishFragmentDelivered()
     assert len(dispatcher.publishes) == 2
-    assert dispatcher.publishes[0].body == "Primero."
-    assert dispatcher.publishes[1].body == "Segundo."
+    bodies = {publish.body for publish in dispatcher.publishes}
+    assert bodies == {"Primero.", "Segundo."}

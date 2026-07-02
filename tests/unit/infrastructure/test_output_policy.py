@@ -69,36 +69,36 @@ def _request(
     )
 
 
-def test_approves_with_mode_raise_from_requested() -> None:
+async def test_approves_with_mode_raise_from_requested() -> None:
     policy = _policy(
         evaluables=(
             ActiveEvaluable(label="TP1", assistance_mode_floor=AssistanceMode.GUIDED_ONLY),
         ),
     )
 
-    result = policy.evaluate(
+    result = await policy.evaluate(
         _request(requested_mode=AssistanceMode.REFUSE_SOLUTION),
     )
 
     assert result == OutputPolicyApproved(assistance_mode=AssistanceMode.REFUSE_SOLUTION)
 
 
-def test_floor_is_never_lowered_below_active_evaluable() -> None:
+async def test_floor_is_never_lowered_below_active_evaluable() -> None:
     policy = _policy(
         evaluables=(
             ActiveEvaluable(label="TP1", assistance_mode_floor=AssistanceMode.GUIDED_ONLY),
         ),
     )
 
-    result = policy.evaluate(_request(requested_mode=AssistanceMode.NORMAL))
+    result = await policy.evaluate(_request(requested_mode=AssistanceMode.NORMAL))
 
     assert result == OutputPolicyApproved(assistance_mode=AssistanceMode.GUIDED_ONLY)
 
 
-def test_solution_request_bump_raises_to_refuse_solution() -> None:
+async def test_solution_request_bump_raises_to_refuse_solution() -> None:
     policy = _policy()
 
-    result = policy.evaluate(
+    result = await policy.evaluate(
         _request(
             body="Exploremos el ejercicio paso a paso.",
             inbound_message="¿Me pasás la solución completa del ejercicio?",
@@ -108,10 +108,10 @@ def test_solution_request_bump_raises_to_refuse_solution() -> None:
     assert result == OutputPolicyApproved(assistance_mode=AssistanceMode.REFUSE_SOLUTION)
 
 
-def test_solution_request_bump_ignores_specialist_draft_body() -> None:
+async def test_solution_request_bump_ignores_specialist_draft_body() -> None:
     policy = _policy()
 
-    result = policy.evaluate(
+    result = await policy.evaluate(
         _request(
             body="¿Me pasás la solución completa del ejercicio?",
             inbound_message="¿Cómo empiezo este ejercicio?",
@@ -121,55 +121,55 @@ def test_solution_request_bump_ignores_specialist_draft_body() -> None:
     assert result == OutputPolicyApproved(assistance_mode=AssistanceMode.NORMAL)
 
 
-def test_dm_origin_blocked_on_public_surface() -> None:
+async def test_dm_origin_blocked_on_public_surface() -> None:
     policy = _policy()
 
-    result = policy.evaluate(
+    result = await policy.evaluate(
         _request(origin=OriginVisibility.DM, target=PUBLIC_TARGET),
     )
 
     assert result == OutputPolicyBlocked(reason=BlockedReason.PRIVACY)
 
 
-def test_config_unavailable_fails_closed() -> None:
+async def test_config_unavailable_fails_closed() -> None:
     policy = _policy(seed_config=False)
 
-    result = policy.evaluate(_request())
+    result = await policy.evaluate(_request())
 
     assert result == OutputPolicyUnavailable()
 
 
-def test_dm_origin_allowed_on_dm_target() -> None:
+async def test_dm_origin_allowed_on_dm_target() -> None:
     policy = _policy()
 
-    result = policy.evaluate(
+    result = await policy.evaluate(
         _request(origin=OriginVisibility.DM, target=DM_TARGET),
     )
 
     assert result == OutputPolicyApproved(assistance_mode=AssistanceMode.NORMAL)
 
 
-def test_public_origin_allowed_on_public_target() -> None:
+async def test_public_origin_allowed_on_public_target() -> None:
     policy = _policy()
 
-    result = policy.evaluate(
+    result = await policy.evaluate(
         _request(origin=OriginVisibility.PUBLIC, target=PUBLIC_TARGET),
     )
 
     assert result == OutputPolicyApproved(assistance_mode=AssistanceMode.NORMAL)
 
 
-def test_self_harm_level_blocks_publish() -> None:
+async def test_self_harm_level_blocks_publish() -> None:
     policy = _policy()
 
-    result = policy.evaluate(_request(crisis_level=CrisisLevel.SELF_HARM_EXPLICIT))
+    result = await policy.evaluate(_request(crisis_level=CrisisLevel.SELF_HARM_EXPLICIT))
 
     assert result == OutputPolicyBlocked(reason=BlockedReason.CRISIS)
 
 
-def test_distress_does_not_block_publish() -> None:
+async def test_distress_does_not_block_publish() -> None:
     policy = _policy()
 
-    result = policy.evaluate(_request(crisis_level=CrisisLevel.DISTRESS))
+    result = await policy.evaluate(_request(crisis_level=CrisisLevel.DISTRESS))
 
     assert result == OutputPolicyApproved(assistance_mode=AssistanceMode.NORMAL)

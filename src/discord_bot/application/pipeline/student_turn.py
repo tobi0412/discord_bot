@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import asyncio
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from discord_bot.application.agents.a1_coordinator import A1Coordinator
@@ -65,7 +66,7 @@ StudentTurnResult = (
 )
 
 
-def student_turn(
+async def student_turn(
     *,
     turn_context: TurnContext,
     publish_target: PublishTarget,
@@ -82,11 +83,18 @@ def student_turn(
 
     subject_id = turn_context.subject_id
     user_id = turn_context.user_id
-    stm = _load_stm(memory_store, user_id=user_id, subject_id=subject_id, turn_context=turn_context)
+    stm = await _load_stm(
+        memory_store,
+        user_id=user_id,
+        subject_id=subject_id,
+        turn_context=turn_context,
+    )
     context_with_stm = _with_stm(turn_context, stm)
 
-    safety_result = safety_classifier.classify(message=turn_context.message)
-    routing_result = route_agent_turn(turn_context=context_with_stm, a1=a1)
+    safety_result, routing_result = await asyncio.gather(
+        safety_classifier.classify(message=turn_context.message),
+        route_agent_turn(turn_context=context_with_stm, a1=a1),
+    )
 
     sub_tasks, fragments, proposed_specialist = _fragments_from_routing(routing_result)
 
@@ -95,18 +103,22 @@ def student_turn(
 
     crisis_level = safety_result.crisis_level
     publish_results = tuple(
-        publish_fragment(
-            fragment=fragment,
-            inbound_message=turn_context.message,
-            subject_id=subject_id,
-            user_id=user_id,
-            content_origin_visibility=content_origin_visibility,
-            publish_target=publish_target,
-            crisis_level=crisis_level,
-            output_policy=output_policy,
-            outbound_dispatcher=outbound_dispatcher,
+        await asyncio.gather(
+            *(
+                publish_fragment(
+                    fragment=fragment,
+                    inbound_message=turn_context.message,
+                    subject_id=subject_id,
+                    user_id=user_id,
+                    content_origin_visibility=content_origin_visibility,
+                    publish_target=publish_target,
+                    crisis_level=crisis_level,
+                    output_policy=output_policy,
+                    outbound_dispatcher=outbound_dispatcher,
+                )
+                for fragment in fragments
+            )
         )
-        for fragment in fragments
     )
 
     updated_specialist = _resolve_active_specialist(
@@ -114,7 +126,7 @@ def student_turn(
         proposed_specialist=proposed_specialist,
         current=stm.active_specialist,
     )
-    memory_store.save_stm(
+    await memory_store.save_stm(
         user_id=user_id,
         subject_id=subject_id,
         snapshot=StmSnapshot(
@@ -134,14 +146,14 @@ def student_turn(
     )
 
 
-def _load_stm(
+async def _load_stm(
     memory_store: MemoryStore,
     *,
     user_id: UserId,
     subject_id: SubjectId,
     turn_context: TurnContext,
 ) -> StmSnapshot:
-    loaded = memory_store.load_stm(user_id=user_id, subject_id=subject_id)
+    loaded = await memory_store.load_stm(user_id=user_id, subject_id=subject_id)
     if loaded is not None:
         return loaded
     if turn_context.stm is not None:
@@ -156,16 +168,7 @@ def _load_stm(
 
 
 def _with_stm(turn_context: TurnContext, stm: StmSnapshot) -> TurnContext:
-    return TurnContext(
-        subject_id=turn_context.subject_id,
-        user_id=turn_context.user_id,
-        message=turn_context.message,
-        origin_visibility=turn_context.origin_visibility,
-        role=turn_context.role,
-        channel=turn_context.channel,
-        validated_code=turn_context.validated_code,
-        stm=stm,
-    )
+    return replace(turn_context, stm=stm)
 
 
 def _fragments_from_routing(

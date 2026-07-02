@@ -70,7 +70,7 @@ PublishFragmentResult = (
 )
 
 
-def publish_fragment(
+async def publish_fragment(
     *,
     fragment: SpecialistReply,
     inbound_message: str,
@@ -86,7 +86,7 @@ def publish_fragment(
     if not fragment.body.strip():
         return PublishFragmentSkipped()
 
-    policy_result = output_policy.evaluate(
+    policy_result = await output_policy.evaluate(
         OutputPolicyRequest(
             fragment=fragment,
             inbound_message=inbound_message,
@@ -101,7 +101,7 @@ def publish_fragment(
     if isinstance(policy_result, OutputPolicyUnavailable):
         return PublishFragmentPolicyUnavailable()
 
-    dispatch_result = outbound_dispatcher.dispatch(
+    dispatch_result = await outbound_dispatcher.dispatch(
         OutboundDispatchRequest(
             body=fragment.body,
             assistance_mode=policy_result.assistance_mode,

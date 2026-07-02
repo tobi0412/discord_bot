@@ -10,7 +10,7 @@ from discord_bot.domain.models import ConfigStoreField, ConfigStoreFieldResult, 
 class ConfigStore(Protocol):
     """Read official course configuration partitioned by subject_id."""
 
-    def get_field(
+    async def get_field(
         self,
         *,
         subject_id: SubjectId,

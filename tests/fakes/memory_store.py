@@ -11,10 +11,10 @@ class FakeMemoryStore:
     def __init__(self) -> None:
         self._stm: dict[tuple[UserId, SubjectId], StmSnapshot] = {}
 
-    def load_stm(self, *, user_id: UserId, subject_id: SubjectId) -> StmSnapshot | None:
+    async def load_stm(self, *, user_id: UserId, subject_id: SubjectId) -> StmSnapshot | None:
         return self._stm.get((user_id, subject_id))
 
-    def save_stm(
+    async def save_stm(
         self,
         *,
         user_id: UserId,

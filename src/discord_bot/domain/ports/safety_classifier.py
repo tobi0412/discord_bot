@@ -26,5 +26,5 @@ SafetyClassificationResult = SafetyClassification | SafetyClassificationUnavaila
 class SafetyClassifier(Protocol):
     """Assign crisis_level on inbound student messages."""
 
-    def classify(self, *, message: str) -> SafetyClassificationResult:
+    async def classify(self, *, message: str) -> SafetyClassificationResult:
         """Return crisis level or unavailable."""
