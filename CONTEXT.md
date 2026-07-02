@@ -225,8 +225,8 @@ Volatile intra-session state (`subject_id` binding for DM, `active_intent`, `act
 _Avoid_: cache, short-term cache
 
 **session_close**:
-Closes a session on inactivity timeout only — no calendar-day boundary. Clears STM; A4 eligibility uses time since `last_turn_at` at close.
-_Avoid_: course day, end_of_day, midnight rollover
+Closes a session on inactivity timeout only — no calendar-day boundary. Clears STM; A4 eligibility uses time since `last_turn_at` at close. Enforced lazily in v1: `MemoryStore` discards an expired snapshot on load; no reaper or eager close event until A4 needs one.
+_Avoid_: course day, end_of_day, midnight rollover, background reaper in v1
 
 **session_inactivity_timeout**:
 30 minutes since `last_turn_at`. Global default; not per-subject in v1.
