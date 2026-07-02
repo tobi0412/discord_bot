@@ -1,0 +1,83 @@
+"""Deterministic OutputPolicy implementation."""
+
+from __future__ import annotations
+
+import re
+
+from discord_bot.domain.models import (
+    AssistanceMode,
+    ConfigStoreField,
+    ConfigStoreFieldUnavailable,
+    DiscordSurface,
+    OriginVisibility,
+)
+from discord_bot.domain.ports.config_store import ConfigStore
+from discord_bot.domain.ports.output_policy import (
+    BlockedReason,
+    OutputPolicy,
+    OutputPolicyApproved,
+    OutputPolicyBlocked,
+    OutputPolicyRequest,
+    OutputPolicyResult,
+    OutputPolicyUnavailable,
+)
+
+_ASSISTANCE_MODE_ORDER: tuple[AssistanceMode, ...] = (
+    AssistanceMode.NORMAL,
+    AssistanceMode.GUIDED_ONLY,
+    AssistanceMode.REFUSE_SOLUTION,
+)
+
+_SOLUTION_REQUEST_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"dame la soluci[oó]n",
+        r"soluci[oó]n completa",
+        r"c[oó]digo completo",
+        r"pas[aá]me la soluci[oó]n",
+        r"respuesta final",
+    )
+)
+
+
+def _max_assistance_mode(*modes: AssistanceMode) -> AssistanceMode:
+    return max(modes, key=_ASSISTANCE_MODE_ORDER.index)
+
+
+def _solution_request_bump(body: str) -> AssistanceMode:
+    if any(pattern.search(body) for pattern in _SOLUTION_REQUEST_PATTERNS):
+        return AssistanceMode.REFUSE_SOLUTION
+    return AssistanceMode.NORMAL
+
+
+class ConfigStoreOutputPolicy(OutputPolicy):
+    """Assign assistance_mode and enforce privacy using Config Store floors."""
+
+    def __init__(self, config_store: ConfigStore) -> None:
+        self._config_store = config_store
+
+    def evaluate(self, request: OutputPolicyRequest) -> OutputPolicyResult:
+        if (
+            request.content_origin_visibility == OriginVisibility.DM
+            and request.publish_target.discord_surface == DiscordSurface.STUDENT_PUBLIC
+        ):
+            return OutputPolicyBlocked(reason=BlockedReason.PRIVACY)
+
+        config_result = self._config_store.get_field(
+            subject_id=request.subject_id,
+            field=ConfigStoreField.ACTIVE_EVALUABLES,
+        )
+        if isinstance(config_result, ConfigStoreFieldUnavailable):
+            return OutputPolicyUnavailable()
+
+        evaluables = config_result.value
+        if not isinstance(evaluables, tuple):
+            return OutputPolicyUnavailable()
+
+        assistance_mode = _max_assistance_mode(
+            AssistanceMode.NORMAL,
+            *(item.assistance_mode_floor for item in evaluables),
+            request.fragment.requested_assistance_mode or AssistanceMode.NORMAL,
+            _solution_request_bump(request.inbound_message),
+        )
+        return OutputPolicyApproved(assistance_mode=assistance_mode)

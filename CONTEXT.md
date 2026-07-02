@@ -151,12 +151,48 @@ The only component that writes to Discord. All publishable output passes through
 _Avoid_: discord client, bot.send, direct channel writes from agents
 
 **OutputPolicy**:
-Assigns `assistance_mode`, blocks over-help and privacy leaks. Must run before publish; if unavailable, fail closed. Deterministic: reads Config `active_evaluables` and solution-request patterns; A2 may request a stricter mode but cannot loosen policy.
+Assigns `assistance_mode`, blocks over-help and privacy leaks. Must run before publish; if unavailable, fail closed. Deterministic: reads Config `active_evaluables` and solution-request patterns; A2 may request a stricter mode but cannot loosen policy. Evaluates `content_origin_visibility` against `publish_target` for privacy.
 _Avoid_: content filter, moderation (crisis is separate)
+
+**content_origin_visibility**:
+Where the fragment body originated — `public` or `dm`. Passed to `OutputPolicy` separately from the inbound turn so cross-surface publish can be checked (e.g. DM-origin content must not reach a public guild surface).
+_Avoid_: inferring origin only from `TurnContext.origin_visibility`
+
+**publish_target**:
+Where an approved fragment would be written — a registered `discord_surface` or DM. Privacy block applies when `content_origin_visibility` is `dm` and the target is a public guild surface (unless a later slice adds traced transfer).
+_Avoid_: channel_id as the policy key, merge target into `SpecialistReply`
+
+**output_policy_result**:
+One of three outcomes for a single fragment: `Approved` (carries assigned `assistance_mode`), `Blocked` (carries a reason such as `privacy` or `pedagogical`), or `Unavailable` (fail closed — no publish).
+_Avoid_: exceptions for expected blocks, boolean allow/deny
+
+**outbound_dispatch_result**:
+One of three outcomes for one dispatch attempt: `Delivered`, `DeliveryFailed` (carries reason), or `Unavailable` (fail closed).
+_Avoid_: fire-and-forget dispatch, batch merge API
+
+**publish_fragment**:
+Thin application orchestrator for one `SpecialistReply`: runs `OutputPolicy`, then `OutboundDispatcher` only on `Approved`. No merge step — one fragment in, one policy/dispatch attempt out. Skips policy and dispatch when there is nothing to publish (empty `body` / handoff-only).
+_Avoid_: student_turn, A1 assembly, batch publish helper
 
 **assistance_mode_floor**:
 Minimum strictness from Config `active_evaluables` (e.g. active TP → at least `guided_only`). `OutputPolicy` may raise to `refuse_solution`; never lower below the floor.
 _Avoid_: help level from A2 alone, LLM policy
+
+**assistance_mode_ladder**:
+Strictness order for assignment: `normal` < `guided_only` < `refuse_solution`. Final mode is the maximum of floor, specialist request, and any solution-request bump.
+_Avoid_: numeric levels, per-agent override below floor
+
+**config_store_policy_dependency**:
+`OutputPolicy` requires a successful Config Store read of `active_evaluables` to compute `assistance_mode_floor`. If the field is unavailable, policy returns `Unavailable` (fail closed).
+_Avoid_: defaulting to `normal` on missing config, partial policy without floor
+
+**crisis_publish_block**:
+When crisis levels require it, `OutputPolicy` blocks substantive specialist publishes for that turn. Deferred in early slices until `SafetyClassifier` exists; `BlockedReason.CRISIS` reserved for later wiring.
+_Avoid_: stub crisis flags without `safety_monitor`, rolling back already-delivered fragments
+
+**pedagogical_publish_block**:
+Post-draft rejection when fragment body violates assigned `assistance_mode`. Reserved for a later slice; v1 policy assigns mode on `Approved` and does not return `Blocked(pedagogical)`.
+_Avoid_: conflating mode assignment with body redaction in early slices
 
 **Fail closed**:
 When `SafetyClassifier`, `OutputPolicy`, or `OutboundDispatcher` cannot run, do not publish a substantive answer.
