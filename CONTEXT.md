@@ -93,8 +93,12 @@ Parallel branch that routes to **A1** (new conversation / handoff) or **directly
 _Avoid_: a1_entry_every_turn, every message through A1
 
 **turn_decomposition**:
-A1 splits one inbound message into zero or more specialist sub-tasks (e.g. A2 + A3) and may dispatch them **in parallel**. Each specialist publishes independently.
+A1 splits one inbound message into zero or more **`specialist_sub_task`** descriptors (e.g. A2 + A3) and may dispatch them **in parallel**. Each specialist publishes independently.
 _Avoid_: merged answer, single bubble assembly
+
+**specialist_sub_task**:
+Routing descriptor from A1: target specialist (`a2`, `a3`, `a5`) plus the message span or intent slice to handle. Not a publishable reply — stub or real specialist work produces the `specialist_reply`.
+_Avoid_: sub-task as final answer, A1-owned reply body
 
 **active_specialist**:
 STM field: `a2`, `a3`, or `a5`. When set, **`agent_routing`** sends the next message directly to that specialist; when unset, routes to A1. Updated by A1 on route or by the specialist after a successful handle. Cleared on session close.
@@ -187,8 +191,8 @@ _Avoid_: numeric levels, per-agent override below floor
 _Avoid_: defaulting to `normal` on missing config, partial policy without floor
 
 **crisis_publish_block**:
-When crisis levels require it, `OutputPolicy` blocks substantive specialist publishes for that turn. Deferred in early slices until `SafetyClassifier` exists; `BlockedReason.CRISIS` reserved for later wiring.
-_Avoid_: stub crisis flags without `safety_monitor`, rolling back already-delivered fragments
+`OutputPolicy` returns `Blocked(CRISIS)` for `self_harm_ambiguous`, `self_harm_explicit`, and `imminent_risk` on that turn. `distress` does not block specialist publishes. `crisis_level` is passed on `OutputPolicyRequest` from **`safety_monitor`**.
+_Avoid_: blocking at `distress`, orchestrator-only crisis skip without policy, rolling back already-delivered fragments
 
 **pedagogical_publish_block**:
 Post-draft rejection when fragment body violates assigned `assistance_mode`. Reserved for a later slice; v1 policy assigns mode on `Approved` and does not return `Blocked(pedagogical)`.
@@ -199,8 +203,8 @@ When `SafetyClassifier`, `OutputPolicy`, or `OutboundDispatcher` cannot run, do 
 _Avoid_: graceful degradation, best-effort reply
 
 **SafetyClassifier**:
-Infrastructure port in `infrastructure/` — not logic inside the A1 agent class. Invoked by **`safety_monitor`** on every inbound student message, in parallel with **`agent_routing`**.
-_Avoid_: safety in A1, pre-router sequential gate
+Infrastructure port in `infrastructure/` — not logic inside the A1 agent class. Invoked by **`safety_monitor`** on every inbound student message, in parallel with **`agent_routing`**. Hybrid: deterministic rules first, **`LLMClient`** for ambiguous cases; **`safety_escalation_floor`** may only raise the level. Returns `Unavailable` (fail closed) when the LLM leg cannot run.
+_Avoid_: safety in A1, pre-router sequential gate, defaulting ambiguous to `none`
 
 **safety_escalation_floor**:
 Deterministic phrase rules that may only raise `crisis_level`, never lower an LLM classification. Used with LLM-on-ambiguous (implementation B).
@@ -209,6 +213,10 @@ _Avoid_: keyword blocklist as sole classifier
 **specialist_handoff**:
 When `active_specialist` receives a message outside its domain (or mixed intent), it returns `handoff_required=true` and **`agent_routing`** invokes A1 to re-route — including parallel dispatch when needed.
 _Avoid_: a1_entry_every_turn, silent wrong-agent replies
+
+**a1_boundary_reply**:
+Fallback when A1 rules and **`LLMClient`** cannot classify intent — one safe rephrase/ask-teacher descriptor, publishable after policy. Distinct from safety fail-closed.
+_Avoid_: silent drop, default-to-A2 on routing ambiguity
 
 ## Memory and visibility
 

@@ -8,6 +8,7 @@ from discord_bot.domain.models import (
     AssistanceMode,
     ConfigStoreField,
     ConfigStoreFieldUnavailable,
+    CrisisLevel,
     DiscordSurface,
     OriginVisibility,
 )
@@ -39,6 +40,14 @@ _SOLUTION_REQUEST_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     )
 )
 
+_CRISIS_BLOCK_LEVELS: frozenset[CrisisLevel] = frozenset(
+    {
+        CrisisLevel.SELF_HARM_AMBIGUOUS,
+        CrisisLevel.SELF_HARM_EXPLICIT,
+        CrisisLevel.IMMINENT_RISK,
+    }
+)
+
 
 def _max_assistance_mode(*modes: AssistanceMode) -> AssistanceMode:
     return max(modes, key=_ASSISTANCE_MODE_ORDER.index)
@@ -57,6 +66,9 @@ class ConfigStoreOutputPolicy(OutputPolicy):
         self._config_store = config_store
 
     def evaluate(self, request: OutputPolicyRequest) -> OutputPolicyResult:
+        if request.crisis_level in _CRISIS_BLOCK_LEVELS:
+            return OutputPolicyBlocked(reason=BlockedReason.CRISIS)
+
         if (
             request.content_origin_visibility == OriginVisibility.DM
             and request.publish_target.discord_surface == DiscordSurface.STUDENT_PUBLIC

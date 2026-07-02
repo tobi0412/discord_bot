@@ -1,6 +1,13 @@
 """Ports (interfaces) that application depends on; implemented in adapters or infrastructure."""
 
 from discord_bot.domain.ports.config_store import ConfigStore
+from discord_bot.domain.ports.llm_client import (
+    LLMClient,
+    LlmCompletionRequest,
+    LlmCompletionResult,
+    LlmCompletionSuccess,
+    LlmCompletionUnavailable,
+)
 from discord_bot.domain.ports.memory_store import MemoryStore
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatchDelivered,
@@ -20,12 +27,23 @@ from discord_bot.domain.ports.output_policy import (
     OutputPolicyResult,
     OutputPolicyUnavailable,
 )
+from discord_bot.domain.ports.safety_classifier import (
+    SafetyClassification,
+    SafetyClassificationResult,
+    SafetyClassificationUnavailable,
+    SafetyClassifier,
+)
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
 from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouterRequest
 
 __all__ = [
     "BlockedReason",
     "ConfigStore",
+    "LLMClient",
+    "LlmCompletionRequest",
+    "LlmCompletionResult",
+    "LlmCompletionSuccess",
+    "LlmCompletionUnavailable",
     "MemoryStore",
     "OutboundDispatchDelivered",
     "OutboundDispatchFailed",
@@ -40,6 +58,10 @@ __all__ = [
     "OutputPolicyResult",
     "OutputPolicyUnavailable",
     "PublishTarget",
+    "SafetyClassification",
+    "SafetyClassificationResult",
+    "SafetyClassificationUnavailable",
+    "SafetyClassifier",
     "SubjectRegistry",
     "SubjectRouter",
     "SubjectRouterRequest",

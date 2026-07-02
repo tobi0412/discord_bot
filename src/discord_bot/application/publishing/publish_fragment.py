@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from discord_bot.domain.models import OriginVisibility, SpecialistReply, SubjectId, UserId
+from discord_bot.domain.models import (
+    CrisisLevel,
+    OriginVisibility,
+    SpecialistReply,
+    SubjectId,
+    UserId,
+)
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatcher,
     OutboundDispatchFailed,
@@ -74,6 +80,7 @@ def publish_fragment(
     publish_target: PublishTarget,
     output_policy: OutputPolicy,
     outbound_dispatcher: OutboundDispatcher,
+    crisis_level: CrisisLevel = CrisisLevel.NONE,
 ) -> PublishFragmentResult:
     """Run policy then dispatch for one specialist fragment."""
     if not fragment.body.strip():
@@ -86,6 +93,7 @@ def publish_fragment(
             subject_id=subject_id,
             content_origin_visibility=content_origin_visibility,
             publish_target=publish_target,
+            crisis_level=crisis_level,
         )
     )
     if isinstance(policy_result, OutputPolicyBlocked):

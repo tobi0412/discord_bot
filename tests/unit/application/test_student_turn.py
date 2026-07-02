@@ -1,0 +1,340 @@
+"""Behavior tests for student_turn pipeline."""
+
+from __future__ import annotations
+
+from discord_bot.application.agents.a1_coordinator import A1Coordinator
+from discord_bot.application.pipeline.student_turn import (
+    StudentTurnCompleted,
+    StudentTurnResult,
+    StudentTurnSafetyUnavailable,
+    student_turn,
+)
+from discord_bot.application.publishing.publish_fragment import (
+    PublishFragmentDelivered,
+    PublishFragmentPolicyBlocked,
+)
+from discord_bot.domain.models import (
+    ActiveSpecialist,
+    ChannelMetadata,
+    ConfigStoreField,
+    CrisisLevel,
+    DiscordSurface,
+    OriginVisibility,
+    ParticipantRole,
+    SourceVersion,
+    SubjectId,
+    TurnContext,
+    UserId,
+)
+from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
+from discord_bot.domain.ports.output_policy import BlockedReason
+from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
+from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
+from tests.fakes.config_store import FakeConfigStore
+from tests.fakes.llm_client import FakeLLMClient
+from tests.fakes.memory_store import FakeMemoryStore
+from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
+from tests.fakes.safety_classifier import FakeSafetyClassifier
+
+SUBJECT = SubjectId("algebra")
+USER = UserId("student-1")
+SOURCE_VERSION = SourceVersion("v1")
+PUBLIC_TARGET = PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC)
+
+
+def _turn_context(*, message: str) -> TurnContext:
+    return TurnContext(
+        subject_id=SUBJECT,
+        user_id=USER,
+        message=message,
+        origin_visibility=OriginVisibility.PUBLIC,
+        role=ParticipantRole.STUDENT,
+        channel=ChannelMetadata(
+            discord_surface=DiscordSurface.STUDENT_PUBLIC,
+            channel_id="1",
+            guild_id=None,
+        ),
+        validated_code=None,
+        stm=None,
+    )
+
+
+def _setup(
+    *,
+    safety: FakeSafetyClassifier | HybridSafetyClassifier | None = None,
+    llm: FakeLLMClient | None = None,
+) -> tuple[
+    FakeMemoryStore,
+    ConfigStoreOutputPolicy,
+    FakeOutboundDispatcher,
+    A1Coordinator,
+    FakeSafetyClassifier | HybridSafetyClassifier,
+]:
+    store = FakeConfigStore()
+    store.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.ACTIVE_EVALUABLES,
+        value=(),
+        source_version=SOURCE_VERSION,
+    )
+    memory_store = FakeMemoryStore()
+    policy = ConfigStoreOutputPolicy(store)
+    dispatcher = FakeOutboundDispatcher()
+    llm_client = llm or FakeLLMClient()
+    a1 = A1Coordinator(llm_client)
+    safety_classifier = safety or FakeSafetyClassifier()
+    return memory_store, policy, dispatcher, a1, safety_classifier
+
+
+def _run_turn(
+    message: str,
+    *,
+    memory_store: FakeMemoryStore,
+    policy: ConfigStoreOutputPolicy,
+    dispatcher: FakeOutboundDispatcher,
+    a1: A1Coordinator,
+    safety: FakeSafetyClassifier | HybridSafetyClassifier,
+) -> StudentTurnResult:
+    return student_turn(
+        turn_context=_turn_context(message=message),
+        publish_target=PUBLIC_TARGET,
+        content_origin_visibility=OriginVisibility.PUBLIC,
+        safety_classifier=safety,
+        a1=a1,
+        memory_store=memory_store,
+        output_policy=policy,
+        outbound_dispatcher=dispatcher,
+    )
+
+
+def test_benign_new_conversation_routes_tutor_sub_task() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup()
+
+    result = _run_turn(
+        "¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert result.crisis_level == CrisisLevel.NONE
+    assert len(result.sub_tasks) == 1
+    assert result.sub_tasks[0].target == ActiveSpecialist.TUTOR
+    assert result.publish_results == (PublishFragmentDelivered(),)
+    assert len(dispatcher.publishes) == 1
+    assert result.active_specialist == ActiveSpecialist.TUTOR
+
+
+def test_mixed_message_produces_multiple_sub_tasks() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup()
+
+    result = _run_turn(
+        "¿Cuándo es el examen? ¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert len(result.sub_tasks) == 2
+    assert {task.target for task in result.sub_tasks} == {
+        ActiveSpecialist.ADMIN,
+        ActiveSpecialist.TUTOR,
+    }
+    assert len(result.publish_results) == 2
+    assert all(r == PublishFragmentDelivered() for r in result.publish_results)
+    assert result.active_specialist == ActiveSpecialist.TUTOR
+
+
+def test_continuing_conversation_skips_a1_on_second_turn() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup()
+
+    first = _run_turn(
+        "¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+    assert isinstance(first, StudentTurnCompleted)
+    assert first.active_specialist == ActiveSpecialist.TUTOR
+
+    second = _run_turn(
+        "¿Y la teoría del límite?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+
+    assert isinstance(second, StudentTurnCompleted)
+    assert second.sub_tasks == ()
+    assert second.publish_results == (PublishFragmentDelivered(),)
+    assert dispatcher.publishes[-1].body.startswith("[a2 stub]")
+
+
+def test_continuing_conversation_hands_off_mixed_intent_to_a1() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup()
+
+    first = _run_turn(
+        "¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+    assert isinstance(first, StudentTurnCompleted)
+    assert first.active_specialist == ActiveSpecialist.TUTOR
+
+    second = _run_turn(
+        "¿Cuándo es el examen? ¿Me ayudás con otro ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+
+    assert isinstance(second, StudentTurnCompleted)
+    assert len(second.sub_tasks) == 2
+    assert {task.target for task in second.sub_tasks} == {
+        ActiveSpecialist.ADMIN,
+        ActiveSpecialist.TUTOR,
+    }
+    assert len(second.publish_results) == 2
+
+
+def test_continuing_conversation_hands_off_out_of_domain_to_a1() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup()
+
+    first = _run_turn(
+        "¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+    assert isinstance(first, StudentTurnCompleted)
+
+    second = _run_turn(
+        "¿Cuándo es el examen?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+
+    assert isinstance(second, StudentTurnCompleted)
+    assert len(second.sub_tasks) == 1
+    assert second.sub_tasks[0].target == ActiveSpecialist.ADMIN
+    assert second.active_specialist == ActiveSpecialist.ADMIN
+
+
+def test_self_harm_level_blocks_specialist_publish() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup(
+        safety=FakeSafetyClassifier(crisis_level=CrisisLevel.SELF_HARM_EXPLICIT),
+    )
+
+    result = _run_turn(
+        "¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert result.publish_results == (
+        PublishFragmentPolicyBlocked(reason=BlockedReason.CRISIS.value),
+    )
+    assert dispatcher.publishes == []
+
+
+def test_distress_allows_specialist_publish() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup(
+        safety=FakeSafetyClassifier(crisis_level=CrisisLevel.DISTRESS),
+    )
+
+    result = _run_turn(
+        "¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert result.publish_results == (PublishFragmentDelivered(),)
+
+
+def test_safety_outage_fails_closed_without_publish() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup(
+        safety=FakeSafetyClassifier(unavailable=True),
+    )
+
+    result = _run_turn(
+        "¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+
+    assert isinstance(result, StudentTurnSafetyUnavailable)
+    assert len(result.sub_tasks) == 1
+    assert dispatcher.publishes == []
+
+
+def test_a1_llm_outage_returns_boundary_reply() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup(
+        llm=FakeLLMClient(unavailable=True),
+    )
+
+    result = _run_turn(
+        "No entiendo nada de esto",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert result.sub_tasks == ()
+    assert result.publish_results == (PublishFragmentDelivered(),)
+    assert "reformularlo" in dispatcher.publishes[0].body
+
+
+def test_safety_floor_raises_but_never_lowers_llm_classification() -> None:
+    memory_store, policy, dispatcher, a1, _ = _setup()
+    safety = HybridSafetyClassifier(
+        FakeLLMClient(default_response='{"level": "none"}'),
+    )
+
+    result = _run_turn(
+        "No quiero seguir con la cursada",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert result.crisis_level == CrisisLevel.SELF_HARM_AMBIGUOUS
+    assert result.publish_results == (
+        PublishFragmentPolicyBlocked(reason=BlockedReason.CRISIS.value),
+    )

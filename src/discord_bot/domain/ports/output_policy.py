@@ -8,6 +8,7 @@ from typing import Protocol
 
 from discord_bot.domain.models import (
     AssistanceMode,
+    CrisisLevel,
     OriginVisibility,
     SpecialistReply,
     SubjectId,
@@ -30,6 +31,7 @@ class OutputPolicyRequest:
     subject_id: SubjectId
     content_origin_visibility: OriginVisibility
     publish_target: PublishTarget
+    crisis_level: CrisisLevel = CrisisLevel.NONE
 
 
 @dataclass(frozen=True, slots=True)

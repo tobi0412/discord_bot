@@ -45,6 +45,14 @@ class ActiveSpecialist(StrEnum):
     FEEDBACK = "a5"
 
 
+@dataclass(frozen=True, slots=True)
+class SpecialistSubTask:
+    """Routing descriptor from A1 to one specialist."""
+
+    target: ActiveSpecialist
+    message: str
+
+
 class DiscordSurface(StrEnum):
     STUDENT_PUBLIC = "student_public"
     TEACHER_MATERIAL = "teacher_material"

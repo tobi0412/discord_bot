@@ -6,6 +6,7 @@ from discord_bot.domain.models import (
     ActiveEvaluable,
     AssistanceMode,
     ConfigStoreField,
+    CrisisLevel,
     DiscordSurface,
     OriginVisibility,
     SourceVersion,
@@ -52,6 +53,7 @@ def _request(
     requested_mode: AssistanceMode | None = None,
     origin: OriginVisibility = OriginVisibility.PUBLIC,
     target: PublishTarget = PUBLIC_TARGET,
+    crisis_level: CrisisLevel = CrisisLevel.NONE,
 ) -> OutputPolicyRequest:
     return OutputPolicyRequest(
         fragment=SpecialistReply(
@@ -63,6 +65,7 @@ def _request(
         subject_id=SUBJECT,
         content_origin_visibility=origin,
         publish_target=target,
+        crisis_level=crisis_level,
     )
 
 
@@ -152,5 +155,21 @@ def test_public_origin_allowed_on_public_target() -> None:
     result = policy.evaluate(
         _request(origin=OriginVisibility.PUBLIC, target=PUBLIC_TARGET),
     )
+
+    assert result == OutputPolicyApproved(assistance_mode=AssistanceMode.NORMAL)
+
+
+def test_self_harm_level_blocks_publish() -> None:
+    policy = _policy()
+
+    result = policy.evaluate(_request(crisis_level=CrisisLevel.SELF_HARM_EXPLICIT))
+
+    assert result == OutputPolicyBlocked(reason=BlockedReason.CRISIS)
+
+
+def test_distress_does_not_block_publish() -> None:
+    policy = _policy()
+
+    result = policy.evaluate(_request(crisis_level=CrisisLevel.DISTRESS))
 
     assert result == OutputPolicyApproved(assistance_mode=AssistanceMode.NORMAL)
