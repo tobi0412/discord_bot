@@ -18,3 +18,24 @@ class ConfigStoreFieldRow(Base):
     field_key: Mapped[str] = mapped_column(primary_key=True)
     value_text: Mapped[str] = mapped_column()
     source_version: Mapped[str] = mapped_column()
+
+
+class SubjectRegistrationRow(Base):
+    """Ops-owned Discord registration for one subject."""
+
+    __tablename__ = "subject_registry"
+
+    subject_id: Mapped[str] = mapped_column(primary_key=True)
+    guild_id: Mapped[str] = mapped_column(unique=True)
+    student_public_channel_id: Mapped[str] = mapped_column()
+    teacher_material_channel_id: Mapped[str] = mapped_column()
+    teacher_digest_channel_id: Mapped[str] = mapped_column()
+    teacher_crisis_channel_id: Mapped[str] = mapped_column()
+    student_role_id: Mapped[str] = mapped_column()
+    teacher_role_id: Mapped[str] = mapped_column()
+    assistant_role_id: Mapped[str] = mapped_column()
+    course_timezone: Mapped[str] = mapped_column()
+    quiet_hours_start: Mapped[str] = mapped_column()
+    quiet_hours_end: Mapped[str] = mapped_column()
+    digest_day: Mapped[int] = mapped_column()
+    digest_hour: Mapped[int] = mapped_column()

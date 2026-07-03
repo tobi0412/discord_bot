@@ -1,6 +1,8 @@
 """Ports (interfaces) that application depends on; implemented in adapters or infrastructure."""
 
 from discord_bot.domain.ports.config_store import ConfigStore
+from discord_bot.domain.ports.discord_membership import DiscordMembershipReader
+from discord_bot.domain.ports.dm_subject_candidate_resolver import DmSubjectCandidateResolver
 from discord_bot.domain.ports.llm_client import (
     LLMClient,
     LlmCompletionRequest,
@@ -39,6 +41,8 @@ from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouter
 __all__ = [
     "BlockedReason",
     "ConfigStore",
+    "DiscordMembershipReader",
+    "DmSubjectCandidateResolver",
     "LLMClient",
     "LlmCompletionRequest",
     "LlmCompletionResult",

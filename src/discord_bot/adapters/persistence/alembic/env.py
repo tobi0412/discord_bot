@@ -13,7 +13,8 @@ from discord_bot.adapters.persistence.models import Base
 config = context.config
 
 database_url = os.environ.get("DATABASE_URL")
-if database_url:
+configured_url = config.get_main_option("sqlalchemy.url")
+if database_url and configured_url == "driver://user:pass@localhost/dbname":
     config.set_main_option("sqlalchemy.url", database_url)
 
 if config.config_file_name is not None:

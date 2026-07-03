@@ -11,8 +11,12 @@ from discord_bot.domain.models import (
     UserId,
 )
 from discord_bot.domain.ports.subject_router import SubjectRouterRequest
+from discord_bot.infrastructure.dm_subject_candidate_resolver import (
+    RegistryBackedDmSubjectCandidateResolver,
+)
 from discord_bot.infrastructure.in_memory_subject_router import InMemorySubjectRouter
-from tests.fakes.subject_registry import make_subject_registry
+from tests.fakes.discord_membership import FakeDiscordMembershipReader
+from tests.fakes.subject_registry import make_subject_registration, make_subject_registry
 
 USER = UserId("student-1")
 GUILD_ALGEBRA = GuildId("guild-algebra")
@@ -26,11 +30,33 @@ def _router(
     guild_to_subject: dict[GuildId, SubjectId] | None = None,
     user_candidates: dict[UserId, list[SubjectId]] | None = None,
 ) -> InMemorySubjectRouter:
+    guild_to_subject = guild_to_subject or {}
+    subject_to_guild = {subject_id: guild_id for guild_id, subject_id in guild_to_subject.items()}
+    for candidates in (user_candidates or {}).values():
+        for subject_id in candidates:
+            subject_to_guild.setdefault(subject_id, GuildId(f"guild-{subject_id}"))
+
+    registrations = {
+        subject_id: make_subject_registration(subject_id=subject_id, guild_id=guild_id)
+        for subject_id, guild_id in subject_to_guild.items()
+    }
+    registry = make_subject_registry(registrations=registrations)
+    membership = FakeDiscordMembershipReader()
+    for user_id, candidates in (user_candidates or {}).items():
+        for subject_id in candidates:
+            registration = registrations[subject_id]
+            membership.grant_role(
+                user_id=user_id,
+                guild_id=registration.guild_id,
+                role_id=registration.student_role_id,
+            )
+
     return InMemorySubjectRouter(
-        make_subject_registry(
-            guild_to_subject=guild_to_subject,
-            user_candidates=user_candidates,
-        )
+        registry,
+        RegistryBackedDmSubjectCandidateResolver(
+            subject_registry=registry,
+            membership_reader=membership,
+        ),
     )
 
 

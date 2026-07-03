@@ -26,6 +26,14 @@ _Avoid_: last_guild, implicit guess from message text, trusting stale bindings
 Subjects a student may choose among in a DM disambiguation prompt. Mutual guilds with the bot, mapped via `subject_registry`, filtered to rows where the user has `student_role_id`. When exactly one candidate remains after binding/switch checks, `SubjectRouter` resolves silently; prompting applies only when zero or multiple candidates remain. Candidate lists are returned in stable sorted order by `subject_id`.
 _Avoid_: all mutual guilds, enrollment table, prompting when only one candidate, non-deterministic list order
 
+**discord_membership_reader**:
+Port that answers dynamic Discord membership and role questions for a user in registered guilds. It is separate from `subject_registry` because Discord remains the source of truth for whether a user currently belongs to a guild and has `student_role_id`.
+_Avoid_: persisting student membership in `subject_registry`, stale enrollment projections for routing
+
+**dm_subject_candidate_resolver**:
+Composition of `subject_registry` plus `discord_membership_reader` that returns DM-eligible subjects for a user. It filters registered subjects by current Discord guild membership and the registered `student_role_id`, then returns stable sorted `subject_id` values.
+_Avoid_: Postgres-only DM eligibility, Discord-only subject guessing, user-provided subject lists
+
 **subject_switch**:
 Student slash command that sets or changes `dm_subject_binding`. Does not replace `SubjectRouter`; it writes the binding STM uses on later DM turns. On the turn the command runs, a valid `switched_subject_id` takes precedence over an existing `bound_subject_id`; an ineligible target is ignored and resolution falls through.
 _Avoid_: /materia (literal command name until registered in Discord), trusting ineligible switch targets
@@ -33,6 +41,18 @@ _Avoid_: /materia (literal command name until registered in Discord), trusting i
 **subject_registry**:
 Bootstrap persistence mapping each `subject_id` to `guild_id`, fixed Discord surface channel IDs (public, material, digest, crisis), authorized role IDs (`student_role_id`, `teacher_role_id`, `assistant_role_id`), and per-subject schedule fields (`course_timezone`, `quiet_hours_start`, `quiet_hours_end`, digest day/hour). Ops-owned at course onboarding; not written by A6 Config pipeline.
 _Avoid_: channel config in Config Store, env-only channel lists
+
+**subject_registration**:
+One complete row from `subject_registry` for a subject, including its guild, registered Discord surfaces, authorized role IDs, and stored schedule fields. Runtime ports expose it read-only so routing, authorization, dispatch, and scheduling can share the same onboarding truth.
+_Avoid_: partial channel maps, per-feature duplicated subject config, mutable agent-owned registration
+
+**subject_schedule_utc**:
+Operational schedule fields stored in `subject_registration` use UTC (`quiet_hours_start`, `quiet_hours_end`, `digest_hour`) so runtime scheduling does not depend on local timezone math. `course_timezone` may still be stored as course metadata for display or future human-facing configuration.
+_Avoid_: local-time scheduler decisions, timezone-dependent DB values, per-adapter timezone conversion
+
+**subject_registry_seed**:
+Ops-owned bootstrap write path that creates or updates one complete `subject_registry` row before runtime uses it. Exposed as a CLI/composition-root concern backed by the persistence adapter, with JSON input as the primary path and flags allowed for local smoke usage; agents and Config Store do not own this write path.
+_Avoid_: A6 onboarding writes, Config Store subject setup, mutating registry through student turns
 
 **AuthRoleCheck**:
 Infrastructure port that validates guild, `discord_surface`, and Discord role membership before `teacher_ingest` or other restricted flows. Uses role IDs from `subject_registry`.
@@ -45,6 +65,10 @@ _Avoid_: role_id, discord_role, member role string
 **discord_surface**:
 One of the five per-guild channel roles the bot recognizes: `student_public`, `teacher_material`, `teacher_digest`, `teacher_crisis`. DM is a visibility surface, not a registered channel.
 _Avoid_: channel type, channel kind
+
+**discord_snowflake_text**:
+Discord guild, channel, and role IDs stored and passed as opaque strings. The bot compares and routes with them but does not do arithmetic or numeric range logic on them.
+_Avoid_: integer snowflake math, SDK-specific ID objects in domain ports
 
 ## Layers and components
 

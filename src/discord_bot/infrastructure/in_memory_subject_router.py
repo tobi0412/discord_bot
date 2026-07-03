@@ -9,6 +9,7 @@ from discord_bot.domain.models import (
     SubjectResolution,
     UnknownGuild,
 )
+from discord_bot.domain.ports.dm_subject_candidate_resolver import DmSubjectCandidateResolver
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
 from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouterRequest
 
@@ -16,8 +17,13 @@ from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouter
 class InMemorySubjectRouter(SubjectRouter):
     """Resolve subjects from an injected subject registry."""
 
-    def __init__(self, registry: SubjectRegistry) -> None:
+    def __init__(
+        self,
+        registry: SubjectRegistry,
+        dm_candidate_resolver: DmSubjectCandidateResolver,
+    ) -> None:
         self._registry = registry
+        self._dm_candidate_resolver = dm_candidate_resolver
 
     async def resolve(self, request: SubjectRouterRequest) -> SubjectResolution:
         if request.guild_id is not None:
@@ -32,7 +38,7 @@ class InMemorySubjectRouter(SubjectRouter):
 
     async def _resolve_dm(self, request: SubjectRouterRequest) -> SubjectResolution:
         eligible_subjects = sorted(
-            await self._registry.eligible_subjects(request.user_id),
+            await self._dm_candidate_resolver.eligible_subjects(request.user_id),
             key=str,
         )
 

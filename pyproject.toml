@@ -20,6 +20,7 @@ dependencies = [
 [project.scripts]
 discord-bot = "discord_bot.main:main"
 discord-bot-migrate = "discord_bot.adapters.persistence.migrations:main"
+discord-bot-seed-subject = "discord_bot.adapters.persistence.subject_registry_seed:main"
 
 [dependency-groups]
 dev = [

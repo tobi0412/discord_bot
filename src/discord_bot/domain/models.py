@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time
 from enum import StrEnum
 from typing import NewType
 
 SubjectId = NewType("SubjectId", str)
 UserId = NewType("UserId", str)
 GuildId = NewType("GuildId", str)
+DiscordChannelId = NewType("DiscordChannelId", str)
+DiscordRoleId = NewType("DiscordRoleId", str)
 SourceVersion = NewType("SourceVersion", str)
 
 
@@ -65,6 +67,26 @@ class ParticipantRole(StrEnum):
     TEACHER = "teacher"
     ASSISTANT = "assistant"
     UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class SubjectRegistration:
+    """Ops-owned Discord registration for one subject."""
+
+    subject_id: SubjectId
+    guild_id: GuildId
+    student_public_channel_id: DiscordChannelId
+    teacher_material_channel_id: DiscordChannelId
+    teacher_digest_channel_id: DiscordChannelId
+    teacher_crisis_channel_id: DiscordChannelId
+    student_role_id: DiscordRoleId
+    teacher_role_id: DiscordRoleId
+    assistant_role_id: DiscordRoleId
+    course_timezone: str
+    quiet_hours_start: time
+    quiet_hours_end: time
+    digest_day: int
+    digest_hour: int
 
 
 @dataclass(frozen=True, slots=True)

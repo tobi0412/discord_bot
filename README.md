@@ -8,7 +8,7 @@ Discord-based multi-agent assistant for university courses. One bot identity and
 
 - **Python 3.12+**
 - **[uv](https://docs.astral.sh/uv/)** — package manager (lockfile: `uv.lock`)
-- **Optional:** Docker or a local Postgres instance for persistence work (not required for the current skeleton)
+- **Optional:** Docker or a local Postgres instance for persistence work.
 
 ## Quickstart
 
@@ -19,6 +19,9 @@ uv sync
 # Configure environment
 cp .env.example .env
 # Edit .env with your local values (see Secrets policy below)
+
+# Start local Postgres when working on persistence
+docker compose up -d postgres
 
 # Apply persistence migrations (requires Postgres and DATABASE_URL in .env)
 uv run discord-bot-migrate
@@ -41,6 +44,7 @@ The current entry point prints a skeleton message and exits — live Discord int
 | ---- | ------- |
 | Run bot | `uv run discord-bot` or `uv run python -m discord_bot` |
 | Apply DB migrations | `uv run discord-bot-migrate` (uses `DATABASE_URL`) |
+| Seed a subject registry row | `uv run discord-bot-seed-subject --file subject.json` |
 | Create migration revision | `uv run alembic -c src/discord_bot/adapters/persistence/alembic.ini revision -m "description"` |
 | Lint | `uv run ruff check .` |
 | Format | `uv run ruff format .` |
@@ -55,6 +59,39 @@ The current entry point prints a skeleton message and exits — live Discord int
 Local pre-commit hooks mirror the [CI workflow](.github/workflows/ci.yml): Ruff check, Ruff format check, mypy, and unit tests (`pytest -m "not integration"`). Integration tests that need Discord tokens or live services are excluded until live Discord integration is in place.
 
 `main` requires pull requests (no direct pushes), allows **squash and merge** only, and requires the **CI** workflow (job: _Lint, type-check, unit tests_) to pass before merge. See [`CONTRIBUTING.md`](CONTRIBUTING.md#branch-protection).
+
+## Subject Registry Seed
+
+`subject_registry` is ops-owned bootstrap data for one subject's Discord guild, registered channels, role IDs, and stored UTC schedule fields. It is not written by A6 or Config Store.
+
+Create a JSON file with one complete registration:
+
+```json
+{
+  "subject_id": "algebra",
+  "guild_id": "123456789012345678",
+  "student_public_channel_id": "123456789012345679",
+  "teacher_material_channel_id": "123456789012345680",
+  "teacher_digest_channel_id": "123456789012345681",
+  "teacher_crisis_channel_id": "123456789012345682",
+  "student_role_id": "123456789012345683",
+  "teacher_role_id": "123456789012345684",
+  "assistant_role_id": "123456789012345685",
+  "course_timezone": "America/Argentina/Buenos_Aires",
+  "quiet_hours_start": "02:00",
+  "quiet_hours_end": "10:00",
+  "digest_day": 0,
+  "digest_hour": 14
+}
+```
+
+Then run:
+
+```bash
+uv run discord-bot-seed-subject --file subject.json
+```
+
+`quiet_hours_start`, `quiet_hours_end`, `digest_day`, and `digest_hour` are stored in UTC. `digest_day` uses Monday=`0`. The command is idempotent by `subject_id`; rerunning it updates the row.
 
 ## Project layout
 
