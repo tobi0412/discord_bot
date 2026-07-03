@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from unittest.mock import patch
 
 from discord_bot.application.agents.a1_coordinator import A1Coordinator
+from discord_bot.application.agents.a3_admin import A3AdminAgent
 from discord_bot.application.pipeline import student_turn as student_turn_module
 from discord_bot.application.pipeline.agent_routing import AgentRoutingResult, route_agent_turn
 from discord_bot.application.pipeline.student_turn import (
@@ -18,6 +19,7 @@ from discord_bot.application.pipeline.student_turn import (
 from discord_bot.application.publishing.publish_fragment import (
     PublishFragmentDelivered,
     PublishFragmentPolicyBlocked,
+    PublishFragmentSkipped,
 )
 from discord_bot.domain.models import (
     ActiveSpecialist,
@@ -28,6 +30,7 @@ from discord_bot.domain.models import (
     OriginVisibility,
     ParticipantRole,
     SourceVersion,
+    SpecialistReply,
     StmSnapshot,
     SubjectId,
     TurnContext,
@@ -51,6 +54,26 @@ SUBJECT = SubjectId("algebra")
 USER = UserId("student-1")
 SOURCE_VERSION = SourceVersion("v1")
 PUBLIC_TARGET = PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC)
+
+
+class FakeSpecialist:
+    """Application-level specialist fake for student_turn behavior tests."""
+
+    def __init__(self, label: str) -> None:
+        self._label = label
+        self.calls: list[tuple[SubjectId, str]] = []
+
+    async def handle(self, *, subject_id: SubjectId, message: str) -> SpecialistReply:
+        self.calls.append((subject_id, message))
+        return SpecialistReply(body=f"[{self._label} fake] {message}", handoff_required=False)
+
+
+def _test_specialists() -> dict[ActiveSpecialist, FakeSpecialist]:
+    return {
+        ActiveSpecialist.TUTOR: FakeSpecialist("a2"),
+        ActiveSpecialist.ADMIN: FakeSpecialist("a3"),
+        ActiveSpecialist.FEEDBACK: FakeSpecialist("a5"),
+    }
 
 
 def _turn_context(*, message: str) -> TurnContext:
@@ -105,6 +128,7 @@ async def _run_turn(
     dispatcher: FakeOutboundDispatcher,
     a1: A1Coordinator,
     safety: FakeSafetyClassifier | HybridSafetyClassifier,
+    specialists: dict[ActiveSpecialist, FakeSpecialist] | None = None,
 ) -> StudentTurnResult:
     return await student_turn(
         turn_context=_turn_context(message=message),
@@ -115,6 +139,7 @@ async def _run_turn(
         memory_store=memory_store,
         output_policy=policy,
         outbound_dispatcher=dispatcher,
+        specialists=specialists if specialists is not None else _test_specialists(),
     )
 
 
@@ -137,6 +162,73 @@ async def test_benign_new_conversation_routes_tutor_sub_task() -> None:
     assert result.publish_results == (PublishFragmentDelivered(),)
     assert len(dispatcher.publishes) == 1
     assert result.active_specialist == ActiveSpecialist.TUTOR
+
+
+async def test_admin_question_runs_a3_through_policy_and_dispatcher() -> None:
+    config_store = FakeConfigStore()
+    config_store.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.ACTIVE_EVALUABLES,
+        value=(),
+        source_version=SOURCE_VERSION,
+    )
+    config_store.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.DATES,
+        value="El parcial es el 15/08.",
+        source_version=SOURCE_VERSION,
+    )
+    memory_store = FakeMemoryStore()
+    policy = ConfigStoreOutputPolicy(config_store)
+    dispatcher = FakeOutboundDispatcher()
+    a1 = A1Coordinator(FakeLLMClient())
+    a3 = A3AdminAgent(
+        config_store=config_store,
+        llm_client=FakeLLMClient(),
+        human_referral="consultá el canal de docentes",
+    )
+
+    result = await student_turn(
+        turn_context=_turn_context(message="¿Cuándo es el parcial?"),
+        publish_target=PUBLIC_TARGET,
+        content_origin_visibility=OriginVisibility.PUBLIC,
+        safety_classifier=FakeSafetyClassifier(),
+        a1=a1,
+        memory_store=memory_store,
+        output_policy=policy,
+        outbound_dispatcher=dispatcher,
+        specialists={ActiveSpecialist.ADMIN: a3},
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert result.sub_tasks[0].target == ActiveSpecialist.ADMIN
+    assert result.publish_results == (PublishFragmentDelivered(),)
+    assert dispatcher.publishes[0].body == (
+        "Información publicada para la cursada:\n"
+        "El parcial es el 15/08.\n\n"
+        "Fuente: Config Store / dates / versión v1"
+    )
+    assert result.active_specialist == ActiveSpecialist.ADMIN
+
+
+async def test_unregistered_specialist_publishes_safe_reply_without_sticky_active() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup()
+
+    result = await _run_turn(
+        "¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+        specialists={},
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert result.publish_results == (PublishFragmentDelivered(),)
+    assert "No puedo atender esa parte" in dispatcher.publishes[0].body
+    assert "[a2 stub]" not in dispatcher.publishes[0].body
+    assert result.active_specialist is None
 
 
 async def test_mixed_message_produces_multiple_sub_tasks() -> None:
@@ -188,7 +280,7 @@ async def test_continuing_conversation_skips_a1_on_second_turn() -> None:
     assert isinstance(second, StudentTurnCompleted)
     assert second.sub_tasks == ()
     assert second.publish_results == (PublishFragmentDelivered(),)
-    assert dispatcher.publishes[-1].body.startswith("[a2 stub]")
+    assert dispatcher.publishes[-1].body.startswith("[a2 fake]")
 
 
 async def test_continuing_conversation_hands_off_mixed_intent_to_a1() -> None:
@@ -249,6 +341,55 @@ async def test_continuing_conversation_hands_off_out_of_domain_to_a1() -> None:
     assert len(second.sub_tasks) == 1
     assert second.sub_tasks[0].target == ActiveSpecialist.ADMIN
     assert second.active_specialist == ActiveSpecialist.ADMIN
+
+
+async def test_a3_out_of_scope_clears_active_specialist() -> None:
+    config_store = FakeConfigStore()
+    config_store.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.ACTIVE_EVALUABLES,
+        value=(),
+        source_version=SOURCE_VERSION,
+    )
+    memory_store = FakeMemoryStore()
+    await memory_store.save_stm(
+        user_id=USER,
+        subject_id=SUBJECT,
+        snapshot=StmSnapshot(
+            subject_id=SUBJECT,
+            active_intent="admin",
+            last_turn_at=datetime(2026, 1, 1, 12, 0, tzinfo=UTC),
+            confidence=0.8,
+            active_specialist=ActiveSpecialist.ADMIN,
+        ),
+    )
+    dispatcher = FakeOutboundDispatcher()
+    a3 = A3AdminAgent(
+        config_store=config_store,
+        llm_client=FakeLLMClient(default_response='{"category": "out_of_scope"}'),
+        human_referral="consultá el canal de docentes",
+    )
+
+    result = await student_turn(
+        turn_context=_turn_context(message="¿Me explicás derivadas?"),
+        publish_target=PUBLIC_TARGET,
+        content_origin_visibility=OriginVisibility.PUBLIC,
+        safety_classifier=FakeSafetyClassifier(),
+        a1=A1Coordinator(FakeLLMClient()),
+        memory_store=memory_store,
+        output_policy=ConfigStoreOutputPolicy(config_store),
+        outbound_dispatcher=dispatcher,
+        specialists={ActiveSpecialist.ADMIN: a3},
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert result.publish_results == (PublishFragmentSkipped(),)
+    assert dispatcher.publishes == []
+    assert result.active_specialist is None
+
+    persisted = await memory_store.load_stm(user_id=USER, subject_id=SUBJECT)
+    assert persisted is not None
+    assert persisted.active_specialist is None
 
 
 async def test_self_harm_level_blocks_specialist_publish() -> None:
@@ -339,6 +480,27 @@ async def test_safety_unavailable_does_not_persist_routing_stm() -> None:
 
     persisted = await memory_store.load_stm(user_id=USER, subject_id=SUBJECT)
     assert persisted == seeded_stm
+
+
+async def test_safety_unavailable_does_not_execute_specialists() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup(
+        safety=FakeSafetyClassifier(unavailable=True),
+    )
+    tutor = FakeSpecialist("a2")
+
+    result = await _run_turn(
+        "¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+        specialists={ActiveSpecialist.TUTOR: tutor},
+    )
+
+    assert isinstance(result, StudentTurnSafetyUnavailable)
+    assert tutor.calls == []
+    assert dispatcher.publishes == []
 
 
 async def test_concurrent_safety_unavailable_fails_closed_without_publish() -> None:

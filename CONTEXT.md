@@ -76,6 +76,18 @@ _Avoid_: utils, helpers
 A concrete class in `application/agents/`. Produces decisions or drafts; never writes to Discord or stores directly.
 _Avoid_: port, service (in prose — "agent" or "A1" etc. is fine)
 
+**specialist_agent_contract**:
+Application-only protocol for executing specialist sub-tasks (`A2`, `A3`, `A5`) from the pipeline. It is not a domain port because logical agents are internal application classes, not external dependencies.
+_Avoid_: domain agent port, external specialist adapter, agent repository
+
+**specialist_unavailable_reply**:
+Safe publishable fallback when A1 routes to a specialist that is not registered in the application specialist registry. It does not pretend to be a specialist answer and still passes through `OutputPolicy` and `OutboundDispatcher`.
+_Avoid_: stub reply, fake specialist output, silent missing agent
+
+**out_of_scope_handoff**:
+Specialist result for a routed task that does not belong to that specialist. In the student turn pipeline, this clears `active_specialist` so the next turn re-enters A1 instead of staying attached to the wrong specialist.
+_Avoid_: keep previous specialist, sticky wrong-agent routing
+
 **Pipeline**:
 Turn orchestration in `application/pipeline/`. One module per major flow — not one per agent.
 _Avoid_: handler, controller, use case
@@ -281,6 +293,26 @@ _Avoid_: updated_at, row id
 **config_store_field_unavailable**:
 Read result when no row exists for the requested `(subject_id, config_store_field)`. Distinct from an available empty value (e.g. zero active evaluables).
 _Avoid_: not found, missing config
+
+**personal_admin_case**:
+An administrative question about one student's individual eligibility, exception, certificate, enrollment, or procedure status. In A3 code and tests, this is distinct from a general published administrative question.
+_Avoid_: eligibility check, exception decision, certificate validation
+
+**human_referral**:
+The configured human or institutional contact text that A3 includes when it cannot answer an administrative question safely. For early A3 slices, this is injected into the agent rather than read from `subject_registry`.
+_Avoid_: teacher channel lookup, escalation target, support queue
+
+**llm_assisted_admin_classification**:
+A3's classification pattern: deterministic rules first, then `LLMClient` fallback to choose a structured administrative category. The answer text remains Config-grounded; the LLM may classify the request but must not supply administrative facts.
+_Avoid_: LLM admin answer, generated course policy, freeform admin reasoning
+
+**unknown_admin_request**:
+An administrative-looking request that A3 cannot map to a Config Store field after deterministic rules and LLM fallback. A3 answers with unavailable information plus `human_referral`; it does not hand off silently.
+_Avoid_: out_of_scope, unsupported topic, LLM failure as silence
+
+**admin_reply_citation**:
+A3's final v1 citation format inside the publishable reply body, naming Config Store, the `config_store_field`, and `source_version`. It is not a separate `SpecialistReply` field in this slice.
+_Avoid_: uncited admin answer, structured Citation field, dispatcher-owned citation rendering
 
 **Crisis case**:
 A restricted audited record keyed by `user_id + subject_id`, separate from learning memory and feedback. Pauses pro-active follow-up while active.

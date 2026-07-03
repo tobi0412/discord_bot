@@ -36,7 +36,7 @@ class AgentRoutingDirect:
     """Continuing conversation routed directly to active_specialist."""
 
     specialist: ActiveSpecialist
-    reply: SpecialistReply
+    task: SpecialistSubTask
 
 
 AgentRoutingResult = AgentRoutingDecomposition | AgentRoutingBoundary | AgentRoutingDirect
@@ -52,7 +52,7 @@ async def route_agent_turn(*, turn_context: TurnContext, a1: A1Coordinator) -> A
     ):
         return AgentRoutingDirect(
             specialist=specialist,
-            reply=_stub_specialist_reply(specialist, turn_context.message),
+            task=SpecialistSubTask(target=specialist, message=turn_context.message),
         )
 
     a1_result = await a1.route(message=turn_context.message)
@@ -62,15 +62,3 @@ async def route_agent_turn(*, turn_context: TurnContext, a1: A1Coordinator) -> A
         sub_tasks=a1_result.sub_tasks,
         proposed_active_specialist=a1_result.proposed_active_specialist,
     )
-
-
-def _stub_specialist_reply(specialist: ActiveSpecialist, message: str) -> SpecialistReply:
-    return SpecialistReply(
-        body=f"[{specialist.value} stub] {message}",
-        handoff_required=False,
-    )
-
-
-def stub_sub_task_reply(task: SpecialistSubTask) -> SpecialistReply:
-    """Placeholder specialist fragment for a routed sub-task."""
-    return _stub_specialist_reply(task.target, task.message)

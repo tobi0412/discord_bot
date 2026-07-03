@@ -7,13 +7,15 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from discord_bot.application.agents.a1_coordinator import A1Coordinator
+from discord_bot.application.agents.specialist import (
+    SpecialistRegistry,
+    specialist_unavailable_reply,
+)
 from discord_bot.application.pipeline.agent_routing import (
     AgentRoutingBoundary,
     AgentRoutingDecomposition,
-    AgentRoutingDirect,
     AgentRoutingResult,
     route_agent_turn,
-    stub_sub_task_reply,
 )
 from discord_bot.application.publishing.publish_fragment import (
     PublishFragmentResult,
@@ -66,6 +68,15 @@ StudentTurnResult = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class _SpecialistExecution:
+    """Internal result of executing one routed specialist task."""
+
+    task: SpecialistSubTask
+    reply: SpecialistReply
+    registered: bool
+
+
 async def student_turn(
     *,
     turn_context: TurnContext,
@@ -76,8 +87,9 @@ async def student_turn(
     memory_store: MemoryStore,
     output_policy: OutputPolicy,
     outbound_dispatcher: OutboundDispatcher,
+    specialists: SpecialistRegistry | None = None,
 ) -> StudentTurnResult:
-    """Classify safety, route agents, publish stub fragments, and persist STM."""
+    """Classify safety, route agents, publish specialist fragments, and persist STM."""
     if turn_context.subject_id is None:
         return StudentTurnSubjectUnresolved()
 
@@ -96,10 +108,16 @@ async def student_turn(
         route_agent_turn(turn_context=context_with_stm, a1=a1),
     )
 
-    sub_tasks, fragments, proposed_specialist = _fragments_from_routing(routing_result)
+    sub_tasks, proposed_specialist = _sub_tasks_from_routing(routing_result)
 
     if isinstance(safety_result, SafetyClassificationUnavailable):
         return StudentTurnSafetyUnavailable(sub_tasks=sub_tasks)
+
+    fragments, executions = await _fragments_from_routing(
+        routing_result,
+        subject_id=subject_id,
+        specialists=specialists or {},
+    )
 
     crisis_level = safety_result.crisis_level
     publish_results = tuple(
@@ -122,9 +140,9 @@ async def student_turn(
     )
 
     updated_specialist = _resolve_active_specialist(
-        routing_result=routing_result,
         proposed_specialist=proposed_specialist,
         current=stm.active_specialist,
+        executions=executions,
     )
     await memory_store.save_stm(
         user_id=user_id,
@@ -171,26 +189,93 @@ def _with_stm(turn_context: TurnContext, stm: StmSnapshot) -> TurnContext:
     return replace(turn_context, stm=stm)
 
 
-def _fragments_from_routing(
+def _sub_tasks_from_routing(
     routing_result: AgentRoutingResult,
-) -> tuple[tuple[SpecialistSubTask, ...], tuple[SpecialistReply, ...], ActiveSpecialist | None]:
+) -> tuple[tuple[SpecialistSubTask, ...], ActiveSpecialist | None]:
     if isinstance(routing_result, AgentRoutingDecomposition):
-        return (
-            routing_result.sub_tasks,
-            tuple(stub_sub_task_reply(task) for task in routing_result.sub_tasks),
-            routing_result.proposed_active_specialist,
-        )
+        return (routing_result.sub_tasks, routing_result.proposed_active_specialist)
     if isinstance(routing_result, AgentRoutingBoundary):
-        return ((), (routing_result.reply,), None)
-    return ((), (routing_result.reply,), routing_result.specialist)
+        return ((), None)
+    return ((), routing_result.specialist)
+
+
+async def _fragments_from_routing(
+    routing_result: AgentRoutingResult,
+    *,
+    subject_id: SubjectId,
+    specialists: SpecialistRegistry,
+) -> tuple[tuple[SpecialistReply, ...], tuple[_SpecialistExecution, ...]]:
+    if isinstance(routing_result, AgentRoutingDecomposition):
+        executions = await _execute_specialist_tasks(
+            routing_result.sub_tasks,
+            subject_id=subject_id,
+            specialists=specialists,
+        )
+        return (tuple(execution.reply for execution in executions), executions)
+    if isinstance(routing_result, AgentRoutingBoundary):
+        return ((routing_result.reply,), ())
+
+    execution = await _execute_specialist_task(
+        routing_result.task,
+        subject_id=subject_id,
+        specialists=specialists,
+    )
+    return ((execution.reply,), (execution,))
+
+
+async def _execute_specialist_tasks(
+    tasks: tuple[SpecialistSubTask, ...],
+    *,
+    subject_id: SubjectId,
+    specialists: SpecialistRegistry,
+) -> tuple[_SpecialistExecution, ...]:
+    return tuple(
+        await asyncio.gather(
+            *(
+                _execute_specialist_task(
+                    task,
+                    subject_id=subject_id,
+                    specialists=specialists,
+                )
+                for task in tasks
+            )
+        )
+    )
+
+
+async def _execute_specialist_task(
+    task: SpecialistSubTask,
+    *,
+    subject_id: SubjectId,
+    specialists: SpecialistRegistry,
+) -> _SpecialistExecution:
+    specialist = specialists.get(task.target)
+    if specialist is None:
+        return _SpecialistExecution(
+            task=task,
+            reply=specialist_unavailable_reply(),
+            registered=False,
+        )
+    return _SpecialistExecution(
+        task=task,
+        reply=await specialist.handle(subject_id=subject_id, message=task.message),
+        registered=True,
+    )
 
 
 def _resolve_active_specialist(
     *,
-    routing_result: AgentRoutingResult,
     proposed_specialist: ActiveSpecialist | None,
     current: ActiveSpecialist | None,
+    executions: tuple[_SpecialistExecution, ...],
 ) -> ActiveSpecialist | None:
-    if isinstance(routing_result, AgentRoutingDirect):
-        return routing_result.specialist
-    return proposed_specialist if proposed_specialist is not None else current
+    if proposed_specialist is None:
+        return current
+
+    for execution in executions:
+        if execution.task.target != proposed_specialist:
+            continue
+        if execution.registered and not execution.reply.handoff_required:
+            return proposed_specialist
+        return None
+    return None
