@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from discord_bot.main import build_llm_client
+from discord_bot.main import build_llm_client, build_outbound_dispatcher
 from discord_bot.settings import AppSettings
+from tests.fakes.subject_registry import make_subject_registry
 
 
 def test_build_llm_client_requires_model_alias(
@@ -27,3 +28,29 @@ def test_build_llm_client_uses_model_alias() -> None:
     )
 
     assert client.__class__.__name__ == "LiteLLMClient"
+
+
+def test_build_outbound_dispatcher_uses_discord_adapter() -> None:
+    dispatcher = build_outbound_dispatcher(
+        discord_client=_FakeDiscordClient(),
+        subject_registry=make_subject_registry(),
+    )
+
+    assert dispatcher.__class__.__name__ == "DiscordOutboundDispatcher"
+
+
+class _FakeDiscordClient:
+    def is_ready(self) -> bool:
+        return True
+
+    def get_channel(self, channel_id: int) -> object | None:
+        return None
+
+    async def fetch_channel(self, channel_id: int) -> object | None:
+        return None
+
+    def get_user(self, user_id: int) -> object | None:
+        return None
+
+    async def fetch_user(self, user_id: int) -> object | None:
+        return None

@@ -6,10 +6,13 @@ import sys
 
 from pydantic import ValidationError
 
+from discord_bot.adapters.discord import DiscordClient, DiscordOutboundDispatcher
 from discord_bot.adapters.llm import LiteLLMClient
 from discord_bot.application.agents.a1_coordinator import A1Coordinator
 from discord_bot.application.pipeline.student_turn import student_turn
 from discord_bot.domain.ports.llm_client import LLMClient
+from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher
+from discord_bot.domain.ports.subject_registry import SubjectRegistry
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
 from discord_bot.settings import AppSettings
 
@@ -21,6 +24,18 @@ def build_llm_client(settings: AppSettings | None = None) -> LLMClient:
     except ValidationError as exc:
         raise RuntimeError("LITELLM_MODEL_DEFAULT is required") from exc
     return LiteLLMClient(model_alias=resolved.litellm_model_default)
+
+
+def build_outbound_dispatcher(
+    *,
+    discord_client: DiscordClient,
+    subject_registry: SubjectRegistry,
+) -> OutboundDispatcher:
+    """Construct the Discord writer without owning client lifecycle."""
+    return DiscordOutboundDispatcher(
+        client=discord_client,
+        subject_registry=subject_registry,
+    )
 
 
 def main() -> None:

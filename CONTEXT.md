@@ -190,6 +190,18 @@ _Avoid_: celery, separate worker (until scale requires it)
 The only component that writes to Discord. All publishable output passes through it after `OutputPolicy` approval.
 _Avoid_: discord client, bot.send, direct channel writes from agents
 
+**discord_outbound_dispatcher**:
+Adapter in `adapters/discord/` that implements `OutboundDispatcher` with `discord.py` for plain-text messages only. It resolves registered surfaces through `subject_registry`, resolves DMs through Discord users, and returns typed dispatch results instead of raising SDK exceptions.
+_Avoid_: gateway lifecycle inside dispatcher, embeds/replies/threads in the text dispatcher, application imports of `discord.py`
+
+**discord_cache_then_fetch**:
+Lookup pattern used by `discord_outbound_dispatcher`: try Discord client cache first (`get_channel` / `get_user`), then fall back to API fetch (`fetch_channel` / `fetch_user`). A cache miss alone is not a delivery failure.
+_Avoid_: treating cache miss as not found, fetch-only dispatch, raw channel IDs in application
+
+**discord_delivery_reason**:
+Stable internal reason string on `DeliveryFailed` outcomes. It describes the bot's delivery category (`invalid_discord_id`, `channel_not_found`, `dm_blocked_or_forbidden`, etc.) and never exposes raw `discord.py` exception text. A not-ready client is represented by `Unavailable`, not a delivery reason.
+_Avoid_: leaking provider messages, localized SDK errors, exception class names as user-facing reasons
+
 **OutputPolicy**:
 Assigns `assistance_mode`, blocks over-help and privacy leaks. Must run before publish; if unavailable, fail closed. Deterministic: reads Config `active_evaluables` and solution-request patterns; A2 may request a stricter mode but cannot loosen policy. Evaluates `content_origin_visibility` against `publish_target` for privacy.
 _Avoid_: content filter, moderation (crisis is separate)
