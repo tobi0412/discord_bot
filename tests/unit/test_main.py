@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from discord_bot.main import build_llm_client, build_outbound_dispatcher
+from discord_bot.main import build_llm_client, build_memory_store, build_outbound_dispatcher
 from discord_bot.settings import AppSettings
 from tests.fakes.subject_registry import make_subject_registry
 
@@ -37,6 +37,12 @@ def test_build_outbound_dispatcher_uses_discord_adapter() -> None:
     )
 
     assert dispatcher.__class__.__name__ == "DiscordOutboundDispatcher"
+
+
+def test_build_memory_store_uses_in_process_runtime_store() -> None:
+    memory_store = build_memory_store()
+
+    assert memory_store.__class__.__name__ == "InProcessMemoryStore"
 
 
 class _FakeDiscordClient:
