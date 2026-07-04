@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from discord_bot.main import build_llm_client, build_memory_store, build_outbound_dispatcher
+from discord_bot.main import (
+    build_live_discord_client,
+    build_llm_client,
+    build_memory_store,
+    build_outbound_dispatcher,
+    load_settings,
+)
 from discord_bot.settings import AppSettings
 from tests.fakes.subject_registry import make_subject_registry
 
@@ -24,7 +30,7 @@ def test_build_llm_client_requires_model_alias(
 
 def test_build_llm_client_uses_model_alias() -> None:
     client = build_llm_client(
-        AppSettings(litellm_model_default="openai/gpt-4o-mini"),
+        _settings(),
     )
 
     assert client.__class__.__name__ == "LiteLLMClient"
@@ -43,6 +49,36 @@ def test_build_memory_store_uses_in_process_runtime_store() -> None:
     memory_store = build_memory_store()
 
     assert memory_store.__class__.__name__ == "InProcessMemoryStore"
+
+
+def test_load_settings_reports_missing_startup_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.delenv("DISCORD_TOKEN", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("LITELLM_MODEL_DEFAULT", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL.*DISCORD_TOKEN.*LITELLM_MODEL_DEFAULT"):
+        load_settings()
+
+
+def test_build_live_discord_client_wires_public_mention_gateway() -> None:
+    client = build_live_discord_client(_settings())
+
+    assert client.__class__.__name__ == "StudentMentionDiscordClient"
+    assert client.gateway is not None
+    assert client.intents.message_content is True
+    assert client.intents.members is True
+
+
+def _settings() -> AppSettings:
+    return AppSettings(
+        discord_token="discord-token",
+        database_url="sqlite:///:memory:",
+        litellm_model_default="openai/gpt-4o-mini",
+    )
 
 
 class _FakeDiscordClient:

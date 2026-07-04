@@ -14,4 +14,7 @@ class AppSettings(BaseSettings):
         extra="ignore",
     )
 
+    discord_token: str
+    database_url: str
     litellm_model_default: str
+    a3_human_referral: str = "Consultá el canal oficial de la cátedra."

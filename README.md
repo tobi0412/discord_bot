@@ -26,7 +26,7 @@ docker compose up -d postgres
 # Apply persistence migrations (requires Postgres and DATABASE_URL in .env)
 uv run discord-bot-migrate
 
-# Run the skeleton entry point
+# Run the live Discord bot
 uv run discord-bot
 
 # Run tests
@@ -36,7 +36,8 @@ uv run pytest
 uv run pre-commit install
 ```
 
-The current entry point prints a skeleton message and exits — live Discord integration arrives later.
+The current entry point starts the live Discord bot when required environment variables and
+service credentials are configured.
 
 ## Commands
 
@@ -92,6 +93,45 @@ uv run discord-bot-seed-subject --file subject.json
 ```
 
 `quiet_hours_start`, `quiet_hours_end`, `digest_day`, and `digest_hour` are stored in UTC. `digest_day` uses Monday=`0`. The command is idempotent by `subject_id`; rerunning it updates the row.
+
+## Live Discord Mention Demo
+
+The first live surface is intentionally narrow: a human mentions the bot in the registered
+`student_public` channel, and the bot answers through the guarded student-turn pipeline.
+
+Before running the demo:
+
+1. In the Discord Developer Portal, enable **Message Content Intent** and **Server Members Intent** for the bot.
+2. Fill `.env` with `DISCORD_TOKEN`, `DATABASE_URL`, `LITELLM_MODEL_DEFAULT`, and the provider API key for the configured LiteLLM model.
+3. Start Postgres and run `uv run discord-bot-migrate`.
+4. Seed one `subject_registry` row with `uv run discord-bot-seed-subject --file subject.json`.
+5. Ensure Config Store has the administrative field you want to demo, plus `active_evaluables`.
+
+For a local/dev smoke demo, the minimum Config Store rows look like:
+
+```sql
+insert into config_store_fields (subject_id, field_key, value_text, source_version)
+values
+  ('algebra', 'dates', 'Primer parcial: 2026-08-20.', 'demo-v1'),
+  ('algebra', 'active_evaluables', '[]', 'demo-v1')
+on conflict (subject_id, field_key) do update
+set value_text = excluded.value_text,
+    source_version = excluded.source_version;
+```
+
+Then run:
+
+```bash
+uv run discord-bot
+```
+
+Mention the bot in the registered student public channel:
+
+```text
+@bot ¿cuándo es el parcial?
+```
+
+Expected result: the bot shows Discord typing while the pipeline runs, then publishes a cited A3 administrative answer through `OutboundDispatcher`. Mentions outside the registered public channel, DMs, slash commands, bot-authored messages, and empty mentions are ignored in this slice.
 
 ## Project layout
 

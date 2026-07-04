@@ -6,29 +6,69 @@ import sys
 from datetime import timedelta
 
 from pydantic import ValidationError
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
-from discord_bot.adapters.discord import DiscordClient, DiscordOutboundDispatcher
+from discord_bot.adapters.discord import (
+    DiscordClient,
+    DiscordOutboundDispatcher,
+    PublicMentionGateway,
+    StudentMentionDiscordClient,
+    public_mention_intents,
+)
 from discord_bot.adapters.llm import LiteLLMClient
+from discord_bot.adapters.persistence.sqlalchemy_config_store import SqlAlchemyConfigStore
+from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
+    SqlAlchemySubjectRegistry,
+)
 from discord_bot.application.agents.a1_coordinator import A1Coordinator
+from discord_bot.application.agents.a3_admin import A3AdminAgent
+from discord_bot.application.agents.specialist import SpecialistRegistry
 from discord_bot.application.pipeline.student_turn import student_turn
+from discord_bot.domain.models import (
+    ActiveSpecialist,
+    OriginVisibility,
+    SubjectId,
+    TurnContext,
+    UserId,
+)
+from discord_bot.domain.ports.config_store import ConfigStore
+from discord_bot.domain.ports.dm_subject_candidate_resolver import DmSubjectCandidateResolver
 from discord_bot.domain.ports.llm_client import LLMClient
 from discord_bot.domain.ports.memory_store import MemoryStore
-from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher
+from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher, PublishTarget
+from discord_bot.domain.ports.output_policy import OutputPolicy
+from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
+from discord_bot.infrastructure.in_memory_subject_router import InMemorySubjectRouter
 from discord_bot.infrastructure.memory_store import (
     DEFAULT_SESSION_INACTIVITY_TIMEOUT,
     InProcessMemoryStore,
 )
+from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
 from discord_bot.settings import AppSettings
 
 
+def load_settings() -> AppSettings:
+    """Load required runtime settings or raise a concise startup error."""
+    try:
+        return AppSettings()
+    except ValidationError as exc:
+        missing = sorted(
+            ".".join(str(part) for part in error["loc"])
+            for error in exc.errors()
+            if error["type"] == "missing"
+        )
+        if missing:
+            joined = ", ".join(name.upper() for name in missing)
+            raise RuntimeError(f"Missing required settings: {joined}") from exc
+        raise RuntimeError("Invalid application settings") from exc
+
+
 def build_llm_client(settings: AppSettings | None = None) -> LLMClient:
     """Construct the production LLMClient from environment configuration."""
-    try:
-        resolved = settings or AppSettings()
-    except ValidationError as exc:
-        raise RuntimeError("LITELLM_MODEL_DEFAULT is required") from exc
+    resolved = settings or load_settings()
     return LiteLLMClient(model_alias=resolved.litellm_model_default)
 
 
@@ -52,20 +92,110 @@ def build_memory_store(
     return InProcessMemoryStore(session_inactivity_timeout=session_inactivity_timeout)
 
 
-def main() -> None:
-    """Minimal entry point — proves package layout without live Discord."""
-    llm_client = build_llm_client()
-    safety_classifier = HybridSafetyClassifier(llm_client)
-    a1_coordinator = A1Coordinator(llm_client)
-    memory_store = build_memory_store()
+def build_output_policy(*, config_store: ConfigStore) -> OutputPolicy:
+    """Construct the runtime OutputPolicy."""
+    return ConfigStoreOutputPolicy(config_store)
 
-    print("discord-bot skeleton ready")
-    print("Package layout: domain / application / adapters / infrastructure")
-    print("Student turn pipeline:", student_turn.__name__)
-    print("Safety classifier:", safety_classifier.__class__.__name__)
-    print("A1 coordinator:", a1_coordinator.__class__.__name__)
-    print("Memory store:", memory_store.__class__.__name__)
-    print("LLM client:", llm_client.__class__.__name__)
+
+def build_live_discord_client(settings: AppSettings | None = None) -> StudentMentionDiscordClient:
+    """Wire the live Discord client and public mention gateway."""
+    resolved = settings or load_settings()
+    llm_client = build_llm_client(resolved)
+    engine = create_engine(resolved.database_url)
+    session = Session(engine)
+
+    subject_registry = SqlAlchemySubjectRegistry(session)
+    config_store = SqlAlchemyConfigStore(session)
+    safety_classifier = HybridSafetyClassifier(llm_client)
+    a1 = A1Coordinator(llm_client)
+    memory_store = build_memory_store()
+    output_policy = build_output_policy(config_store=config_store)
+
+    client = StudentMentionDiscordClient(
+        intents=public_mention_intents(),
+    )
+    outbound_dispatcher = build_outbound_dispatcher(
+        discord_client=client,
+        subject_registry=subject_registry,
+    )
+    specialists: SpecialistRegistry = {
+        ActiveSpecialist.ADMIN: A3AdminAgent(
+            config_store=config_store,
+            llm_client=llm_client,
+            human_referral=resolved.a3_human_referral,
+        )
+    }
+
+    client.gateway = PublicMentionGateway(
+        subject_router=InMemorySubjectRouter(
+            subject_registry,
+            dm_candidate_resolver=_NoDmSubjectCandidateResolver(),
+        ),
+        subject_registry=subject_registry,
+        turn_handler=_StudentTurnHandler(
+            safety_classifier=safety_classifier,
+            a1=a1,
+            memory_store=memory_store,
+            output_policy=output_policy,
+            outbound_dispatcher=outbound_dispatcher,
+            specialists=specialists,
+        ),
+    )
+    return client
+
+
+class _NoDmSubjectCandidateResolver(DmSubjectCandidateResolver):
+    """DM candidate resolver placeholder for the public mention-only gateway."""
+
+    async def eligible_subjects(self, user_id: UserId) -> tuple[SubjectId, ...]:
+        return ()
+
+
+class _StudentTurnHandler:
+    """Adapter-local callable that invokes the student_turn application pipeline."""
+
+    def __init__(
+        self,
+        *,
+        safety_classifier: SafetyClassifier,
+        a1: A1Coordinator,
+        memory_store: MemoryStore,
+        output_policy: OutputPolicy,
+        outbound_dispatcher: OutboundDispatcher,
+        specialists: SpecialistRegistry,
+    ) -> None:
+        self._safety_classifier = safety_classifier
+        self._a1 = a1
+        self._memory_store = memory_store
+        self._output_policy = output_policy
+        self._outbound_dispatcher = outbound_dispatcher
+        self._specialists = specialists
+
+    async def __call__(
+        self,
+        *,
+        turn_context: TurnContext,
+        publish_target: PublishTarget,
+        content_origin_visibility: OriginVisibility,
+    ) -> object:
+        return await student_turn(
+            turn_context=turn_context,
+            publish_target=publish_target,
+            content_origin_visibility=content_origin_visibility,
+            safety_classifier=self._safety_classifier,
+            a1=self._a1,
+            memory_store=self._memory_store,
+            output_policy=self._output_policy,
+            outbound_dispatcher=self._outbound_dispatcher,
+            specialists=self._specialists,
+        )
+
+
+def main() -> None:
+    """Run the live Discord bot."""
+    settings = load_settings()
+    client = build_live_discord_client(settings)
+    client.run(settings.discord_token)
 
 
 def run() -> int:

@@ -88,6 +88,10 @@ _Avoid_: immediate empty reply, stub message, defer on @mentions (not supported)
 Discord message path (mentions, DMs): channel typing while the pipeline runs. No defer available for plain messages.
 _Avoid_: procesando message, fake ack
 
+**public_mention_gateway**:
+Discord message-event adapter for the first live public student surface. It accepts only human @bot mentions in the registered `student_public` channel for a registered guild, strips the bot mention before building `turn_context.message`, resolves `participant_role` for context only, shows `typing_indicator`, and invokes `student_turn` with `PublishTarget.surface(STUDENT_PUBLIC)`. It ignores unregistered guilds, wrong channels, bot-authored messages, empty sanitized messages, DMs, and slash commands in this slice.
+_Avoid_: direct channel send, message.reply, slash command handling, DM subject binding, responding from unregistered guilds
+
 **runtime_deployment**:
 Single long-running process (bot + in-process `Scheduler`) in prod; Postgres and `VectorStore` backend as external services. Local/dev via Docker Compose (Postgres; optional vector DB when chosen).
 _Avoid_: split scheduler worker in v1, serverless gateway
