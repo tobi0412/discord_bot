@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Protocol, cast
 
 import discord
 
 from discord_bot.domain.models import DiscordSurface, SubjectRegistration
+from discord_bot.domain.ports.outbound_delivery_observer import OutboundDeliveryObserver
+from discord_bot.domain.ports.outbound_delivery_retry import OutboundDeliveryRetryPolicy
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatchDelivered,
     OutboundDispatcher,
@@ -17,6 +20,8 @@ from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatchUnavailable,
 )
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
+
+Sleeper = Callable[[float], Awaitable[None]]
 
 
 class DiscordMessageable(Protocol):
@@ -62,93 +67,175 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         *,
         client: DiscordClient,
         subject_registry: SubjectRegistry,
+        retry_policy: OutboundDeliveryRetryPolicy | None = None,
+        delivery_observer: OutboundDeliveryObserver | None = None,
+        sleeper: Sleeper | None = None,
     ) -> None:
         self._client = client
         self._subject_registry = subject_registry
+        self._retry_policy = retry_policy
+        self._delivery_observer = delivery_observer
+        self._sleeper = sleeper or asyncio.sleep
 
     async def dispatch(self, request: OutboundDispatchRequest) -> OutboundDispatchResult:
         if not self._client.is_ready():
-            return OutboundDispatchUnavailable()
+            unavailable = OutboundDispatchUnavailable()
+            self._record_final_outcome(request, unavailable, attempts=0)
+            return unavailable
+
+        result, attempts = await self._execute_dispatch(request)
+        self._record_final_outcome(request, result, attempts=attempts)
+        return result
+
+    async def _execute_dispatch(
+        self,
+        request: OutboundDispatchRequest,
+    ) -> tuple[OutboundDispatchResult, int]:
         try:
             if request.publish_target.discord_surface is None:
                 return await self._dispatch_dm(request)
             if request.subject_id is None:
-                return OutboundDispatchFailed(reason="subject_id_required")
+                return OutboundDispatchFailed(reason="subject_id_required"), 0
             return await self._dispatch_surface(request)
         except discord.Forbidden:
-            return OutboundDispatchFailed(reason="discord_permission_denied")
+            return OutboundDispatchFailed(reason="discord_permission_denied"), 0
         except discord.NotFound:
-            return OutboundDispatchFailed(reason="discord_not_found")
+            return OutboundDispatchFailed(reason="discord_not_found"), 0
         except discord.HTTPException:
-            return OutboundDispatchFailed(reason="discord_http_error")
+            return OutboundDispatchFailed(reason="discord_http_error"), 0
         except Exception:
-            return OutboundDispatchFailed(reason="discord_unexpected_error")
+            return OutboundDispatchFailed(reason="discord_unexpected_error"), 0
 
     async def _dispatch_surface(
         self,
         request: OutboundDispatchRequest,
-    ) -> OutboundDispatchResult:
+    ) -> tuple[OutboundDispatchResult, int]:
         if request.subject_id is None:
-            return OutboundDispatchFailed(reason="subject_id_required")
+            return OutboundDispatchFailed(reason="subject_id_required"), 0
 
         registration = await self._subject_registry.registration_for_subject(request.subject_id)
         if registration is None:
-            return OutboundDispatchFailed(reason="subject_registration_missing")
+            return OutboundDispatchFailed(reason="subject_registration_missing"), 0
 
         channel_id = _surface_channel_id(registration, request)
         if channel_id is None:
-            return OutboundDispatchFailed(reason="surface_channel_missing")
+            return OutboundDispatchFailed(reason="surface_channel_missing"), 0
 
         snowflake = _parse_snowflake(channel_id)
         if snowflake is None:
-            return OutboundDispatchFailed(reason="invalid_discord_id")
+            return OutboundDispatchFailed(reason="invalid_discord_id"), 0
 
         channel = self._client.get_channel(snowflake)
         if channel is None:
             try:
                 channel = await self._client.fetch_channel(snowflake)
             except discord.NotFound:
-                return OutboundDispatchFailed(reason="channel_not_found")
+                return OutboundDispatchFailed(reason="channel_not_found"), 0
         messageable = _as_messageable(channel)
         if messageable is None:
-            return OutboundDispatchFailed(reason="channel_not_sendable")
+            return OutboundDispatchFailed(reason="channel_not_sendable"), 0
 
-        await messageable.send(request.body)
-        return OutboundDispatchDelivered()
+        return await self._send_with_retry(messageable, request.body)
 
     async def _dispatch_dm(
         self,
         request: OutboundDispatchRequest,
-    ) -> OutboundDispatchResult:
+    ) -> tuple[OutboundDispatchResult, int]:
         snowflake = _parse_snowflake(str(request.user_id).strip())
         if snowflake is None:
-            return OutboundDispatchFailed(reason="invalid_discord_id")
+            return OutboundDispatchFailed(reason="invalid_discord_id"), 0
 
         user_candidate = self._client.get_user(snowflake)
         if user_candidate is None:
             try:
                 user_candidate = await self._client.fetch_user(snowflake)
             except discord.NotFound:
-                return OutboundDispatchFailed(reason="dm_user_not_found")
+                return OutboundDispatchFailed(reason="dm_user_not_found"), 0
             except discord.Forbidden:
-                return OutboundDispatchFailed(reason="dm_blocked_or_forbidden")
+                return OutboundDispatchFailed(reason="dm_blocked_or_forbidden"), 0
 
         user = _as_user(user_candidate)
         if user is None:
-            return OutboundDispatchFailed(reason="dm_user_not_found")
+            return OutboundDispatchFailed(reason="dm_user_not_found"), 0
 
         try:
             dm_channel = await user.create_dm()
-            messageable = _as_messageable(dm_channel)
-            if messageable is None:
-                return OutboundDispatchFailed(reason="channel_not_sendable")
-            await messageable.send(request.body)
         except discord.Forbidden:
-            return OutboundDispatchFailed(reason="dm_blocked_or_forbidden")
+            return OutboundDispatchFailed(reason="dm_blocked_or_forbidden"), 0
         except discord.NotFound:
-            return OutboundDispatchFailed(reason="discord_not_found")
+            return OutboundDispatchFailed(reason="discord_not_found"), 0
 
-        return OutboundDispatchDelivered()
+        messageable = _as_messageable(dm_channel)
+        if messageable is None:
+            return OutboundDispatchFailed(reason="channel_not_sendable"), 0
+
+        return await self._send_with_retry(
+            messageable,
+            request.body,
+            forbidden_reason="dm_blocked_or_forbidden",
+        )
+
+    async def _send_with_retry(
+        self,
+        messageable: DiscordMessageable,
+        body: str,
+        *,
+        forbidden_reason: str = "discord_permission_denied",
+    ) -> tuple[OutboundDispatchResult, int]:
+        max_attempts = 1 if self._retry_policy is None else self._retry_policy.max_attempts
+
+        for attempt_index in range(max_attempts):
+            try:
+                await messageable.send(body)
+            except Exception as exc:
+                failure = _failure_from_send_exception(exc, forbidden_reason)
+                if self._retry_policy is None or not _should_retry_send(exc, self._retry_policy):
+                    return failure, attempt_index + 1
+                if attempt_index + 1 >= max_attempts:
+                    return failure, max_attempts
+            else:
+                return OutboundDispatchDelivered(), attempt_index + 1
+
+            await self._sleeper(self._retry_policy.backoff_seconds(attempt_index))
+
+        raise RuntimeError("unreachable retry loop exit")
+
+    def _record_final_outcome(
+        self,
+        request: OutboundDispatchRequest,
+        result: OutboundDispatchResult,
+        *,
+        attempts: int,
+    ) -> None:
+        if self._delivery_observer is None:
+            return
+        self._delivery_observer.record_final_outcome(
+            request,
+            result,
+            attempts=attempts,
+        )
+
+
+def _failure_from_send_exception(
+    exc: BaseException,
+    forbidden_reason: str,
+) -> OutboundDispatchFailed:
+    if isinstance(exc, discord.Forbidden):
+        return OutboundDispatchFailed(reason=forbidden_reason)
+    if isinstance(exc, discord.NotFound):
+        return OutboundDispatchFailed(reason="discord_not_found")
+    if isinstance(exc, discord.HTTPException):
+        return OutboundDispatchFailed(reason="discord_http_error")
+    return OutboundDispatchFailed(reason="discord_unexpected_error")
+
+
+def _should_retry_send(
+    exc: BaseException,
+    retry_policy: OutboundDeliveryRetryPolicy,
+) -> bool:
+    if isinstance(exc, discord.HTTPException):
+        return retry_policy.is_transient_http_status(exc.status)
+    return isinstance(exc, (ConnectionError, TimeoutError, OSError))
 
 
 def _surface_channel_id(

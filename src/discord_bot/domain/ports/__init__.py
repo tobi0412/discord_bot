@@ -12,6 +12,8 @@ from discord_bot.domain.ports.llm_client import (
     LlmCompletionUnavailable,
 )
 from discord_bot.domain.ports.memory_store import MemoryStore
+from discord_bot.domain.ports.outbound_delivery_observer import OutboundDeliveryObserver
+from discord_bot.domain.ports.outbound_delivery_retry import OutboundDeliveryRetryPolicy
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatchDelivered,
     OutboundDispatcher,
@@ -51,6 +53,8 @@ __all__ = [
     "LlmCompletionSuccess",
     "LlmCompletionUnavailable",
     "MemoryStore",
+    "OutboundDeliveryObserver",
+    "OutboundDeliveryRetryPolicy",
     "OutboundDispatchDelivered",
     "OutboundDispatchFailed",
     "OutboundDispatchRequest",

@@ -42,7 +42,7 @@ def test_build_outbound_dispatcher_uses_discord_adapter() -> None:
         subject_registry=make_subject_registry(),
     )
 
-    assert dispatcher.__class__.__name__ == "DiscordOutboundDispatcher"
+    assert dispatcher.__class__.__name__ == "RetryingOutboundDispatcher"
 
 
 def test_build_memory_store_uses_in_process_runtime_store() -> None:

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from discord_bot.adapters.discord import (
     DiscordClient,
     DiscordMembershipReaderAdapter,
-    DiscordOutboundDispatcher,
+    RetryingOutboundDispatcher,
     StudentMentionDiscordClient,
     StudentMessageGateway,
     public_mention_intents,
@@ -45,10 +45,14 @@ from discord_bot.infrastructure.dm_subject_candidate_resolver import (
     RegistryBackedDmSubjectCandidateResolver,
 )
 from discord_bot.infrastructure.in_memory_subject_router import InMemorySubjectRouter
+from discord_bot.infrastructure.logging_outbound_delivery_observer import (
+    LoggingOutboundDeliveryObserver,
+)
 from discord_bot.infrastructure.memory_store import (
     DEFAULT_SESSION_INACTIVITY_TIMEOUT,
     InProcessMemoryStore,
 )
+from discord_bot.infrastructure.outbound_delivery_retry import BoundedOutboundDeliveryRetryPolicy
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
 from discord_bot.settings import AppSettings
@@ -82,9 +86,11 @@ def build_outbound_dispatcher(
     subject_registry: SubjectRegistry,
 ) -> OutboundDispatcher:
     """Construct the Discord writer without owning client lifecycle."""
-    return DiscordOutboundDispatcher(
+    return RetryingOutboundDispatcher(
         client=discord_client,
         subject_registry=subject_registry,
+        retry_policy=BoundedOutboundDeliveryRetryPolicy(),
+        delivery_observer=LoggingOutboundDeliveryObserver(),
     )
 
 
