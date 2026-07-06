@@ -26,6 +26,7 @@ class SubjectRegistrationRow(Base):
     __tablename__ = "subject_registry"
 
     subject_id: Mapped[str] = mapped_column(primary_key=True)
+    display_name: Mapped[str] = mapped_column()
     guild_id: Mapped[str] = mapped_column(unique=True)
     student_public_channel_id: Mapped[str] = mapped_column()
     teacher_material_channel_id: Mapped[str] = mapped_column()
@@ -39,3 +40,14 @@ class SubjectRegistrationRow(Base):
     quiet_hours_end: Mapped[str] = mapped_column()
     digest_day: Mapped[int] = mapped_column()
     digest_hour: Mapped[int] = mapped_column()
+
+
+class DmDisambiguationPendingRow(Base):
+    """Short-lived pre-subject DM disambiguation state."""
+
+    __tablename__ = "dm_disambiguation_pending"
+
+    user_id: Mapped[str] = mapped_column(primary_key=True)
+    original_message: Mapped[str] = mapped_column()
+    candidate_subject_ids: Mapped[str] = mapped_column()
+    expires_at: Mapped[str] = mapped_column()

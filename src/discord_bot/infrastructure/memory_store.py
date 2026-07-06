@@ -43,3 +43,21 @@ class InProcessMemoryStore:
         snapshot: StmSnapshot,
     ) -> None:
         self._stm[(user_id, subject_id)] = snapshot
+
+    async def load_bound_subject_id(self, *, user_id: UserId) -> SubjectId | None:
+        open_snapshots: list[StmSnapshot] = []
+        for stored_user_id, subject_id in list(self._stm):
+            if stored_user_id != user_id:
+                continue
+            snapshot = await self.load_stm(user_id=user_id, subject_id=subject_id)
+            if snapshot is not None and snapshot.subject_id is not None:
+                open_snapshots.append(snapshot)
+
+        if not open_snapshots:
+            return None
+
+        latest = max(
+            open_snapshots,
+            key=lambda snapshot: snapshot.last_turn_at or datetime.min.replace(tzinfo=UTC),
+        )
+        return latest.subject_id

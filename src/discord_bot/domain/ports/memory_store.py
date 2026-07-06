@@ -21,3 +21,6 @@ class MemoryStore(Protocol):
         snapshot: StmSnapshot,
     ) -> None:
         """Persist STM for the given user and subject partition."""
+
+    async def load_bound_subject_id(self, *, user_id: UserId) -> SubjectId | None:
+        """Return the currently bound DM subject from open STM, if any."""

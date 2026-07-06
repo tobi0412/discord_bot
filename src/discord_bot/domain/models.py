@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import NewType
 
 SubjectId = NewType("SubjectId", str)
+SubjectDisplayName = NewType("SubjectDisplayName", str)
 UserId = NewType("UserId", str)
 GuildId = NewType("GuildId", str)
 DiscordChannelId = NewType("DiscordChannelId", str)
@@ -74,6 +75,7 @@ class SubjectRegistration:
     """Ops-owned Discord registration for one subject."""
 
     subject_id: SubjectId
+    display_name: SubjectDisplayName
     guild_id: GuildId
     student_public_channel_id: DiscordChannelId
     teacher_material_channel_id: DiscordChannelId
@@ -141,6 +143,16 @@ class StmSnapshot:
     last_turn_at: datetime | None
     confidence: float | None
     active_specialist: ActiveSpecialist | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DmDisambiguationPending:
+    """Pre-subject DM routing state while waiting for a subject choice."""
+
+    user_id: UserId
+    original_message: str
+    candidate_subject_ids: tuple[SubjectId, ...]
+    expires_at: datetime
 
 
 @dataclass(frozen=True, slots=True)

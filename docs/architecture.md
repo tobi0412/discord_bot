@@ -4,7 +4,7 @@
 
 Use one Discord bot and six logical agents parameterized by `subject_id`.
 
-Do not clone agents per course. Add a course by registering a Discord guild, surface channels, roles, and isolated store partitions at onboarding. The same agent contracts run against the resolved subject context.
+Do not clone agents per course. Add a course by registering a subject display name, Discord guild, surface channels, roles, and isolated store partitions at onboarding. The same agent contracts run against the resolved subject context.
 
 The implementation should stay stack- and provider-agnostic. Model calls, Discord SDK calls, persistence, scheduling, and indexing should sit behind adapters.
 
@@ -27,7 +27,7 @@ Threads inherit parent visibility. Any channel readable by more than student+bot
 These are not agents:
 
 - `AuthRoleCheck`: validates role and access before agent execution.
-- `SubjectRouter`: resolves `guild_id -> subject_id`; in DM without guild context, resolves from open session binding, an explicit subject-switch command, or a disambiguation prompt among subjects where the student shares the guild and holds the student role.
+- `SubjectRouter`: resolves `guild_id -> subject_id`; in DM without guild context, resolves from open session binding, an explicit subject-switch command, or a disambiguation prompt among subjects where the student shares the guild and holds the student role. If no eligible subject exists, the gateway may send a minimal DM routing prompt, but no agent turn or memory write runs.
 - `InputExtractor`: extracts code only from the current directed message, either fenced code block or textual attachment.
 - `SafetyClassifier`: assigns `crisis_level` on every inbound student message on the parallel **`safety_monitor`** branch; also used by A2/A5 as a second barrier on their sub-tasks. Does not sequentially gate **`agent_routing`** — when crisis levels require it, **`OutputPolicy`** blocks substantive specialist publishes for that turn.
 - `MemoryStore`: owns STM, LTM, preferences, retention, and visibility labels.
@@ -46,6 +46,7 @@ All stores are partitioned by `subject_id` unless stated otherwise.
 - KB Store: pedagogical material, versioned and cited; written by A6 content pipeline, read by A2.
 - Config Store: official dates, rules, modality, active evaluables; written only by A6 config pipeline, read by A3, A4, and `OutputPolicy`.
 - Memory Store: STM, LTM, preferences; partitioned by `user_id + subject_id`.
+- DM Disambiguation Store: short-lived pre-subject DM routing prompts by `user_id`; cleared once a subject is chosen or the prompt expires.
 - Feedback Store: voluntary feedback and digests by subject; not inferred from quizzes or activity.
 - Crisis Case Store: active/closed crisis cases by `user_id + subject_id`; restricted purpose and access.
 

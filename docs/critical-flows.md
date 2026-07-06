@@ -4,6 +4,8 @@
 
 1. Gateway receives an explicit mention, slash command, or DM.
 2. `AuthRoleCheck`, `SubjectRouter`, and optional `InputExtractor` prepare role, subject, visibility, and current-message code.
+   - In ambiguous DMs, the gateway prompts for a subject before `student_turn`; a valid choice binds the subject and replays the original message.
+   - If a DM has no eligible subject, the gateway may send a minimal routing-help DM and stops before agent work or memory writes.
 3. The same inbound event forks into **two independent branches** that run in parallel on the prepared `turn_context`:
    - **`safety_monitor`:** `SafetyClassifier` assigns `crisis_level` on every inbound student message. If risk requires escalation, `crisis_escalation` runs on this branch independently of agent work.
    - **`agent_routing`:** routes the message to A1 or a specialist (see Agent Routing below).

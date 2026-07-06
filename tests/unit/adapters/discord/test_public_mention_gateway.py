@@ -2,23 +2,39 @@
 
 from __future__ import annotations
 
-from datetime import time
+from datetime import UTC, datetime, time
+
+from tests.fakes.discord_membership import FakeDiscordMembershipReader
+from tests.fakes.dm_disambiguation_store import FakeDmDisambiguationStore
+from tests.fakes.llm_client import FakeLLMClient
+from tests.fakes.memory_store import FakeMemoryStore
+from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
+from tests.fakes.subject_registry import make_subject_registration
 
 from discord_bot.adapters.discord.public_mention_gateway import PublicMentionGateway
+from discord_bot.application.agents.a1_coordinator import A1Coordinator
 from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
     DiscordSurface,
+    DmDisambiguationPending,
     GuildId,
     OriginVisibility,
     ParticipantRole,
+    SubjectDisplayName,
     SubjectId,
     SubjectRegistration,
     TurnContext,
+    UserId,
 )
 from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
+from discord_bot.infrastructure.dm_subject_candidate_resolver import (
+    RegistryBackedDmSubjectCandidateResolver,
+)
 from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
 from discord_bot.infrastructure.in_memory_subject_router import InMemorySubjectRouter
+
+FUTURE = datetime(2026, 7, 3, 12, 30, tzinfo=UTC)
 
 
 async def test_valid_public_mention_builds_context_and_invokes_turn_handler() -> None:
@@ -155,6 +171,149 @@ async def test_gateway_resolves_participant_role_with_configured_precedence() ->
     assert await _role_for(role_ids=("unknown-role",)) == ParticipantRole.UNKNOWN
 
 
+async def test_dm_with_one_eligible_subject_invokes_turn_handler_as_dm() -> None:
+    handler = RecordingTurnHandler()
+    gateway, _, _, _ = _dm_gateway(handler=handler, subjects=(SubjectId("algebra"),))
+    message = FakeMessage(
+        content="Necesito ayuda con límites",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert message.channel.typing_entries == 1
+    assert len(handler.calls) == 1
+    call = handler.calls[0]
+    assert call.turn_context.subject_id == SubjectId("algebra")
+    assert call.turn_context.message == "Necesito ayuda con límites"
+    assert call.turn_context.origin_visibility == OriginVisibility.DM
+    assert call.publish_target == PublishTarget.dm()
+    assert call.content_origin_visibility == OriginVisibility.DM
+
+
+async def test_dm_with_zero_eligible_subjects_sends_minimal_prompt_only() -> None:
+    handler = RecordingTurnHandler()
+    gateway, dispatcher, pending_store, _ = _dm_gateway(handler=handler, subjects=())
+    message = FakeMessage(
+        content="hola",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert handler.calls == []
+    assert await pending_store.load_pending(user_id=message.user_id) is None
+    assert len(dispatcher.publishes) == 1
+    assert dispatcher.publishes[0].subject_id is None
+    assert dispatcher.publishes[0].publish_target == PublishTarget.dm()
+    assert "No encuentro una materia" in dispatcher.publishes[0].body
+
+
+async def test_dm_with_multiple_subjects_prompts_and_stores_original_message() -> None:
+    handler = RecordingTurnHandler()
+    gateway, dispatcher, pending_store, _ = _dm_gateway(
+        handler=handler,
+        subjects=(SubjectId("algebra"), SubjectId("structures")),
+    )
+    message = FakeMessage(
+        content="¿Me ayudás con este ejercicio?",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert handler.calls == []
+    pending = await pending_store.load_pending(user_id=message.user_id)
+    assert pending is not None
+    assert pending.original_message == "¿Me ayudás con este ejercicio?"
+    assert pending.candidate_subject_ids == (SubjectId("algebra"), SubjectId("structures"))
+    assert "Algebra" in dispatcher.publishes[0].body
+    assert "Estructuras de Datos" in dispatcher.publishes[0].body
+
+
+async def test_dm_pending_natural_language_choice_binds_and_replays_original_question() -> None:
+    handler = RecordingTurnHandler()
+    gateway, _, pending_store, memory_store = _dm_gateway(
+        handler=handler,
+        subjects=(SubjectId("algebra"), SubjectId("structures")),
+    )
+    user_id = UserId("42")
+    await pending_store.save_pending(
+        DmDisambiguationPending(
+            user_id=user_id,
+            original_message="¿Me ayudás con este ejercicio?",
+            candidate_subject_ids=(SubjectId("algebra"), SubjectId("structures")),
+            expires_at=FUTURE,
+        )
+    )
+    message = FakeMessage(
+        content="la de estructuras",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert await pending_store.load_pending(user_id=user_id) is None
+    assert await memory_store.load_bound_subject_id(user_id=user_id) == SubjectId("structures")
+    assert len(handler.calls) == 1
+    assert handler.calls[0].turn_context.subject_id == SubjectId("structures")
+    assert handler.calls[0].turn_context.message == "¿Me ayudás con este ejercicio?"
+
+
+async def test_dm_pending_ambiguous_choice_reprompts_and_keeps_original_question() -> None:
+    handler = RecordingTurnHandler()
+    gateway, dispatcher, pending_store, _ = _dm_gateway(
+        handler=handler,
+        subjects=(SubjectId("algebra"), SubjectId("structures")),
+    )
+    user_id = UserId("42")
+    await pending_store.save_pending(
+        DmDisambiguationPending(
+            user_id=user_id,
+            original_message="¿Me ayudás con este ejercicio?",
+            candidate_subject_ids=(SubjectId("algebra"), SubjectId("structures")),
+            expires_at=FUTURE,
+        )
+    )
+    message = FakeMessage(
+        content="esa",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert handler.calls == []
+    pending = await pending_store.load_pending(user_id=user_id)
+    assert pending is not None
+    assert pending.original_message == "¿Me ayudás con este ejercicio?"
+    assert "No pude identificar" in dispatcher.publishes[0].body
+
+
 async def _role_for(
     *,
     role_ids: tuple[str, ...],
@@ -191,9 +350,64 @@ def _gateway(*, handler: RecordingTurnHandler) -> PublicMentionGateway:
     )
 
 
+def _dm_gateway(
+    *,
+    handler: RecordingTurnHandler,
+    subjects: tuple[SubjectId, ...],
+) -> tuple[
+    PublicMentionGateway,
+    FakeOutboundDispatcher,
+    FakeDmDisambiguationStore,
+    FakeMemoryStore,
+]:
+    registrations = {
+        SubjectId("algebra"): make_subject_registration(
+            subject_id=SubjectId("algebra"),
+            guild_id=GuildId("guild-algebra"),
+            display_name=SubjectDisplayName("Algebra"),
+        ),
+        SubjectId("structures"): make_subject_registration(
+            subject_id=SubjectId("structures"),
+            guild_id=GuildId("guild-structures"),
+            display_name=SubjectDisplayName("Estructuras de Datos"),
+        ),
+    }
+    selected = {subject_id: registrations[subject_id] for subject_id in subjects}
+    registry = InMemorySubjectRegistry(registrations=selected)
+    membership = FakeDiscordMembershipReader()
+    for registration in selected.values():
+        membership.grant_role(
+            user_id=UserId("42"),
+            guild_id=registration.guild_id,
+            role_id=registration.student_role_id,
+        )
+    router = InMemorySubjectRouter(
+        registry,
+        dm_candidate_resolver=RegistryBackedDmSubjectCandidateResolver(
+            subject_registry=registry,
+            membership_reader=membership,
+        ),
+    )
+    dispatcher = FakeOutboundDispatcher()
+    pending_store = FakeDmDisambiguationStore(now=lambda: datetime(2026, 7, 3, 12, 0, tzinfo=UTC))
+    memory_store = FakeMemoryStore()
+    gateway = PublicMentionGateway(
+        subject_router=router,
+        subject_registry=registry,
+        turn_handler=handler,
+        dm_disambiguation_store=pending_store,
+        memory_store=memory_store,
+        outbound_dispatcher=dispatcher,
+        subject_choice_interpreter=A1Coordinator(FakeLLMClient()),
+        now=lambda: datetime(2026, 7, 3, 12, 0, tzinfo=UTC),
+    )
+    return gateway, dispatcher, pending_store, memory_store
+
+
 def _registration() -> SubjectRegistration:
     return SubjectRegistration(
         subject_id=SubjectId("math"),
+        display_name=SubjectDisplayName("Math"),
         guild_id=GuildId("guild-1"),
         student_public_channel_id=DiscordChannelId("100"),
         teacher_material_channel_id=DiscordChannelId("101"),
@@ -265,6 +479,10 @@ class FakeMessage:
         self.channel = FakeChannel(channel_id)
         self.author = FakeAuthor(author_id, bot=author_bot, role_ids=role_ids)
         self.mentions = tuple(FakeMention(user_id) for user_id in mention_ids)
+
+    @property
+    def user_id(self) -> UserId:
+        return UserId(str(self.author.id))
 
 
 class FakeGuild:

@@ -11,13 +11,17 @@ from sqlalchemy.orm import Session
 
 from discord_bot.adapters.discord import (
     DiscordClient,
+    DiscordMembershipReaderAdapter,
     DiscordOutboundDispatcher,
-    PublicMentionGateway,
     StudentMentionDiscordClient,
+    StudentMessageGateway,
     public_mention_intents,
 )
 from discord_bot.adapters.llm import LiteLLMClient
 from discord_bot.adapters.persistence.sqlalchemy_config_store import SqlAlchemyConfigStore
+from discord_bot.adapters.persistence.sqlalchemy_dm_disambiguation_store import (
+    SqlAlchemyDmDisambiguationStore,
+)
 from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
     SqlAlchemySubjectRegistry,
 )
@@ -28,18 +32,18 @@ from discord_bot.application.pipeline.student_turn import student_turn
 from discord_bot.domain.models import (
     ActiveSpecialist,
     OriginVisibility,
-    SubjectId,
     TurnContext,
-    UserId,
 )
 from discord_bot.domain.ports.config_store import ConfigStore
-from discord_bot.domain.ports.dm_subject_candidate_resolver import DmSubjectCandidateResolver
 from discord_bot.domain.ports.llm_client import LLMClient
 from discord_bot.domain.ports.memory_store import MemoryStore
 from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher, PublishTarget
 from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
+from discord_bot.infrastructure.dm_subject_candidate_resolver import (
+    RegistryBackedDmSubjectCandidateResolver,
+)
 from discord_bot.infrastructure.in_memory_subject_router import InMemorySubjectRouter
 from discord_bot.infrastructure.memory_store import (
     DEFAULT_SESSION_INACTIVITY_TIMEOUT,
@@ -118,6 +122,8 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
         discord_client=client,
         subject_registry=subject_registry,
     )
+    membership_reader = DiscordMembershipReaderAdapter(client)
+    dm_disambiguation_store = SqlAlchemyDmDisambiguationStore(session)
     specialists: SpecialistRegistry = {
         ActiveSpecialist.ADMIN: A3AdminAgent(
             config_store=config_store,
@@ -126,10 +132,13 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
         )
     }
 
-    client.gateway = PublicMentionGateway(
+    client.gateway = StudentMessageGateway(
         subject_router=InMemorySubjectRouter(
             subject_registry,
-            dm_candidate_resolver=_NoDmSubjectCandidateResolver(),
+            dm_candidate_resolver=RegistryBackedDmSubjectCandidateResolver(
+                subject_registry=subject_registry,
+                membership_reader=membership_reader,
+            ),
         ),
         subject_registry=subject_registry,
         turn_handler=_StudentTurnHandler(
@@ -140,15 +149,12 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
             outbound_dispatcher=outbound_dispatcher,
             specialists=specialists,
         ),
+        dm_disambiguation_store=dm_disambiguation_store,
+        memory_store=memory_store,
+        outbound_dispatcher=outbound_dispatcher,
+        subject_choice_interpreter=a1,
     )
     return client
-
-
-class _NoDmSubjectCandidateResolver(DmSubjectCandidateResolver):
-    """DM candidate resolver placeholder for the public mention-only gateway."""
-
-    async def eligible_subjects(self, user_id: UserId) -> tuple[SubjectId, ...]:
-        return ()
 
 
 class _StudentTurnHandler:

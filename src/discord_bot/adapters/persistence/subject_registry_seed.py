@@ -24,12 +24,14 @@ from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
     GuildId,
+    SubjectDisplayName,
     SubjectId,
     SubjectRegistration,
 )
 
 _TEXT_FIELDS = (
     "subject_id",
+    "display_name",
     "guild_id",
     "student_public_channel_id",
     "teacher_material_channel_id",
@@ -105,6 +107,7 @@ def registration_from_mapping(payload: Mapping[str, Any]) -> SubjectRegistration
     """Build a validated SubjectRegistration from JSON-like input."""
     return SubjectRegistration(
         subject_id=SubjectId(_required_text(payload, "subject_id")),
+        display_name=SubjectDisplayName(_required_text(payload, "display_name")),
         guild_id=GuildId(_required_text(payload, "guild_id")),
         student_public_channel_id=DiscordChannelId(
             _required_text(payload, "student_public_channel_id")

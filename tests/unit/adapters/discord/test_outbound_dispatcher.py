@@ -13,6 +13,7 @@ from discord_bot.domain.models import (
     DiscordRoleId,
     DiscordSurface,
     GuildId,
+    SubjectDisplayName,
     SubjectId,
     SubjectRegistration,
     UserId,
@@ -193,6 +194,22 @@ async def test_registered_surface_unexpected_sdk_error_returns_stable_failure() 
     assert result == OutboundDispatchFailed(reason="discord_unexpected_error")
 
 
+async def test_registered_surface_without_subject_id_fails_closed() -> None:
+    dispatcher = _dispatcher(client=FakeDiscordClient())
+
+    result = await dispatcher.dispatch(
+        OutboundDispatchRequest(
+            body="No subject",
+            assistance_mode=AssistanceMode.NORMAL,
+            publish_target=PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC),
+            subject_id=None,
+            user_id=UserId("42"),
+        )
+    )
+
+    assert result == OutboundDispatchFailed(reason="subject_id_required")
+
+
 async def test_not_ready_client_returns_unavailable_without_fetching() -> None:
     client = FakeDiscordClient(ready=False)
     dispatcher = _dispatcher(client=client)
@@ -353,6 +370,7 @@ def _registration(
 ) -> SubjectRegistration:
     return SubjectRegistration(
         subject_id=subject_id,
+        display_name=SubjectDisplayName(str(subject_id).title()),
         guild_id=GuildId("9001"),
         student_public_channel_id=(
             DiscordChannelId("1001")

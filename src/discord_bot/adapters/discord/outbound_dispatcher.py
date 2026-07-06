@@ -72,6 +72,8 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         try:
             if request.publish_target.discord_surface is None:
                 return await self._dispatch_dm(request)
+            if request.subject_id is None:
+                return OutboundDispatchFailed(reason="subject_id_required")
             return await self._dispatch_surface(request)
         except discord.Forbidden:
             return OutboundDispatchFailed(reason="discord_permission_denied")
@@ -86,6 +88,9 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         self,
         request: OutboundDispatchRequest,
     ) -> OutboundDispatchResult:
+        if request.subject_id is None:
+            return OutboundDispatchFailed(reason="subject_id_required")
+
         registration = await self._subject_registry.registration_for_subject(request.subject_id)
         if registration is None:
             return OutboundDispatchFailed(reason="subject_registration_missing")

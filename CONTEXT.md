@@ -19,7 +19,7 @@ Discord lookup input for `SubjectRouter`. Maps to exactly one `subject_id` for i
 _Avoid_: using guild_id as a store partition key, mixing DM binding into in-guild resolution
 
 **dm_subject_binding**:
-The `subject_id` in effect for a DM turn when no guild is present. Resolved by valid `switched_subject_id` on the same turn, then valid `bound_subject_id` from open STM, then single-candidate silent resolve or disambiguation prompt. A binding not in the student's current eligible subjects is ignored and resolution falls through to the next step.
+The `subject_id` in effect for a DM turn when no guild is present. Resolved by valid `switched_subject_id` on the same turn, then valid `bound_subject_id` from open STM, then single-candidate silent resolve or disambiguation prompt; a valid disambiguation choice materializes as STM for the chosen subject and clears the pre-subject buffer. A binding not in the student's current eligible subjects is ignored and resolution falls through to the next step.
 _Avoid_: last_guild, implicit guess from message text, trusting stale bindings
 
 **dm_subject_candidates**:
@@ -34,6 +34,22 @@ _Avoid_: persisting student membership in `subject_registry`, stale enrollment p
 Composition of `subject_registry` plus `discord_membership_reader` that returns DM-eligible subjects for a user. It filters registered subjects by current Discord guild membership and the registered `student_role_id`, then returns stable sorted `subject_id` values.
 _Avoid_: Postgres-only DM eligibility, Discord-only subject guessing, user-provided subject lists
 
+**dm_no_subject_prompt**:
+Minimal DM-only routing help sent when a student DMs the bot but has zero eligible `dm_subject_candidates`. It is not a `student_turn`, does not invoke agents, and does not write STM/LTM because no `subject_id` has been resolved.
+_Avoid_: silent drop, guessing a subject, storing pre-subject memory, running A1 without a subject
+
+**dm_disambiguation_pending**:
+Volatile pre-subject DM routing buffer keyed by `user_id` while the bot waits for the student to choose among multiple `dm_subject_candidates`. It stores the original DM message, the stable candidate list, and a short expiry across clarification retries; once a valid choice arrives, the gateway binds that `subject_id` for the session and runs `student_turn` with the original message.
+_Avoid_: requiring the student to repeat the question, storing pending DM content as LTM, running agents before the subject choice, accepting choices outside the candidate list
+
+**DmDisambiguationStore**:
+Port for the pre-subject DM routing buffer keyed by `user_id`, separate from `MemoryStore` because no `subject_id` exists yet. It may store only `dm_disambiguation_pending` state and must expire or clear it before normal STM/LTM handling begins.
+_Avoid_: putting pending DM routing state in `MemoryStore`, user-only learning memory, durable conversation storage
+
+**dm_subject_choice_interpretation**:
+A1-assisted pre-subject interpretation of a student's natural-language reply to a DM disambiguation prompt, constrained to the pending `dm_subject_candidates`. The interpreted choice is only a proposal; deterministic routing validates that it names exactly one eligible `subject_id` before binding.
+_Avoid_: A1 inventing subjects, free-form course guessing, binding without candidate validation, routing a normal student turn before subject resolution
+
 **subject_switch**:
 Student slash command that sets or changes `dm_subject_binding`. Does not replace `SubjectRouter`; it writes the binding STM uses on later DM turns. On the turn the command runs, a valid `switched_subject_id` takes precedence over an existing `bound_subject_id`; an ineligible target is ignored and resolution falls through.
 _Avoid_: /materia (literal command name until registered in Discord), trusting ineligible switch targets
@@ -43,8 +59,12 @@ Bootstrap persistence mapping each `subject_id` to `guild_id`, fixed Discord sur
 _Avoid_: channel config in Config Store, env-only channel lists
 
 **subject_registration**:
-One complete row from `subject_registry` for a subject, including its guild, registered Discord surfaces, authorized role IDs, and stored schedule fields. Runtime ports expose it read-only so routing, authorization, dispatch, and scheduling can share the same onboarding truth.
+One complete row from `subject_registry` for a subject, including its display name, guild, registered Discord surfaces, authorized role IDs, and stored schedule fields. Runtime ports expose it read-only so routing, authorization, dispatch, and scheduling can share the same onboarding truth.
 _Avoid_: partial channel maps, per-feature duplicated subject config, mutable agent-owned registration
+
+**subject_display_name**:
+Human-facing subject name stored in `subject_registration` for prompts, disambiguation, and teacher/student-facing labels. It is never the partition key; `subject_id` remains the internal store and routing key.
+_Avoid_: showing only technical IDs to students, using display names as store keys, inferring names from guild names
 
 **subject_schedule_utc**:
 Operational schedule fields stored in `subject_registration` use UTC (`quiet_hours_start`, `quiet_hours_end`, `digest_hour`) so runtime scheduling does not depend on local timezone math. `course_timezone` may still be stored as course metadata for display or future human-facing configuration.
@@ -91,6 +111,10 @@ _Avoid_: procesando message, fake ack
 **public_mention_gateway**:
 Discord message-event adapter for the first live public student surface. It accepts only human @bot mentions in the registered `student_public` channel for a registered guild, strips the bot mention before building `turn_context.message`, resolves `participant_role` for context only, shows `typing_indicator`, and invokes `student_turn` with `PublishTarget.surface(STUDENT_PUBLIC)`. It ignores unregistered guilds, wrong channels, bot-authored messages, empty sanitized messages, DMs, and slash commands in this slice.
 _Avoid_: direct channel send, message.reply, slash command handling, DM subject binding, responding from unregistered guilds
+
+**student_message_gateway**:
+Discord message-event adapter for live student messages, covering registered public @mentions and one-to-one DMs. It builds the correct `origin_visibility`, subject resolution, `PublishTarget`, typing indicator, and `TurnContext` before invoking student routing; DM disambiguation happens here before normal `student_turn`.
+_Avoid_: separate public/DM gateway drift, agent-owned Discord writes, bypassing `SubjectRouter`, building DM turns without privacy metadata
 
 **runtime_deployment**:
 Single long-running process (bot + in-process `Scheduler`) in prod; Postgres and `VectorStore` backend as external services. Local/dev via Docker Compose (Postgres; optional vector DB when chosen).
@@ -217,6 +241,10 @@ _Avoid_: inferring origin only from `TurnContext.origin_visibility`
 **publish_target**:
 Where an approved fragment would be written — a registered `discord_surface` or DM. Privacy block applies when `content_origin_visibility` is `dm` and the target is a public guild surface (unless a later slice adds traced transfer).
 _Avoid_: channel_id as the policy key, merge target into `SpecialistReply`
+
+**pre_subject_dm_publish**:
+Narrow `OutboundDispatcher` exception for deterministic DM routing prompts before a `subject_id` exists, such as `dm_no_subject_prompt` or a disambiguation retry. It may use `subject_id=None` only with `PublishTarget.dm()` and must never publish substantive agent output or any public-surface message.
+_Avoid_: nullable subject on public surfaces, OutputPolicy bypass for substantive replies, fake subject IDs, direct Discord sends
 
 **output_policy_result**:
 One of three outcomes for a single fragment: `Approved` (carries assigned `assistance_mode`), `Blocked` (carries a reason such as `privacy` or `pedagogical`), or `Unavailable` (fail closed — no publish).

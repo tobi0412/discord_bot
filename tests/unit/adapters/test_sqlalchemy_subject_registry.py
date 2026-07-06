@@ -16,6 +16,7 @@ from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
     GuildId,
+    SubjectDisplayName,
     SubjectId,
     SubjectRegistration,
 )
@@ -24,6 +25,7 @@ from discord_bot.domain.models import (
 def _registration() -> SubjectRegistration:
     return SubjectRegistration(
         subject_id=SubjectId("algebra"),
+        display_name=SubjectDisplayName("Algebra"),
         guild_id=GuildId("guild-algebra"),
         student_public_channel_id=DiscordChannelId("student-public"),
         teacher_material_channel_id=DiscordChannelId("teacher-material"),

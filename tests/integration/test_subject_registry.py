@@ -17,6 +17,7 @@ from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
     GuildId,
+    SubjectDisplayName,
     SubjectId,
     SubjectRegistration,
 )
@@ -32,6 +33,7 @@ def _database_url() -> str:
 def _registration() -> SubjectRegistration:
     return SubjectRegistration(
         subject_id=SubjectId("integration-subject-registry"),
+        display_name=SubjectDisplayName("Integration Subject Registry"),
         guild_id=GuildId("integration-guild-subject-registry"),
         student_public_channel_id=DiscordChannelId("integration-student-public"),
         teacher_material_channel_id=DiscordChannelId("integration-teacher-material"),

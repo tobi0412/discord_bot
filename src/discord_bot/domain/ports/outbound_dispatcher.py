@@ -35,7 +35,7 @@ class OutboundDispatchRequest:
     body: str
     assistance_mode: AssistanceMode
     publish_target: PublishTarget
-    subject_id: SubjectId
+    subject_id: SubjectId | None
     user_id: UserId
 
 

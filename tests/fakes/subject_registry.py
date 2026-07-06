@@ -8,6 +8,7 @@ from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
     GuildId,
+    SubjectDisplayName,
     SubjectId,
     SubjectRegistration,
 )
@@ -18,12 +19,14 @@ def make_subject_registration(
     *,
     subject_id: SubjectId,
     guild_id: GuildId,
+    display_name: SubjectDisplayName | None = None,
     student_role_id: DiscordRoleId | None = None,
 ) -> SubjectRegistration:
     """Build a complete subject registration for tests."""
     suffix = str(subject_id)
     return SubjectRegistration(
         subject_id=subject_id,
+        display_name=display_name or SubjectDisplayName(str(subject_id).replace("-", " ").title()),
         guild_id=guild_id,
         student_public_channel_id=DiscordChannelId(f"{suffix}-student-public"),
         teacher_material_channel_id=DiscordChannelId(f"{suffix}-teacher-material"),

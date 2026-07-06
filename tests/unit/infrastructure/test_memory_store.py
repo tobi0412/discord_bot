@@ -132,3 +132,42 @@ async def test_in_process_memory_store_overwrites_saved_snapshot() -> None:
     await store.save_stm(user_id=user_id, subject_id=subject_id, snapshot=second)
 
     assert await store.load_stm(user_id=user_id, subject_id=subject_id) == second
+
+
+async def test_in_process_memory_store_loads_freshest_open_bound_subject() -> None:
+    now = datetime(2026, 7, 3, 12, 0, tzinfo=UTC)
+    user_id = UserId("alice")
+    algebra = SubjectId("algebra")
+    calculus = SubjectId("calculus")
+    expired = SubjectId("expired")
+    store = InProcessMemoryStore(
+        session_inactivity_timeout=timedelta(minutes=30),
+        now=lambda: now,
+    )
+
+    await store.save_stm(
+        user_id=user_id,
+        subject_id=expired,
+        snapshot=_snapshot(
+            subject_id=expired,
+            last_turn_at=datetime(2026, 7, 3, 11, 0, tzinfo=UTC),
+        ),
+    )
+    await store.save_stm(
+        user_id=user_id,
+        subject_id=algebra,
+        snapshot=_snapshot(
+            subject_id=algebra,
+            last_turn_at=datetime(2026, 7, 3, 11, 45, tzinfo=UTC),
+        ),
+    )
+    await store.save_stm(
+        user_id=user_id,
+        subject_id=calculus,
+        snapshot=_snapshot(
+            subject_id=calculus,
+            last_turn_at=datetime(2026, 7, 3, 11, 55, tzinfo=UTC),
+        ),
+    )
+
+    assert await store.load_bound_subject_id(user_id=user_id) == calculus

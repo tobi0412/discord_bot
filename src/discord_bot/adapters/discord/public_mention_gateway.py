@@ -3,24 +3,38 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from discord_bot.domain.models import (
+    AssistanceMode,
     ChannelMetadata,
     DiscordSurface,
+    DmDisambiguationPending,
     GuildId,
+    NeedsDisambiguation,
     OriginVisibility,
     ParticipantRole,
     Resolved,
+    StmSnapshot,
+    SubjectId,
     SubjectRegistration,
     TurnContext,
     UserId,
 )
-from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
+from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationStore
+from discord_bot.domain.ports.memory_store import MemoryStore
+from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundDispatcher,
+    OutboundDispatchRequest,
+    PublishTarget,
+)
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
 from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouterRequest
+
+DM_DISAMBIGUATION_TTL = timedelta(minutes=30)
 
 
 class PublicMentionTurnHandler(Protocol):
@@ -34,6 +48,18 @@ class PublicMentionTurnHandler(Protocol):
         content_origin_visibility: OriginVisibility,
     ) -> object:
         """Run the student turn for one accepted public mention."""
+
+
+class SubjectChoiceInterpreter(Protocol):
+    """A1-assisted interpreter for DM subject choices."""
+
+    async def interpret_subject_choice(
+        self,
+        *,
+        message: str,
+        candidates: tuple[SubjectRegistration, ...],
+    ) -> SubjectId | None:
+        """Return the chosen subject from a closed candidate list, or None."""
 
 
 class DiscordMention(Protocol):
@@ -81,8 +107,8 @@ class DiscordMessage(Protocol):
     mentions: Sequence[DiscordMention]
 
 
-class PublicMentionGateway:
-    """Accept public @mentions and hand sanitized turns to the application."""
+class StudentMessageGateway:
+    """Accept public @mentions and DMs, then hand sanitized turns to the application."""
 
     def __init__(
         self,
@@ -90,22 +116,32 @@ class PublicMentionGateway:
         subject_router: SubjectRouter,
         subject_registry: SubjectRegistry,
         turn_handler: PublicMentionTurnHandler,
+        dm_disambiguation_store: DmDisambiguationStore | None = None,
+        memory_store: MemoryStore | None = None,
+        outbound_dispatcher: OutboundDispatcher | None = None,
+        subject_choice_interpreter: SubjectChoiceInterpreter | None = None,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
         self._subject_router = subject_router
         self._subject_registry = subject_registry
         self._turn_handler = turn_handler
+        self._dm_disambiguation_store = dm_disambiguation_store
+        self._memory_store = memory_store
+        self._outbound_dispatcher = outbound_dispatcher
+        self._subject_choice_interpreter = subject_choice_interpreter
+        self._now = now or (lambda: datetime.now(UTC))
 
     async def handle_message(self, *, message: DiscordMessage, bot_user_id: str) -> bool:
         """Run a student turn for one accepted message, returning whether it was handled."""
         if message.author.bot:
             return False
 
-        normalized_bot_user_id = str(bot_user_id)
-        if not _mentions_bot(message.mentions, normalized_bot_user_id):
-            return False
-
         guild = message.guild
         if guild is None:
+            return await self._handle_dm(message)
+
+        normalized_bot_user_id = str(bot_user_id)
+        if not _mentions_bot(message.mentions, normalized_bot_user_id):
             return False
 
         guild_id = GuildId(str(guild.id))
@@ -158,6 +194,192 @@ class PublicMentionGateway:
             )
         return True
 
+    async def _handle_dm(self, message: DiscordMessage) -> bool:
+        if not self._dm_ready():
+            return False
+        assert self._dm_disambiguation_store is not None
+        assert self._memory_store is not None
+
+        sanitized_message = message.content.strip()
+        if sanitized_message == "":
+            return False
+
+        user_id = UserId(str(message.author.id))
+        async with message.channel.typing():
+            pending = await self._dm_disambiguation_store.load_pending(user_id=user_id)
+            if pending is not None:
+                return await self._handle_pending_dm_choice(
+                    message=message,
+                    user_id=user_id,
+                    student_reply=sanitized_message,
+                    pending=pending,
+                )
+
+            bound_subject_id = await self._memory_store.load_bound_subject_id(
+                user_id=user_id,
+            )
+            resolution = await self._subject_router.resolve(
+                SubjectRouterRequest(
+                    user_id=user_id,
+                    bound_subject_id=bound_subject_id,
+                )
+            )
+            if isinstance(resolution, Resolved):
+                await self._run_dm_turn(
+                    message=message,
+                    user_id=user_id,
+                    subject_id=resolution.subject_id,
+                    sanitized_message=sanitized_message,
+                )
+                return True
+            if isinstance(resolution, NeedsDisambiguation):
+                return await self._prompt_for_dm_subject(
+                    user_id=user_id,
+                    original_message=sanitized_message,
+                    candidate_subject_ids=resolution.eligible_subjects,
+                    retry=False,
+                )
+        return False
+
+    def _dm_ready(self) -> bool:
+        return (
+            self._dm_disambiguation_store is not None
+            and self._memory_store is not None
+            and self._outbound_dispatcher is not None
+            and self._subject_choice_interpreter is not None
+        )
+
+    async def _handle_pending_dm_choice(
+        self,
+        *,
+        message: DiscordMessage,
+        user_id: UserId,
+        student_reply: str,
+        pending: DmDisambiguationPending,
+    ) -> bool:
+        assert self._dm_disambiguation_store is not None
+        assert self._memory_store is not None
+        assert self._subject_choice_interpreter is not None
+
+        candidates = await self._registrations_for_subjects(pending.candidate_subject_ids)
+        if not candidates:
+            await self._dm_disambiguation_store.clear_pending(user_id=user_id)
+            await self._dispatch_pre_subject_dm(user_id=user_id, body=_no_subject_prompt())
+            return True
+
+        choice = await self._subject_choice_interpreter.interpret_subject_choice(
+            message=student_reply,
+            candidates=candidates,
+        )
+        candidate_ids = {candidate.subject_id for candidate in candidates}
+        if choice is None or choice not in candidate_ids:
+            await self._dispatch_pre_subject_dm(
+                user_id=user_id,
+                body=_subject_prompt(candidates, retry=True),
+            )
+            return True
+
+        await self._dm_disambiguation_store.clear_pending(user_id=user_id)
+        await self._memory_store.save_stm(
+            user_id=user_id,
+            subject_id=choice,
+            snapshot=StmSnapshot(
+                subject_id=choice,
+                active_intent=None,
+                last_turn_at=self._now(),
+                confidence=None,
+                active_specialist=None,
+            ),
+        )
+        await self._run_dm_turn(
+            message=message,
+            user_id=user_id,
+            subject_id=choice,
+            sanitized_message=pending.original_message,
+        )
+        return True
+
+    async def _prompt_for_dm_subject(
+        self,
+        *,
+        user_id: UserId,
+        original_message: str,
+        candidate_subject_ids: tuple[SubjectId, ...],
+        retry: bool,
+    ) -> bool:
+        assert self._dm_disambiguation_store is not None
+
+        candidates = await self._registrations_for_subjects(candidate_subject_ids)
+        if not candidates:
+            await self._dispatch_pre_subject_dm(user_id=user_id, body=_no_subject_prompt())
+            return True
+
+        await self._dm_disambiguation_store.save_pending(
+            DmDisambiguationPending(
+                user_id=user_id,
+                original_message=original_message,
+                candidate_subject_ids=tuple(candidate.subject_id for candidate in candidates),
+                expires_at=self._now() + DM_DISAMBIGUATION_TTL,
+            )
+        )
+        await self._dispatch_pre_subject_dm(
+            user_id=user_id,
+            body=_subject_prompt(candidates, retry=retry),
+        )
+        return True
+
+    async def _registrations_for_subjects(
+        self,
+        subject_ids: tuple[SubjectId, ...],
+    ) -> tuple[SubjectRegistration, ...]:
+        registrations: list[SubjectRegistration] = []
+        for subject_id in subject_ids:
+            registration = await self._subject_registry.registration_for_subject(subject_id)
+            if registration is not None:
+                registrations.append(registration)
+        return tuple(registrations)
+
+    async def _dispatch_pre_subject_dm(self, *, user_id: UserId, body: str) -> None:
+        assert self._outbound_dispatcher is not None
+
+        await self._outbound_dispatcher.dispatch(
+            OutboundDispatchRequest(
+                body=body,
+                assistance_mode=AssistanceMode.NORMAL,
+                publish_target=PublishTarget.dm(),
+                subject_id=None,
+                user_id=user_id,
+            )
+        )
+
+    async def _run_dm_turn(
+        self,
+        *,
+        message: DiscordMessage,
+        user_id: UserId,
+        subject_id: SubjectId,
+        sanitized_message: str,
+    ) -> None:
+        turn_context = TurnContext(
+            subject_id=subject_id,
+            user_id=user_id,
+            message=sanitized_message,
+            origin_visibility=OriginVisibility.DM,
+            role=ParticipantRole.STUDENT,
+            channel=ChannelMetadata(
+                discord_surface=None,
+                channel_id=str(message.channel.id),
+                guild_id=None,
+            ),
+            validated_code=None,
+            stm=None,
+        )
+        await self._turn_handler(
+            turn_context=turn_context,
+            publish_target=PublishTarget.dm(),
+            content_origin_visibility=OriginVisibility.DM,
+        )
+
 
 def _mentions_bot(mentions: Sequence[DiscordMention], bot_user_id: str) -> bool:
     return any(str(mention.id) == bot_user_id for mention in mentions)
@@ -181,3 +403,26 @@ def _participant_role(
     if str(registration.student_role_id) in role_ids:
         return ParticipantRole.STUDENT
     return ParticipantRole.UNKNOWN
+
+
+def _no_subject_prompt() -> str:
+    return (
+        "No encuentro una materia habilitada para tu usuario. "
+        "Escribí desde el servidor de la materia o pedí que revisen tu rol."
+    )
+
+
+def _subject_prompt(candidates: tuple[SubjectRegistration, ...], *, retry: bool) -> str:
+    lead = (
+        "No pude identificar una sola materia. Elegí una de estas:"
+        if retry
+        else "¿Para qué materia querés usar esta conversación?"
+    )
+    options = "\n".join(
+        f"{index}. {registration.display_name}"
+        for index, registration in enumerate(candidates, start=1)
+    )
+    return f"{lead}\n{options}\nRespondé con el nombre o número de la materia."
+
+
+PublicMentionGateway = StudentMessageGateway

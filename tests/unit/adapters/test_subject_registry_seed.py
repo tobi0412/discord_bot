@@ -14,6 +14,7 @@ from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
     GuildId,
+    SubjectDisplayName,
     SubjectId,
     SubjectRegistration,
 )
@@ -22,6 +23,7 @@ from discord_bot.domain.models import (
 def _payload() -> dict[str, object]:
     return {
         "subject_id": "algebra",
+        "display_name": "Algebra",
         "guild_id": "guild-algebra",
         "student_public_channel_id": "channel-student",
         "teacher_material_channel_id": "channel-material",
@@ -41,6 +43,7 @@ def _payload() -> dict[str, object]:
 def test_registration_from_mapping_validates_and_builds_registration() -> None:
     assert registration_from_mapping(_payload()) == SubjectRegistration(
         subject_id=SubjectId("algebra"),
+        display_name=SubjectDisplayName("Algebra"),
         guild_id=GuildId("guild-algebra"),
         student_public_channel_id=DiscordChannelId("channel-student"),
         teacher_material_channel_id=DiscordChannelId("channel-material"),

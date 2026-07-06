@@ -9,6 +9,7 @@ from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
     GuildId,
+    SubjectDisplayName,
     SubjectId,
     SubjectRegistration,
 )
@@ -29,6 +30,7 @@ def registration_to_row(registration: SubjectRegistration) -> SubjectRegistratio
     """Map a domain registration into a SQLAlchemy row."""
     return SubjectRegistrationRow(
         subject_id=str(registration.subject_id),
+        display_name=str(registration.display_name),
         guild_id=str(registration.guild_id),
         student_public_channel_id=str(registration.student_public_channel_id),
         teacher_material_channel_id=str(registration.teacher_material_channel_id),
@@ -49,6 +51,7 @@ def row_to_registration(row: SubjectRegistrationRow) -> SubjectRegistration:
     """Map a SQLAlchemy row into a domain registration."""
     return SubjectRegistration(
         subject_id=SubjectId(row.subject_id),
+        display_name=SubjectDisplayName(row.display_name),
         guild_id=GuildId(row.guild_id),
         student_public_channel_id=DiscordChannelId(row.student_public_channel_id),
         teacher_material_channel_id=DiscordChannelId(row.teacher_material_channel_id),
