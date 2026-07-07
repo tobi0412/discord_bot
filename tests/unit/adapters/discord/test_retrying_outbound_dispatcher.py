@@ -7,6 +7,7 @@ import logging
 import pytest
 from tests.unit.adapters.discord.test_outbound_dispatcher import (
     FakeDiscordClient,
+    FakeInteraction,
     FakeTextChannel,
     FakeUser,
     _discord_forbidden,
@@ -24,11 +25,13 @@ from discord_bot.domain.models import (
 from discord_bot.domain.ports.outbound_delivery_observer import OutboundDeliveryObserver
 from discord_bot.domain.ports.outbound_delivery_retry import OutboundDeliveryRetryPolicy
 from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundDeliveryOptions,
     OutboundDispatchDelivered,
     OutboundDispatchFailed,
     OutboundDispatchRequest,
     OutboundDispatchResult,
     OutboundDispatchUnavailable,
+    OutboundEditTarget,
     PublishTarget,
 )
 from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
@@ -214,6 +217,34 @@ async def test_fetch_http_error_is_not_retried() -> None:
     assert sleeper.delays == []
 
 
+async def test_edit_target_transient_failure_succeeds_on_retry() -> None:
+    interaction = FakeInteraction(fail_times=1, edit_error=_discord_http_error())
+    client = FakeDiscordClient()
+    client.interactions[5001] = interaction
+    observer = FakeOutboundDeliveryObserver()
+    sleeper = FakeSleeper()
+    request = _surface_request(
+        body="Edited after retry",
+        delivery_options=OutboundDeliveryOptions(
+            edit_target=OutboundEditTarget(interaction_id="5001"),
+        ),
+    )
+    dispatcher = _retrying_dispatcher(
+        client=client,
+        observer=observer,
+        sleeper=sleeper,
+    )
+
+    result = await dispatcher.dispatch(request)
+
+    assert result == OutboundDispatchDelivered()
+    assert interaction.response.edit_calls == [
+        {"content": "Edited after retry", "embed": None},
+    ]
+    assert observer.records == [(request, OutboundDispatchDelivered(), 2)]
+    assert sleeper.delays == [0.5]
+
+
 def test_logging_observer_records_final_outcome(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO)
     observer = LoggingOutboundDeliveryObserver()
@@ -246,6 +277,7 @@ def _retrying_dispatcher(
 def _surface_request(
     *,
     body: str = "Hola desde A2",
+    delivery_options: OutboundDeliveryOptions | None = None,
 ) -> OutboundDispatchRequest:
     return OutboundDispatchRequest(
         body=body,
@@ -253,6 +285,7 @@ def _surface_request(
         publish_target=PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC),
         subject_id=SubjectId("math"),
         user_id=UserId("42"),
+        delivery_options=delivery_options,
     )
 
 

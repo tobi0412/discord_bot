@@ -29,6 +29,55 @@ class PublishTarget:
 
 
 @dataclass(frozen=True, slots=True)
+class OutboundEmbedField:
+    """One embed field in a rich outbound payload."""
+
+    name: str
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
+class OutboundEmbed:
+    """Embed-like structured content without SDK types."""
+
+    title: str | None = None
+    description: str | None = None
+    fields: tuple[OutboundEmbedField, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class OutboundAttachmentSpec:
+    """Attachment metadata for outbound delivery."""
+
+    filename: str
+    url: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OutboundEditTarget:
+    """Opaque identifiers for editing an interaction's response message.
+
+    v1 targets the component-interaction response path (edit-in-place of the
+    message the interaction is attached to), not a post-``defer()`` original
+    response. ``message_id`` is reserved for a future message-edit path; v1
+    uses ``interaction_id`` only, resolved via the adapter interaction cache.
+    """
+
+    interaction_id: str
+    message_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OutboundDeliveryOptions:
+    """Optional rich Discord delivery fields — all opaque domain strings."""
+
+    reply_to_message_id: str | None = None
+    embed: OutboundEmbed | None = None
+    attachments: tuple[OutboundAttachmentSpec, ...] = ()
+    edit_target: OutboundEditTarget | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class OutboundDispatchRequest:
     """One approved fragment ready for delivery."""
 
@@ -37,6 +86,7 @@ class OutboundDispatchRequest:
     publish_target: PublishTarget
     subject_id: SubjectId | None
     user_id: UserId
+    delivery_options: OutboundDeliveryOptions | None = None
 
 
 @dataclass(frozen=True, slots=True)

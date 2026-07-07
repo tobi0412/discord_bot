@@ -12,12 +12,14 @@ from discord_bot.domain.models import DiscordSurface, SubjectRegistration
 from discord_bot.domain.ports.outbound_delivery_observer import OutboundDeliveryObserver
 from discord_bot.domain.ports.outbound_delivery_retry import OutboundDeliveryRetryPolicy
 from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundDeliveryOptions,
     OutboundDispatchDelivered,
     OutboundDispatcher,
     OutboundDispatchFailed,
     OutboundDispatchRequest,
     OutboundDispatchResult,
     OutboundDispatchUnavailable,
+    OutboundEmbed,
 )
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
 
@@ -25,8 +27,18 @@ Sleeper = Callable[[float], Awaitable[None]]
 
 
 class DiscordMessageable(Protocol):
-    async def send(self, content: str) -> object:
-        """Send a plain-text message."""
+    async def send(self, content: str = "", **kwargs: object) -> object:
+        """Send a message, optionally with rich Discord kwargs."""
+
+
+class DiscordInteractionEditor(Protocol):
+    async def edit_message(
+        self,
+        *,
+        content: str,
+        embed: discord.Embed | None = None,
+    ) -> object:
+        """Edit a deferred interaction response message."""
 
 
 class DiscordClient(Protocol):
@@ -45,6 +57,9 @@ class DiscordClient(Protocol):
     async def fetch_user(self, user_id: int) -> object | None:
         """Fetch a user from Discord."""
 
+    def get_interaction(self, interaction_id: int) -> object | None:
+        """Return a cached interaction for edit delivery, when present."""
+
 
 class DiscordUser(Protocol):
     async def create_dm(self) -> object:
@@ -60,7 +75,7 @@ _SURFACE_CHANNEL_ATTRIBUTES: Mapping[DiscordSurface, str] = {
 
 
 class DiscordOutboundDispatcher(OutboundDispatcher):
-    """Plain-text Discord writer for approved outbound fragments."""
+    """Discord writer for approved outbound fragments."""
 
     def __init__(
         self,
@@ -92,6 +107,17 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         request: OutboundDispatchRequest,
     ) -> tuple[OutboundDispatchResult, int]:
         try:
+            delivery_options = request.delivery_options
+            if delivery_options is not None:
+                unsupported = _unsupported_delivery_reason(delivery_options)
+                if unsupported is not None:
+                    return OutboundDispatchFailed(reason=unsupported), 0
+                if delivery_options.edit_target is not None:
+                    return await self._edit_with_retry(
+                        request,
+                        forbidden_reason=_forbidden_reason_for_target(request),
+                    )
+
             if request.publish_target.discord_surface is None:
                 return await self._dispatch_dm(request)
             if request.subject_id is None:
@@ -135,7 +161,12 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         if messageable is None:
             return OutboundDispatchFailed(reason="channel_not_sendable"), 0
 
-        return await self._send_with_retry(messageable, request.body)
+        return await self._deliver_with_retry(
+            messageable,
+            request,
+            channel_id=snowflake,
+            forbidden_reason="discord_permission_denied",
+        )
 
     async def _dispatch_dm(
         self,
@@ -169,24 +200,70 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         if messageable is None:
             return OutboundDispatchFailed(reason="channel_not_sendable"), 0
 
-        return await self._send_with_retry(
+        return await self._deliver_with_retry(
             messageable,
-            request.body,
+            request,
+            channel_id=_channel_id_from_messageable(dm_channel),
             forbidden_reason="dm_blocked_or_forbidden",
         )
 
-    async def _send_with_retry(
+    async def _deliver_with_retry(
         self,
         messageable: DiscordMessageable,
-        body: str,
+        request: OutboundDispatchRequest,
         *,
-        forbidden_reason: str = "discord_permission_denied",
+        channel_id: int | None,
+        forbidden_reason: str,
+    ) -> tuple[OutboundDispatchResult, int]:
+        send_kwargs = _build_send_kwargs(request.delivery_options, channel_id=channel_id)
+        if isinstance(send_kwargs, OutboundDispatchFailed):
+            return send_kwargs, 0
+
+        return await self._attempt_with_retry(
+            lambda: messageable.send(request.body, **send_kwargs),
+            forbidden_reason=forbidden_reason,
+        )
+
+    async def _edit_with_retry(
+        self,
+        request: OutboundDispatchRequest,
+        *,
+        forbidden_reason: str,
+    ) -> tuple[OutboundDispatchResult, int]:
+        delivery_options = request.delivery_options
+        if delivery_options is None or delivery_options.edit_target is None:
+            return OutboundDispatchFailed(reason="edit_target_missing"), 0
+
+        edit_target = delivery_options.edit_target
+        interaction_id = _parse_snowflake(edit_target.interaction_id)
+        if interaction_id is None:
+            return OutboundDispatchFailed(reason="invalid_edit_target"), 0
+
+        interaction = self._client.get_interaction(interaction_id)
+        if interaction is None:
+            return OutboundDispatchFailed(reason="interaction_not_found"), 0
+
+        editor = _as_interaction_editor(interaction)
+        if editor is None:
+            return OutboundDispatchFailed(reason="interaction_not_editable"), 0
+
+        embed = _map_embed(delivery_options.embed)
+        return await self._attempt_with_retry(
+            lambda: editor.edit_message(content=request.body, embed=embed),
+            forbidden_reason=forbidden_reason,
+        )
+
+    async def _attempt_with_retry(
+        self,
+        attempt: Callable[[], Awaitable[object]],
+        *,
+        forbidden_reason: str,
     ) -> tuple[OutboundDispatchResult, int]:
         max_attempts = 1 if self._retry_policy is None else self._retry_policy.max_attempts
 
         for attempt_index in range(max_attempts):
             try:
-                await messageable.send(body)
+                await attempt()
             except Exception as exc:
                 failure = _failure_from_send_exception(exc, forbidden_reason)
                 if self._retry_policy is None or not _should_retry_send(exc, self._retry_policy):
@@ -214,6 +291,59 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
             result,
             attempts=attempts,
         )
+
+
+def _unsupported_delivery_reason(delivery_options: OutboundDeliveryOptions) -> str | None:
+    if delivery_options.attachments:
+        return "attachments_not_supported"
+    return None
+
+
+def _forbidden_reason_for_target(request: OutboundDispatchRequest) -> str:
+    if request.publish_target.discord_surface is None:
+        return "dm_blocked_or_forbidden"
+    return "discord_permission_denied"
+
+
+def _build_send_kwargs(
+    delivery_options: OutboundDeliveryOptions | None,
+    *,
+    channel_id: int | None,
+) -> dict[str, object] | OutboundDispatchFailed:
+    if delivery_options is None:
+        return {}
+
+    send_kwargs: dict[str, object] = {}
+
+    if delivery_options.reply_to_message_id is not None:
+        reply_id = _parse_snowflake(delivery_options.reply_to_message_id)
+        if reply_id is None:
+            return OutboundDispatchFailed(reason="invalid_reply_target")
+        if channel_id is None:
+            return OutboundDispatchFailed(reason="reply_channel_unavailable")
+        send_kwargs["reference"] = discord.MessageReference(
+            message_id=reply_id,
+            channel_id=channel_id,
+        )
+
+    embed = _map_embed(delivery_options.embed)
+    if embed is not None:
+        send_kwargs["embed"] = embed
+
+    return send_kwargs
+
+
+def _map_embed(embed: OutboundEmbed | None) -> discord.Embed | None:
+    if embed is None:
+        return None
+
+    discord_embed = discord.Embed(
+        title=embed.title,
+        description=embed.description,
+    )
+    for field in embed.fields:
+        discord_embed.add_field(name=field.name, value=field.value)
+    return discord_embed
 
 
 def _failure_from_send_exception(
@@ -271,3 +401,19 @@ def _as_user(candidate: object | None) -> DiscordUser | None:
     if candidate is None or not callable(getattr(candidate, "create_dm", None)):
         return None
     return cast(DiscordUser, candidate)
+
+
+def _as_interaction_editor(candidate: object | None) -> DiscordInteractionEditor | None:
+    if candidate is None:
+        return None
+    response = getattr(candidate, "response", None)
+    if response is None or not callable(getattr(response, "edit_message", None)):
+        return None
+    return cast(DiscordInteractionEditor, response)
+
+
+def _channel_id_from_messageable(candidate: object) -> int | None:
+    channel_id = getattr(candidate, "id", None)
+    if isinstance(channel_id, int):
+        return channel_id
+    return None

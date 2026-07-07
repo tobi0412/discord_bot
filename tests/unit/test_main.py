@@ -96,3 +96,6 @@ class _FakeDiscordClient:
 
     async def fetch_user(self, user_id: int) -> object | None:
         return None
+
+    def get_interaction(self, interaction_id: int) -> object | None:
+        return None

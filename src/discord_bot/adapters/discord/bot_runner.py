@@ -23,6 +23,15 @@ class StudentMentionDiscordClient(discord.Client):
     ) -> None:
         super().__init__(intents=intents)
         self.gateway = gateway
+        # Scaffolding for the outbound edit-target path (issue #33). No producer
+        # populates this yet: a future slash/component gateway must register
+        # interactions here (e.g. from `on_interaction`). Until then edit-target
+        # dispatch fails closed with `interaction_not_found`.
+        self._interaction_cache: dict[int, discord.Interaction] = {}
+
+    def get_interaction(self, interaction_id: int) -> discord.Interaction | None:
+        """Return a cached interaction for outbound edit delivery."""
+        return self._interaction_cache.get(interaction_id)
 
     async def on_message(self, message: discord.Message) -> None:
         """Handle one Discord message event."""

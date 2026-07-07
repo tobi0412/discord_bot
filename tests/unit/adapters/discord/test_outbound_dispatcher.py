@@ -19,10 +19,15 @@ from discord_bot.domain.models import (
     UserId,
 )
 from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundAttachmentSpec,
+    OutboundDeliveryOptions,
     OutboundDispatchDelivered,
     OutboundDispatchFailed,
     OutboundDispatchRequest,
     OutboundDispatchUnavailable,
+    OutboundEditTarget,
+    OutboundEmbed,
+    OutboundEmbedField,
     PublishTarget,
 )
 from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
@@ -31,12 +36,14 @@ from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjec
 class FakeTextChannel:
     def __init__(self, *, send_error: Exception | None = None) -> None:
         self.sent: list[str] = []
+        self.send_calls: list[dict[str, object]] = []
         self.send_error = send_error
 
-    async def send(self, content: str) -> object:
+    async def send(self, content: str = "", **kwargs: object) -> object:
         if self.send_error is not None:
             raise self.send_error
         self.sent.append(content)
+        self.send_calls.append({"content": content, **kwargs})
         return object()
 
 
@@ -59,6 +66,7 @@ class FakeDiscordClient:
         self.users: dict[int, FakeUser] = {}
         self.fetched_users: dict[int, FakeUser] = {}
         self.fetch_user_calls: list[int] = []
+        self.interactions: dict[int, FakeInteraction] = {}
         self.fetch_channel_error: Exception | None = None
         self.fetch_user_error: Exception | None = None
 
@@ -82,6 +90,47 @@ class FakeDiscordClient:
         if self.fetch_user_error is not None:
             raise self.fetch_user_error
         return self.fetched_users.get(user_id)
+
+    def get_interaction(self, interaction_id: int) -> FakeInteraction | None:
+        return self.interactions.get(interaction_id)
+
+
+class FakeInteractionResponse:
+    def __init__(
+        self,
+        *,
+        fail_times: int = 0,
+        edit_error: Exception | None = None,
+    ) -> None:
+        self.edit_calls: list[dict[str, object]] = []
+        self._fail_times = fail_times
+        self.edit_error = edit_error
+        self._attempts = 0
+
+    async def edit_message(
+        self,
+        *,
+        content: str,
+        embed: object | None = None,
+    ) -> object:
+        self._attempts += 1
+        if self._attempts <= self._fail_times and self.edit_error is not None:
+            raise self.edit_error
+        self.edit_calls.append({"content": content, "embed": embed})
+        return object()
+
+
+class FakeInteraction:
+    def __init__(
+        self,
+        *,
+        fail_times: int = 0,
+        edit_error: Exception | None = None,
+    ) -> None:
+        self.response = FakeInteractionResponse(
+            fail_times=fail_times,
+            edit_error=edit_error,
+        )
 
 
 async def test_registered_surface_delivers_to_cached_channel() -> None:
@@ -279,6 +328,166 @@ async def test_dm_invalid_user_id_returns_stable_failure() -> None:
     assert client.fetch_user_calls == []
 
 
+async def test_surface_send_with_reply_reference_passes_message_reference() -> None:
+    channel = FakeTextChannel()
+    client = FakeDiscordClient()
+    client.channels[1001] = channel
+    dispatcher = _dispatcher(client=client)
+
+    result = await dispatcher.dispatch(
+        _surface_request(
+            body="Respuesta en hilo",
+            delivery_options=OutboundDeliveryOptions(reply_to_message_id="9001"),
+        )
+    )
+
+    assert result == OutboundDispatchDelivered()
+    assert channel.sent == ["Respuesta en hilo"]
+    assert len(channel.send_calls) == 1
+    reference = channel.send_calls[0]["reference"]
+    assert reference is not None
+    assert reference.message_id == 9001
+    assert reference.channel_id == 1001
+
+
+async def test_surface_send_with_invalid_reply_id_returns_stable_failure() -> None:
+    channel = FakeTextChannel()
+    client = FakeDiscordClient()
+    client.channels[1001] = channel
+    dispatcher = _dispatcher(client=client)
+
+    result = await dispatcher.dispatch(
+        _surface_request(
+            delivery_options=OutboundDeliveryOptions(reply_to_message_id="not-a-snowflake"),
+        )
+    )
+
+    assert result == OutboundDispatchFailed(reason="invalid_reply_target")
+    assert channel.sent == []
+
+
+async def test_edit_target_non_editable_interaction_returns_stable_failure() -> None:
+    client = FakeDiscordClient()
+    client.interactions[5001] = object()
+    dispatcher = _dispatcher(client=client)
+
+    result = await dispatcher.dispatch(
+        _surface_request(
+            delivery_options=OutboundDeliveryOptions(
+                edit_target=OutboundEditTarget(interaction_id="5001"),
+            ),
+        )
+    )
+
+    assert result == OutboundDispatchFailed(reason="interaction_not_editable")
+
+
+async def test_surface_send_with_embed_passes_discord_embed() -> None:
+    channel = FakeTextChannel()
+    client = FakeDiscordClient()
+    client.channels[1001] = channel
+    dispatcher = _dispatcher(client=client)
+    embed = OutboundEmbed(
+        title="Resumen",
+        description="Puntos clave",
+        fields=(OutboundEmbedField(name="Paso 1", value="Leer enunciado"),),
+    )
+
+    result = await dispatcher.dispatch(
+        _surface_request(
+            body="",
+            delivery_options=OutboundDeliveryOptions(embed=embed),
+        )
+    )
+
+    assert result == OutboundDispatchDelivered()
+    assert channel.sent == [""]
+    assert len(channel.send_calls) == 1
+    sent_embed = channel.send_calls[0]["embed"]
+    assert sent_embed is not None
+    assert sent_embed.title == "Resumen"
+    assert sent_embed.description == "Puntos clave"
+    assert len(sent_embed.fields) == 1
+    assert sent_embed.fields[0].name == "Paso 1"
+    assert sent_embed.fields[0].value == "Leer enunciado"
+
+
+async def test_surface_send_with_attachment_spec_returns_stable_rejection() -> None:
+    channel = FakeTextChannel()
+    client = FakeDiscordClient()
+    client.channels[1001] = channel
+    dispatcher = _dispatcher(client=client)
+
+    result = await dispatcher.dispatch(
+        _surface_request(
+            delivery_options=OutboundDeliveryOptions(
+                attachments=(
+                    OutboundAttachmentSpec(filename="diagram.png", url="https://example.com/d.png"),
+                ),
+            ),
+        )
+    )
+
+    assert result == OutboundDispatchFailed(reason="attachments_not_supported")
+    assert channel.sent == []
+    assert channel.send_calls == []
+
+
+async def test_edit_target_updates_cached_interaction_response() -> None:
+    interaction = FakeInteraction()
+    client = FakeDiscordClient()
+    client.interactions[5001] = interaction
+    dispatcher = _dispatcher(client=client)
+    embed = OutboundEmbed(title="Actualizado")
+
+    result = await dispatcher.dispatch(
+        _surface_request(
+            body="Respuesta final",
+            delivery_options=OutboundDeliveryOptions(
+                edit_target=OutboundEditTarget(interaction_id="5001"),
+                embed=embed,
+            ),
+        )
+    )
+
+    assert result == OutboundDispatchDelivered()
+    assert len(interaction.response.edit_calls) == 1
+    assert interaction.response.edit_calls[0]["content"] == "Respuesta final"
+    sent_embed = interaction.response.edit_calls[0]["embed"]
+    assert sent_embed is not None
+    assert sent_embed.title == "Actualizado"
+
+
+async def test_edit_target_missing_interaction_returns_stable_failure() -> None:
+    client = FakeDiscordClient()
+    dispatcher = _dispatcher(client=client)
+
+    result = await dispatcher.dispatch(
+        _surface_request(
+            delivery_options=OutboundDeliveryOptions(
+                edit_target=OutboundEditTarget(interaction_id="5001"),
+            ),
+        )
+    )
+
+    assert result == OutboundDispatchFailed(reason="interaction_not_found")
+
+
+async def test_edit_target_invalid_interaction_id_returns_stable_failure() -> None:
+    client = FakeDiscordClient()
+    dispatcher = _dispatcher(client=client)
+
+    result = await dispatcher.dispatch(
+        _surface_request(
+            delivery_options=OutboundDeliveryOptions(
+                edit_target=OutboundEditTarget(interaction_id="not-a-snowflake"),
+            ),
+        )
+    )
+
+    assert result == OutboundDispatchFailed(reason="invalid_edit_target")
+
+
 async def test_dm_fetch_not_found_returns_user_not_found() -> None:
     client = FakeDiscordClient()
     client.fetch_user_error = _discord_not_found()
@@ -312,6 +521,7 @@ def _dispatcher(
 def _surface_request(
     *,
     body: str = "Hola desde A2",
+    delivery_options: OutboundDeliveryOptions | None = None,
 ) -> OutboundDispatchRequest:
     return OutboundDispatchRequest(
         body=body,
@@ -319,6 +529,7 @@ def _surface_request(
         publish_target=PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC),
         subject_id=SubjectId("math"),
         user_id=UserId("42"),
+        delivery_options=delivery_options,
     )
 
 
