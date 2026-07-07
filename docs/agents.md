@@ -120,9 +120,10 @@ Responsibilities:
 - validate role, channel, subject, and explicit trigger;
 - route by command, not by guessed content type;
 - write `/incorporar-material` and `@bot incorporar` to KB Store;
-- write `/actualizar-catedra` to Config Store after structured validation;
+- extract `/actualizar-catedra` inputs into pending Config update drafts with source fragments;
+- write only confirmed Config update draft fields to Config Store;
 - version changes and preserve obsolete versions;
-- mark ambiguous Config conflicts as pending confirmation;
+- mark ambiguous or conflicting Config updates as pending confirmation;
 - confirm what changed and suggest `/actualizar-catedra` when content looked administrative but arrived through the content path.
 
-Guardrails: never write Config without `/actualizar-catedra`, never reject default content just because it mentions dates, never use KB as official admin source, never overwrite without audit, never modify another subject.
+Guardrails: never write Config without `/actualizar-catedra` and teacher confirmation, never reject default content just because it mentions dates, never use KB as official admin source, never overwrite without audit, never modify another subject.

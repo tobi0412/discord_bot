@@ -33,8 +33,8 @@ These are not agents:
 - `MemoryStore`: owns STM, LTM, preferences, retention, and visibility labels.
 - `OutputPolicy`: assigns `assistance_mode`, blocks over-help, and prevents privacy leaks.
 - `Scheduler`: evaluates A4 opportunities 2-5 days after session close; runs weekly A5 digests and supports on-demand teacher digest triggers.
-- `CrisisCaseStore`: stores crisis state and audit data, separate from learning memory.
-- `CrisisEscalationProtocol`: creates/updates private teacher crisis threads.
+- `CrisisCaseStore`: stores crisis state, teacher thread references, and restricted audit data, separate from learning memory.
+- `CrisisEscalationProtocol`: creates/updates private teacher crisis threads and handles audited crisis-only transcript expansion requests from those threads.
 - `OutboundDispatcher`: the only component that writes to Discord and records delivery failures.
 
 If `OutputPolicy`, `SafetyClassifier`, or `OutboundDispatcher` cannot run, fail closed: do not publish a substantive answer.
@@ -45,6 +45,7 @@ All stores are partitioned by `subject_id` unless stated otherwise.
 
 - KB Store: pedagogical material, versioned and cited; written by A6 content pipeline, read by A2.
 - Config Store: official dates, rules, modality, active evaluables; written only by A6 config pipeline, read by A3, A4, and `OutputPolicy`.
+- Config Update Draft Store: temporary `/actualizar-catedra` proposals awaiting teacher confirmation; never read by A3, A4, or `OutputPolicy` as administrative truth.
 - Memory Store: STM, LTM, preferences; partitioned by `user_id + subject_id`.
 - DM Disambiguation Store: short-lived pre-subject DM routing prompts by `user_id`; cleared once a subject is chosen or the prompt expires.
 - Feedback Store: voluntary feedback and digests by subject; not inferred from quizzes or activity.
@@ -57,7 +58,7 @@ Do not persist raw code or conversations by default. Store minimal learning fact
 There are two teacher ingestion paths:
 
 - `/incorporar-material` or `@bot incorporar`: always goes to KB Store as content. If it looks administrative, A6 may suggest `/actualizar-catedra`, but must not write Config.
-- `/actualizar-catedra`: writes Config Store after structured validation of dates, rules, modality, and active evaluables.
+- `/actualizar-catedra`: extracts candidate dates, rules, modality, and active evaluables from normalized teacher-provided text into a pending Config update draft with source fragments. Confirmed fields are then versioned into Config Store.
 
 A3 and `OutputPolicy` consume administrative truth only from Config Store. A2 consumes pedagogical truth from KB Store via semantic retrieval over versioned chunks (canonical text in KB Store; vector index is a separate adapter concern).
 

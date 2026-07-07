@@ -184,6 +184,14 @@ _Avoid_: all-or-nothing reply, rollback published fragments
 Pipeline for A6 `/incorporar-material`, `@bot incorporar`, `/actualizar-catedra` in the registered material channel.
 _Avoid_: a6_pipeline, curator_handler
 
+**teacher_ingest_request**:
+Normalized teacher update input handed to `teacher_ingest` after Discord routing has resolved `subject_id`, `participant_role`, `discord_surface`, command name, and text content with optional source labels/fragments. Slash command registration, raw Discord interaction parsing, and binary attachment extraction are gateway or extractor concerns, not part of this request.
+_Avoid_: raw interaction, slash command event, Discord command payload, attachment blob
+
+**teacher_ingest_result**:
+Application result from `teacher_ingest` for the teacher-facing gateway to publish through `OutboundDispatcher`. It is not a student `specialist_reply` and does not use `OutputPolicy`, but agents still never write to Discord directly.
+_Avoid_: direct Discord reply, A6 send, policy-approved student reply
+
 **feedback_intake**:
 Pipeline for `/feedback` → A5 store and digest scheduling.
 _Avoid_: survey_handler
@@ -351,12 +359,44 @@ One published Config Store category: `dates`, `rules`, `modality`, or `active_ev
 _Avoid_: config key, setting name, config_field
 
 **active_evaluable**:
-A published evaluable in Config Store `active_evaluables`: a `label` plus `assistance_mode_floor` for `OutputPolicy`.
+A member of the published Config Store `active_evaluables` list: a `label` plus `assistance_mode_floor` for `OutputPolicy`. The `active_evaluables` field is confirmed and versioned as a complete list, not as add/remove operations.
 _Avoid_: assignment, homework item
 
 **source_version**:
 Opaque identifier for the published revision of one `config_store_field` in one `subject_id`. Returned on every available read; assigned on write.
 _Avoid_: updated_at, row id
+
+**config_store_version_history**:
+Audit history of confirmed Config Store field publications, preserving obsolete values after the current value is replaced. A3 and `OutputPolicy` read the current published field; the write path still records each confirmed `source_version`.
+_Avoid_: overwrite-only config, change log as truth source
+
+**config_update_draft**:
+Pending A6 proposal extracted from `/actualizar-catedra` input, including candidate `config_store_field` values and source fragments for teacher review. A field is confirmable only when it has a clear source fragment; the draft is not published Config Store truth until an authorized teacher or assistant confirms one or more fields from it.
+_Avoid_: extracted config, pending write, auto-update
+
+**Config Update Draft Store**:
+Temporary store for `config_update_draft` records, separate from published Config Store. Drafts expire after 24 hours in v1; A3 and `OutputPolicy` never read this store as administrative truth.
+_Avoid_: draft rows in Config Store, unpublished config, staging config
+
+**config_update_extraction**:
+Hybrid A6 interpretation step that proposes a `config_update_draft` from normalized text using deterministic checks plus an LLM structured extractor. Invalid, unsupported, unavailable, or no-confirmable-field extraction produces no draft, no publishable Config Store truth, and must not bypass teacher confirmation.
+_Avoid_: free-form parsing, automatic config write, guessed course truth
+
+**config_update_confirmation**:
+Authorized teacher or assistant decision, revalidated for the same `subject_id` and registered teacher material surface, that publishes selected fields from a `config_update_draft` into Config Store. Confirmation is field-by-field; each confirmed `config_store_field` receives its own `source_version`, replaces the prior published value for that field, cannot be confirmed again from the same draft, and leaves other unconfirmed fields available until the draft expires.
+_Avoid_: approve document, publish draft, bulk confirmation
+
+**config_update_confirmation_request**:
+Normalized `teacher_ingest_request` variant that names a `config_update_draft` and the selected `config_store_field` values to confirm. The domain model does not assume whether Discord presents it as a button, subcommand, or slash command.
+_Avoid_: Discord button payload, approve all command, UI-specific confirmation
+
+**config_update_conflict**:
+A `config_update_draft` field whose proposed value differs from the currently published Config Store value for the same `subject_id` and `config_store_field`. The teacher-facing review must show current versus proposed values with source information; no automatic merge or overwrite happens without `config_update_confirmation`.
+_Avoid_: silent overwrite, auto-merge, stale config
+
+**stale_config_update_confirmation**:
+Confirmation attempt for a `config_update_draft` field after the published Config Store value has changed from the value shown when the draft was created. The field must not publish; the teacher should regenerate or re-review against the current value.
+_Avoid_: last write wins, stale draft overwrite
 
 **config_store_field_unavailable**:
 Read result when no row exists for the requested `(subject_id, config_store_field)`. Distinct from an available empty value (e.g. zero active evaluables).
@@ -383,8 +423,48 @@ A3's final v1 citation format inside the publishable reply body, naming Config S
 _Avoid_: uncited admin answer, structured Citation field, dispatcher-owned citation rendering
 
 **Crisis case**:
-A restricted audited record keyed by `user_id + subject_id`, separate from learning memory and feedback. Pauses pro-active follow-up while active.
+A restricted audited record keyed by `user_id + subject_id`, separate from learning memory and feedback. The active case owns the link to its teacher crisis thread and pauses pro-active follow-up while active.
 _Avoid_: incident, safety ticket
+
+**crisis_thread_ref**:
+Opaque Discord thread identifier stored on the active `Crisis case` after crisis escalation creates the teacher-facing thread. Discord adapters use it to update the existing thread, but do not decide which crisis case is active.
+_Avoid_: thread ownership in adapter, duplicate prevention by channel search
+
+**teacher_crisis_thread**:
+Restricted teacher-facing Discord thread under the registered `teacher_crisis` surface that receives the crisis package and subsequent case updates. The package must not be published as a standalone channel message without a thread.
+_Avoid_: crisis channel post, public escalation message, loose alert
+
+**crisis_session_transcript**:
+The current student-bot session transcript included in the initial crisis package when safety escalation creates or updates a `Crisis case`. It is broader than ordinary learning memory but narrower than the student's full historical bot usage.
+_Avoid_: all history by default, LTM dump, feedback transcript
+
+**crisis_transcript_expansion_request**:
+Restricted teacher request, made from an active `teacher_crisis_thread`, for additional same-subject student-bot conversation context beyond the initial `crisis_session_transcript`. In v1 it fetches the full student-bot DM history on demand from Discord for crisis purpose, must be audited as crisis-purpose access, and must not cross `subject_id`.
+_Avoid_: general history browsing, cross-subject transcript lookup
+
+**crisis_transcript_expansion_result**:
+Teacher-facing response to a `crisis_transcript_expansion_request` posted back into the same `teacher_crisis_thread`. Short histories may be sent as thread messages; long histories may be attached as a text file, but the result never leaves the crisis thread.
+_Avoid_: DMing teachers, public transcript post, digest inclusion
+
+**crisis_dm_history_fetch**:
+On-demand retrieval of the bot's DM channel history with the student for a crisis transcript expansion. It avoids storing all DM transcripts preemptively; deleted or unavailable Discord messages are absent from the fetched result.
+_Avoid_: general DM transcript store, cross-user DM access, historical LTM reconstruction
+
+**crisis_transcript_access_audit**:
+Restricted audit record for a `crisis_transcript_expansion_request`, capturing who requested access, when, for which `Crisis case`, and the fetch/publish outcome. It does not store the full expanded transcript content.
+_Avoid_: duplicated transcript archive, unaudited crisis history access
+
+**crisis_thread_text_command**:
+Teacher text command posted inside an active `teacher_crisis_thread` to request crisis-only actions. In v1, `@bot ampliar-historial-dm` requests full same-subject DM history expansion; it is scoped to the thread's `Crisis case`, not a general Discord command surface, and does not fetch public-channel interactions.
+_Avoid_: global slash command, public history command, out-of-thread transcript request, historial command outside crisis thread
+
+**crisis_thread_creation_result**:
+Result from the Discord crisis thread adapter when a teacher crisis thread is created, carrying the new `crisis_thread_ref` back to `CrisisEscalationProtocol`. The protocol persists the reference on the `Crisis case`; the adapter does not write crisis case state.
+_Avoid_: adapter-owned case update, persistence inside Discord adapter
+
+**crisis_thread_not_found**:
+Restricted failure when Discord cannot find the `crisis_thread_ref` requested for an update. The adapter does not create a replacement thread automatically; any recreate-and-relink decision belongs to `CrisisEscalationProtocol`.
+_Avoid_: silent thread recreation, update fallback create
 
 **crisis_resources**:
 Student-facing support contacts in crisis replies. Faculty-wide defaults with per-subject overrides in `subject_registry`; not edited via A6 Config pipeline.

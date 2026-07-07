@@ -106,7 +106,7 @@ Hate or personal attacks are escalated to the configured authority and are not s
 
 Content path: `/incorporar-material` or `@bot incorporar` validates teacher authority, versions material into KB, and may suggest `/actualizar-catedra` when the content looks administrative.
 
-Config path: `/actualizar-catedra` validates structured fields such as date, rule, modality, or active evaluable, then versions Config Store for A3 and `OutputPolicy`.
+Config path: `/actualizar-catedra` validates teacher authority and registered surface, extracts candidate fields from normalized text, and creates a pending Config update draft only for fields with clear source fragments. Teacher confirmation is field-by-field, revalidates authority and subject, expires after 24 hours, preserves version history, and publishes only confirmed fields to Config Store for A3 and `OutputPolicy`. If the currently published field changed since draft creation, that field is not published and must be re-reviewed.
 
 ## Crisis And Human Risk
 
@@ -127,12 +127,13 @@ Flow:
 1. **`safety_monitor`** runs `SafetyClassifier` on every inbound student message **in parallel** with **`agent_routing`**; A2/A5 may re-check safety on their sub-tasks as a second barrier.
 2. For self-harm/risk levels, **`crisis_escalation`** runs on the safety branch. **`OutputPolicy`** blocks substantive specialist publishes for that turn; crisis support still publishes. Already-published fragments are not rolled back.
 3. `CrisisCaseStore` searches active case by `user_id + subject_id`.
-4. If active case exists, update the same thread; do not create duplicates.
-5. If none exists, `CrisisEscalationProtocol` creates a private teacher crisis thread.
-6. The crisis package includes user, subject, origin, timestamps, level, trigger message, bot response, and available transcript.
+4. If active case exists, update the same teacher crisis thread using the stored `crisis_thread_ref`; do not create duplicates.
+5. If none exists, `CrisisEscalationProtocol` creates a private teacher crisis thread and stores the returned `crisis_thread_ref` on the crisis case.
+6. The initial crisis package includes user, subject, origin, timestamps, level, trigger message, bot response, and the current student-bot session transcript.
 7. The bot sends a brief non-diagnostic support message telling the student to contact a trusted person and institution/emergency resources. Faculty-wide defaults apply; per-subject overrides may refine well-being contacts at course onboarding.
-8. Teachers escalate to psychology, student well-being, or the institutional procedure.
-9. A4 follow-up is paused while the case is `open`, `acknowledged`, or `escalated_to_psychology`.
+8. Teachers may request full same-subject DM history from the active crisis thread with `@bot ampliar-historial-dm`. The bot fetches the bot-student DM history on demand from Discord, posts the result back into the same thread as messages or a text attachment, and records a crisis-purpose access audit without storing a duplicate transcript archive.
+9. Teachers escalate to psychology, student well-being, or the institutional procedure.
+10. A4 follow-up is paused while the case is `open`, `acknowledged`, or `escalated_to_psychology`.
 
 Crisis data is not ordinary memory, not feedback, not digest material, and not used for academic evaluation.
 
