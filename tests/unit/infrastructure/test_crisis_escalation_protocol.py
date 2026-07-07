@@ -1,0 +1,330 @@
+"""Behavior tests for crisis_escalation protocol."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from discord_bot.domain.models import (
+    CrisisCase,
+    CrisisCaseId,
+    CrisisDmHistoryFetched,
+    CrisisDmHistoryMessage,
+    CrisisLevel,
+    CrisisPackage,
+    CrisisThreadCommandIgnored,
+    CrisisThreadCommandRequest,
+    CrisisThreadCreated,
+    CrisisThreadNotFound,
+    CrisisThreadRef,
+    CrisisThreadUpdated,
+    CrisisTranscriptAccessAudit,
+    CrisisTranscriptExpansion,
+    CrisisTranscriptExpansionPublished,
+    OriginVisibility,
+    SubjectId,
+    UserId,
+)
+from discord_bot.infrastructure.crisis_escalation_protocol import CrisisEscalationProtocol
+
+SUBJECT = SubjectId("algebra")
+USER = UserId("12345")
+CASE_ID = CrisisCaseId("case-1")
+THREAD_REF = CrisisThreadRef("777")
+NOW = datetime(2026, 7, 7, 12, 0, tzinfo=UTC)
+
+
+class FakeCrisisCaseStore:
+    def __init__(self, active_case: CrisisCase | None) -> None:
+        self.active_case = active_case
+        self.saved_thread_refs: list[tuple[CrisisCaseId, CrisisThreadRef]] = []
+        self.audits: list[CrisisTranscriptAccessAudit] = []
+
+    async def find_active_case(
+        self,
+        *,
+        user_id: UserId,
+        subject_id: SubjectId,
+    ) -> CrisisCase | None:
+        if self.active_case is None:
+            return None
+        if self.active_case.user_id == user_id and self.active_case.subject_id == subject_id:
+            return self.active_case
+        return None
+
+    async def create_active_case(self, package: CrisisPackage) -> CrisisCase:
+        self.active_case = CrisisCase(
+            case_id=CASE_ID,
+            user_id=package.user_id,
+            subject_id=package.subject_id,
+            crisis_level=package.crisis_level,
+            opened_at=package.occurred_at,
+            thread_ref=None,
+        )
+        return self.active_case
+
+    async def save_thread_ref(
+        self,
+        *,
+        case_id: CrisisCaseId,
+        thread_ref: CrisisThreadRef,
+    ) -> None:
+        self.saved_thread_refs.append((case_id, thread_ref))
+        if self.active_case is not None and self.active_case.case_id == case_id:
+            self.active_case = self.active_case.with_thread_ref(thread_ref)
+
+    async def find_active_case_by_thread_ref(
+        self,
+        thread_ref: CrisisThreadRef,
+    ) -> CrisisCase | None:
+        if self.active_case is not None and self.active_case.thread_ref == thread_ref:
+            return self.active_case
+        return None
+
+    async def record_transcript_access_audit(
+        self,
+        audit: CrisisTranscriptAccessAudit,
+    ) -> None:
+        self.audits.append(audit)
+
+
+class FakeCrisisThreadGateway:
+    def __init__(self) -> None:
+        self.created_packages: list[CrisisPackage] = []
+        self.updated_packages: list[tuple[CrisisThreadRef, CrisisPackage]] = []
+        self.published_expansions: list[tuple[CrisisThreadRef, CrisisTranscriptExpansion]] = []
+        self.update_result: CrisisThreadUpdated | CrisisThreadNotFound = CrisisThreadUpdated(
+            thread_ref=THREAD_REF,
+        )
+
+    async def create_thread(self, package: CrisisPackage) -> CrisisThreadCreated:
+        self.created_packages.append(package)
+        return CrisisThreadCreated(thread_ref=THREAD_REF)
+
+    async def update_thread(
+        self,
+        *,
+        thread_ref: CrisisThreadRef,
+        package: CrisisPackage,
+    ) -> CrisisThreadUpdated | CrisisThreadNotFound:
+        self.updated_packages.append((thread_ref, package))
+        return self.update_result
+
+    async def publish_transcript_expansion(
+        self,
+        *,
+        thread_ref: CrisisThreadRef,
+        expansion: CrisisTranscriptExpansion,
+    ) -> CrisisTranscriptExpansionPublished:
+        self.published_expansions.append((thread_ref, expansion))
+        return CrisisTranscriptExpansionPublished(message_count=len(expansion.messages))
+
+
+class FakeDmHistoryReader:
+    def __init__(self) -> None:
+        self.fetches: list[tuple[UserId, SubjectId]] = []
+        self.result = CrisisDmHistoryFetched(
+            messages=(
+                CrisisDmHistoryMessage(
+                    occurred_at=NOW,
+                    author_label="student",
+                    content="mensaje viejo",
+                ),
+            ),
+        )
+
+    async def fetch_dm_history(
+        self,
+        *,
+        user_id: UserId,
+        subject_id: SubjectId,
+    ) -> CrisisDmHistoryFetched:
+        self.fetches.append((user_id, subject_id))
+        return self.result
+
+
+async def test_escalation_creates_teacher_thread_and_persists_ref_for_new_case() -> None:
+    store = FakeCrisisCaseStore(active_case=None)
+    gateway = FakeCrisisThreadGateway()
+    protocol = CrisisEscalationProtocol(case_store=store, thread_gateway=gateway)
+    package = _package()
+
+    result = await protocol.escalate(package)
+
+    assert result.thread_ref == THREAD_REF
+    assert gateway.created_packages == [package.with_case_id(CASE_ID)]
+    assert store.saved_thread_refs == [(CASE_ID, THREAD_REF)]
+    assert store.active_case == CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+
+
+async def test_escalation_updates_existing_teacher_thread_without_creating_duplicate() -> None:
+    existing = CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_AMBIGUOUS,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+    store = FakeCrisisCaseStore(active_case=existing)
+    gateway = FakeCrisisThreadGateway()
+    protocol = CrisisEscalationProtocol(case_store=store, thread_gateway=gateway)
+    package = _package()
+
+    result = await protocol.escalate(package)
+
+    assert result.thread_ref == THREAD_REF
+    assert gateway.created_packages == []
+    assert gateway.updated_packages == [(THREAD_REF, package.with_case_id(CASE_ID))]
+    assert store.saved_thread_refs == []
+
+
+async def test_escalation_does_not_recreate_when_stored_thread_is_not_found() -> None:
+    existing = CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+    store = FakeCrisisCaseStore(active_case=existing)
+    gateway = FakeCrisisThreadGateway()
+    gateway.update_result = CrisisThreadNotFound(thread_ref=THREAD_REF)
+    protocol = CrisisEscalationProtocol(case_store=store, thread_gateway=gateway)
+
+    result = await protocol.escalate(_package())
+
+    assert result.reason == "crisis_thread_not_found"
+    assert gateway.created_packages == []
+    assert store.saved_thread_refs == []
+
+
+async def test_thread_command_expands_dm_history_and_records_restricted_audit() -> None:
+    existing = CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+    store = FakeCrisisCaseStore(active_case=existing)
+    gateway = FakeCrisisThreadGateway()
+    history_reader = FakeDmHistoryReader()
+    protocol = CrisisEscalationProtocol(
+        case_store=store,
+        thread_gateway=gateway,
+        dm_history_reader=history_reader,
+    )
+
+    result = await protocol.handle_thread_text_command(
+        CrisisThreadCommandRequest(
+            thread_ref=THREAD_REF,
+            requester_user_id=UserId("teacher-1"),
+            body="@bot ampliar-historial-dm",
+            requested_at=NOW,
+        ),
+    )
+
+    assert result.message_count == 1
+    assert history_reader.fetches == [(USER, SUBJECT)]
+    assert len(gateway.published_expansions) == 1
+    published_thread, expansion = gateway.published_expansions[0]
+    assert published_thread == THREAD_REF
+    assert expansion.case_id == CASE_ID
+    assert expansion.messages[0].content == "mensaje viejo"
+    assert store.audits == [
+        CrisisTranscriptAccessAudit(
+            case_id=CASE_ID,
+            requester_user_id=UserId("teacher-1"),
+            requested_at=NOW,
+            outcome="published",
+            message_count=1,
+        ),
+    ]
+
+
+async def test_thread_command_empty_dm_history_is_published_and_audited() -> None:
+    existing = CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+    store = FakeCrisisCaseStore(active_case=existing)
+    gateway = FakeCrisisThreadGateway()
+    history_reader = FakeDmHistoryReader()
+    history_reader.result = CrisisDmHistoryFetched(messages=())
+    protocol = CrisisEscalationProtocol(
+        case_store=store,
+        thread_gateway=gateway,
+        dm_history_reader=history_reader,
+    )
+
+    result = await protocol.handle_thread_text_command(
+        CrisisThreadCommandRequest(
+            thread_ref=THREAD_REF,
+            requester_user_id=UserId("teacher-1"),
+            body="@bot ampliar-historial-dm",
+            requested_at=NOW,
+        ),
+    )
+
+    assert result == CrisisTranscriptExpansionPublished(message_count=0)
+    assert gateway.published_expansions[0][1].messages == ()
+    assert store.audits == [
+        CrisisTranscriptAccessAudit(
+            case_id=CASE_ID,
+            requester_user_id=UserId("teacher-1"),
+            requested_at=NOW,
+            outcome="published",
+            message_count=0,
+        ),
+    ]
+
+
+async def test_thread_command_is_ignored_outside_active_crisis_thread() -> None:
+    store = FakeCrisisCaseStore(active_case=None)
+    gateway = FakeCrisisThreadGateway()
+    history_reader = FakeDmHistoryReader()
+    protocol = CrisisEscalationProtocol(
+        case_store=store,
+        thread_gateway=gateway,
+        dm_history_reader=history_reader,
+    )
+
+    result = await protocol.handle_thread_text_command(
+        CrisisThreadCommandRequest(
+            thread_ref=THREAD_REF,
+            requester_user_id=UserId("teacher-1"),
+            body="@bot ampliar-historial-dm",
+            requested_at=NOW,
+        ),
+    )
+
+    assert result == CrisisThreadCommandIgnored(reason="inactive_crisis_thread")
+    assert history_reader.fetches == []
+    assert gateway.published_expansions == []
+    assert store.audits == []
+
+
+def _package() -> CrisisPackage:
+    return CrisisPackage(
+        subject_id=SUBJECT,
+        user_id=USER,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        origin_visibility=OriginVisibility.DM,
+        occurred_at=NOW,
+        trigger_message="No puedo seguir",
+        bot_response="Estoy acá. Buscá ayuda de una persona de confianza.",
+        session_transcript="student: No puedo seguir\nbot: Estoy acá.",
+    )
