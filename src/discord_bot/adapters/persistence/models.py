@@ -131,6 +131,18 @@ class FeedbackEntryRow(Base):
     created_at: Mapped[str] = mapped_column()
 
 
+class FollowUpPreferencesRow(Base):
+    """Opt-in proactive follow-up state per student and subject."""
+
+    __tablename__ = "follow_up_preferences"
+
+    user_id: Mapped[str] = mapped_column(primary_key=True)
+    subject_id: Mapped[str] = mapped_column(primary_key=True)
+    follow_up_enabled: Mapped[bool] = mapped_column(default=True)
+    dm_contactable: Mapped[bool] = mapped_column(default=False)
+    last_contact_at: Mapped[str | None] = mapped_column(nullable=True)
+
+
 class CrisisTranscriptAccessAuditRow(Base):
     """Restricted audit of crisis transcript expansion access; no transcript content."""
 

@@ -5,7 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from discord_bot.domain.models import StmSnapshot, SubjectId, UserId
+from discord_bot.domain.models import (
+    FollowUpOpportunity,
+    StmSnapshot,
+    SubjectId,
+    UserId,
+)
 
 DEFAULT_SESSION_INACTIVITY_TIMEOUT = timedelta(minutes=30)
 
@@ -43,6 +48,29 @@ class InProcessMemoryStore:
         snapshot: StmSnapshot,
     ) -> None:
         self._stm[(user_id, subject_id)] = snapshot
+
+    async def list_follow_up_opportunities(
+        self,
+        *,
+        subject_id: SubjectId,
+        now: datetime,
+    ) -> tuple[FollowUpOpportunity, ...]:
+        """Return closed-session opportunities for the subject from retained STM."""
+        opportunities: list[FollowUpOpportunity] = []
+        for (user_id, stored_subject_id), snapshot in self._stm.items():
+            if stored_subject_id != subject_id or snapshot.last_turn_at is None:
+                continue
+            if now - snapshot.last_turn_at < self._session_inactivity_timeout:
+                continue
+            opportunities.append(
+                FollowUpOpportunity(
+                    user_id=user_id,
+                    subject_id=subject_id,
+                    topic=snapshot.active_intent,
+                    session_closed_at=snapshot.last_turn_at,
+                )
+            )
+        return tuple(opportunities)
 
     async def load_bound_subject_id(self, *, user_id: UserId) -> SubjectId | None:
         open_snapshots: list[StmSnapshot] = []

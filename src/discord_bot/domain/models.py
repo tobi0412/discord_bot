@@ -422,6 +422,27 @@ KbMaterialId = NewType("KbMaterialId", str)
 FeedbackEntryId = NewType("FeedbackEntryId", str)
 
 
+@dataclass(frozen=True, slots=True)
+class FollowUpPreferences:
+    """Opt-in proactive follow-up state for one student in one subject."""
+
+    user_id: UserId
+    subject_id: SubjectId
+    follow_up_enabled: bool
+    dm_contactable: bool
+    last_contact_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class FollowUpOpportunity:
+    """One learning-continuity opportunity from a recently closed session."""
+
+    user_id: UserId
+    subject_id: SubjectId
+    topic: str | None
+    session_closed_at: datetime
+
+
 class FeedbackAxis(StrEnum):
     CURSADA = "cursada"
     MATERIAL = "material"

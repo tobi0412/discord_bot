@@ -7,6 +7,7 @@ import logging
 import discord
 from discord import app_commands
 
+from discord_bot.adapters.discord.follow_up_command_gateway import FollowUpCommandGateway
 from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
 
 LOGGER = logging.getLogger(__name__)
@@ -108,3 +109,39 @@ def register_teacher_commands(
     tree.add_command(confirmar_catedra)
     tree.add_command(incorporar_material)
     tree.add_command(digest_feedback)
+
+
+def register_follow_up_commands(
+    tree: app_commands.CommandTree,
+    gateway: FollowUpCommandGateway,
+) -> None:
+    """Register the student follow-up opt-in slash commands."""
+
+    @app_commands.command(
+        name="seguimiento-activar",
+        description="Activar el seguimiento proactivo por DM para esta materia",
+    )
+    async def seguimiento_activar(interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        reply = await gateway.handle_seguimiento(
+            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
+            user_id=str(interaction.user.id),
+            enabled=True,
+        )
+        await interaction.followup.send(reply, ephemeral=True)
+
+    @app_commands.command(
+        name="seguimiento-desactivar",
+        description="Desactivar el seguimiento proactivo por DM para esta materia",
+    )
+    async def seguimiento_desactivar(interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        reply = await gateway.handle_seguimiento(
+            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
+            user_id=str(interaction.user.id),
+            enabled=False,
+        )
+        await interaction.followup.send(reply, ephemeral=True)
+
+    tree.add_command(seguimiento_activar)
+    tree.add_command(seguimiento_desactivar)

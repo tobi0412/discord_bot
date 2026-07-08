@@ -18,6 +18,8 @@ from discord_bot.domain.ports.feedback_store import (
     FeedbackWriteResult,
     FeedbackWriteUnavailable,
 )
+from discord_bot.domain.ports.follow_up_opportunity_source import FollowUpOpportunitySource
+from discord_bot.domain.ports.follow_up_store import FollowUpStore
 from discord_bot.domain.ports.kb_store import (
     KbMaterialWritten,
     KbStore,
@@ -81,6 +83,8 @@ __all__ = [
     "FeedbackStore",
     "FeedbackWriteResult",
     "FeedbackWriteUnavailable",
+    "FollowUpOpportunitySource",
+    "FollowUpStore",
     "LLMClient",
     "LlmCompletionRequest",
     "LlmCompletionResult",

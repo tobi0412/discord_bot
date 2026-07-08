@@ -13,6 +13,7 @@ from discord_bot.adapters.discord import (
     DiscordClient,
     DiscordCrisisThreadGateway,
     DiscordMembershipReaderAdapter,
+    FollowUpCommandGateway,
     RetryingOutboundDispatcher,
     StudentMentionDiscordClient,
     StudentMessageGateway,
@@ -36,6 +37,9 @@ from discord_bot.adapters.persistence.sqlalchemy_dm_disambiguation_store import 
 from discord_bot.adapters.persistence.sqlalchemy_feedback_store import (
     SqlAlchemyFeedbackStore,
 )
+from discord_bot.adapters.persistence.sqlalchemy_follow_up_store import (
+    SqlAlchemyFollowUpStore,
+)
 from discord_bot.adapters.persistence.sqlalchemy_kb_store import SqlAlchemyKbStore
 from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
     SqlAlchemySubjectRegistry,
@@ -43,6 +47,7 @@ from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
 from discord_bot.application.agents.a1_coordinator import A1Coordinator
 from discord_bot.application.agents.a2_tutor import A2TutorAgent
 from discord_bot.application.agents.a3_admin import A3AdminAgent
+from discord_bot.application.agents.a4_follow_up import A4FollowUpAgent
 from discord_bot.application.agents.a5_feedback import A5FeedbackAgent
 from discord_bot.application.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.application.agents.specialist import SpecialistRegistry
@@ -80,6 +85,7 @@ from discord_bot.infrastructure.memory_store import (
 from discord_bot.infrastructure.outbound_delivery_retry import BoundedOutboundDeliveryRetryPolicy
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
+from discord_bot.infrastructure.scheduler import PeriodicAgentScheduler
 from discord_bot.settings import AppSettings
 
 
@@ -122,7 +128,7 @@ def build_outbound_dispatcher(
 def build_memory_store(
     *,
     session_inactivity_timeout: timedelta = DEFAULT_SESSION_INACTIVITY_TIMEOUT,
-) -> MemoryStore:
+) -> InProcessMemoryStore:
     """Construct the volatile runtime MemoryStore."""
     return InProcessMemoryStore(session_inactivity_timeout=session_inactivity_timeout)
 
@@ -174,8 +180,9 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
         client=client,
         subject_registry=subject_registry,
     )
+    crisis_case_store = SqlAlchemyCrisisCaseStore(session)
     crisis_escalation: CrisisEscalation = CrisisEscalationProtocol(
-        case_store=SqlAlchemyCrisisCaseStore(session),
+        case_store=crisis_case_store,
         thread_gateway=crisis_thread_gateway,
         dm_history_reader=crisis_thread_gateway,
     )
@@ -196,13 +203,27 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
             safety_classifier=safety_classifier,
         ),
     }
+    feedback_digest_service = FeedbackDigestService(feedback_store=feedback_store)
     teacher_command_gateway = TeacherCommandGateway(
         subject_registry=subject_registry,
         ingest_handler=_TeacherIngestHandler(
             build_a6_curator(session=session, llm_client=llm_client)
         ),
         outbound_dispatcher=outbound_dispatcher,
-        feedback_digest_builder=FeedbackDigestService(feedback_store=feedback_store),
+        feedback_digest_builder=feedback_digest_service,
+    )
+    follow_up_store = SqlAlchemyFollowUpStore(session)
+    follow_up_agent = A4FollowUpAgent(
+        opportunity_source=memory_store,
+        follow_up_store=follow_up_store,
+        crisis_case_store=crisis_case_store,
+        outbound_dispatcher=outbound_dispatcher,
+    )
+    scheduler = PeriodicAgentScheduler(
+        subject_registry=subject_registry,
+        follow_up_runner=follow_up_agent,
+        digest_builder=feedback_digest_service,
+        outbound_dispatcher=outbound_dispatcher,
     )
 
     client.gateway = StudentMessageGateway(
@@ -231,7 +252,12 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
         teacher_material_command_handler=teacher_command_gateway,
     )
     client.teacher_command_gateway = teacher_command_gateway
+    client.follow_up_command_gateway = FollowUpCommandGateway(
+        subject_registry=subject_registry,
+        follow_up_store=follow_up_store,
+    )
     client.slash_guild_ids_provider = _RegisteredGuildIdsProvider(subject_registry)
+    client.scheduler_runner = scheduler.run_forever
     return client
 
 

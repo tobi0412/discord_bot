@@ -5,6 +5,7 @@ from discord_bot.adapters.discord.bot_runner import (
     public_mention_intents,
 )
 from discord_bot.adapters.discord.crisis_thread_gateway import DiscordCrisisThreadGateway
+from discord_bot.adapters.discord.follow_up_command_gateway import FollowUpCommandGateway
 from discord_bot.adapters.discord.membership_reader import DiscordMembershipReaderAdapter
 from discord_bot.adapters.discord.outbound_dispatcher import (
     DiscordClient,
@@ -22,6 +23,7 @@ __all__ = [
     "DiscordCrisisThreadGateway",
     "DiscordMembershipReaderAdapter",
     "DiscordOutboundDispatcher",
+    "FollowUpCommandGateway",
     "RetryingOutboundDispatcher",
     "TeacherCommandGateway",
     "PublicMentionGateway",

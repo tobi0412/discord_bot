@@ -1,0 +1,193 @@
+"""Behavior tests for the A4 follow-up agent."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, time, timedelta
+
+from discord_bot.application.agents.a4_follow_up import A4FollowUpAgent
+from discord_bot.domain.models import (
+    CrisisCase,
+    CrisisCaseId,
+    CrisisLevel,
+    DiscordChannelId,
+    DiscordRoleId,
+    FollowUpOpportunity,
+    GuildId,
+    SubjectDisplayName,
+    SubjectId,
+    SubjectRegistration,
+    UserId,
+)
+from tests.fakes.crisis_case_store import FakeCrisisCaseStore
+from tests.fakes.follow_up import FakeFollowUpOpportunitySource, FakeFollowUpStore
+from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
+
+SUBJECT = SubjectId("algebra")
+STUDENT = UserId("student-1")
+NOW = datetime(2026, 7, 8, 15, 0, tzinfo=UTC)
+
+
+def _registration(
+    *,
+    quiet_start: time = time(2, 0),
+    quiet_end: time = time(10, 0),
+) -> SubjectRegistration:
+    return SubjectRegistration(
+        subject_id=SUBJECT,
+        display_name=SubjectDisplayName("Algebra"),
+        guild_id=GuildId("guild-1"),
+        student_public_channel_id=DiscordChannelId("100"),
+        teacher_material_channel_id=DiscordChannelId("101"),
+        teacher_digest_channel_id=DiscordChannelId("102"),
+        teacher_crisis_channel_id=DiscordChannelId("103"),
+        student_role_id=DiscordRoleId("student-role"),
+        teacher_role_id=DiscordRoleId("teacher-role"),
+        assistant_role_id=DiscordRoleId("assistant-role"),
+        course_timezone="America/Argentina/Buenos_Aires",
+        quiet_hours_start=quiet_start,
+        quiet_hours_end=quiet_end,
+        digest_day=0,
+        digest_hour=14,
+    )
+
+
+def _opportunity(*, days_ago: int = 3, topic: str | None = "límites") -> FollowUpOpportunity:
+    return FollowUpOpportunity(
+        user_id=STUDENT,
+        subject_id=SUBJECT,
+        topic=topic,
+        session_closed_at=NOW - timedelta(days=days_ago),
+    )
+
+
+def _agent(
+    *,
+    opportunities: tuple[FollowUpOpportunity, ...],
+    store: FakeFollowUpStore | None = None,
+    crisis_store: FakeCrisisCaseStore | None = None,
+    now: datetime = NOW,
+) -> tuple[A4FollowUpAgent, FakeFollowUpStore, FakeOutboundDispatcher]:
+    follow_up_store = store or FakeFollowUpStore()
+    dispatcher = FakeOutboundDispatcher()
+    agent = A4FollowUpAgent(
+        opportunity_source=FakeFollowUpOpportunitySource(opportunities),
+        follow_up_store=follow_up_store,
+        crisis_case_store=crisis_store or FakeCrisisCaseStore(),
+        outbound_dispatcher=dispatcher,
+        now=lambda: now,
+    )
+    return agent, follow_up_store, dispatcher
+
+
+async def _opt_in(store: FakeFollowUpStore) -> None:
+    await store.set_follow_up(
+        user_id=STUDENT, subject_id=SUBJECT, enabled=True, dm_contactable=True
+    )
+
+
+async def test_opted_in_student_gets_one_soft_dm_with_opt_out_note() -> None:
+    agent, store, dispatcher = _agent(opportunities=(_opportunity(),))
+    await _opt_in(store)
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 1
+    assert len(dispatcher.publishes) == 1
+    publish = dispatcher.publishes[0]
+    assert publish.publish_target.discord_surface is None
+    assert publish.publish_target.channel_id is None
+    assert publish.user_id == STUDENT
+    assert "límites" in publish.body
+    assert "/seguimiento-desactivar" in publish.body
+    prefs = await store.get_preferences(user_id=STUDENT, subject_id=SUBJECT)
+    assert prefs.last_contact_at == NOW
+
+
+async def test_no_dm_without_explicit_opt_in() -> None:
+    agent, _, dispatcher = _agent(opportunities=(_opportunity(),))
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 0
+    assert dispatcher.publishes == []
+
+
+async def test_opt_out_stops_contact() -> None:
+    agent, store, dispatcher = _agent(opportunities=(_opportunity(),))
+    await _opt_in(store)
+    await store.set_follow_up(
+        user_id=STUDENT, subject_id=SUBJECT, enabled=False, dm_contactable=True
+    )
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 0
+    assert dispatcher.publishes == []
+
+
+async def test_active_crisis_case_suppresses_follow_up() -> None:
+    crisis_store = FakeCrisisCaseStore()
+    crisis_store.seed_active_case(
+        CrisisCase(
+            case_id=CrisisCaseId("case-1"),
+            user_id=STUDENT,
+            subject_id=SUBJECT,
+            crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+            opened_at=NOW - timedelta(days=1),
+        )
+    )
+    agent, store, dispatcher = _agent(opportunities=(_opportunity(),), crisis_store=crisis_store)
+    await _opt_in(store)
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 0
+    assert dispatcher.publishes == []
+
+
+async def test_recent_contact_respects_frequency_limit() -> None:
+    agent, store, dispatcher = _agent(opportunities=(_opportunity(),))
+    await _opt_in(store)
+    await store.record_contact(user_id=STUDENT, subject_id=SUBJECT, at=NOW - timedelta(days=2))
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 0
+    assert dispatcher.publishes == []
+
+
+async def test_quiet_hours_suppress_follow_up() -> None:
+    agent, store, dispatcher = _agent(
+        opportunities=(_opportunity(),),
+        now=NOW.replace(hour=3),
+    )
+    await _opt_in(store)
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 0
+    assert dispatcher.publishes == []
+
+
+async def test_sessions_outside_two_to_five_day_window_are_skipped() -> None:
+    agent, store, dispatcher = _agent(
+        opportunities=(_opportunity(days_ago=1), _opportunity(days_ago=6)),
+    )
+    await _opt_in(store)
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 0
+    assert dispatcher.publishes == []
+
+
+async def test_at_most_one_dm_per_student_per_cycle() -> None:
+    agent, store, dispatcher = _agent(
+        opportunities=(_opportunity(topic="límites"), _opportunity(topic="series")),
+    )
+    await _opt_in(store)
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 1
+    assert len(dispatcher.publishes) == 1

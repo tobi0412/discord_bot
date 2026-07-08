@@ -1,0 +1,114 @@
+"""Periodic scheduler — A4 follow-up cycles and weekly A5 digests."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from datetime import UTC, date, datetime
+from typing import Protocol
+
+from discord_bot.domain.models import (
+    AssistanceMode,
+    DiscordSurface,
+    SubjectId,
+    SubjectRegistration,
+    UserId,
+)
+from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundDispatcher,
+    OutboundDispatchRequest,
+    PublishTarget,
+)
+from discord_bot.domain.ports.subject_registry import SubjectRegistry
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TICK_INTERVAL_SECONDS = 3600.0
+
+SCHEDULER_USER = UserId("scheduler")
+
+
+class FollowUpCycleRunner(Protocol):
+    """Runs one A4 follow-up cycle for a subject registration."""
+
+    async def run_cycle(self, *, registration: SubjectRegistration) -> int:
+        """Evaluate opportunities and return how many DMs were sent."""
+
+
+class DigestBuilder(Protocol):
+    """Builds the anonymized feedback digest body for one subject."""
+
+    async def build(self, *, subject_id: SubjectId) -> str:
+        """Return the teacher-facing digest body."""
+
+
+class PeriodicAgentScheduler:
+    """Hourly tick: A4 cycles per subject plus the weekly digest publication."""
+
+    def __init__(
+        self,
+        *,
+        subject_registry: SubjectRegistry,
+        follow_up_runner: FollowUpCycleRunner | None = None,
+        digest_builder: DigestBuilder | None = None,
+        outbound_dispatcher: OutboundDispatcher,
+        now: Callable[[], datetime] | None = None,
+        tick_interval_seconds: float = DEFAULT_TICK_INTERVAL_SECONDS,
+    ) -> None:
+        self._subject_registry = subject_registry
+        self._follow_up_runner = follow_up_runner
+        self._digest_builder = digest_builder
+        self._outbound_dispatcher = outbound_dispatcher
+        self._now = now or (lambda: datetime.now(UTC))
+        self._tick_interval_seconds = tick_interval_seconds
+        self._digest_sent_on: dict[SubjectId, date] = {}
+
+    async def run_forever(self) -> None:
+        """Run ticks until cancelled; one failing subject never stops the loop."""
+        while True:
+            try:
+                await self.tick()
+            except Exception:
+                logger.exception("scheduler tick failed")
+            await asyncio.sleep(self._tick_interval_seconds)
+
+    async def tick(self) -> None:
+        """Run one scheduler pass over every registered subject."""
+        registrations = await self._subject_registry.list_subject_registrations()
+        for registration in registrations:
+            await self._run_follow_up(registration)
+            await self._maybe_publish_digest(registration)
+
+    async def _run_follow_up(self, registration: SubjectRegistration) -> None:
+        if self._follow_up_runner is None:
+            return
+        try:
+            await self._follow_up_runner.run_cycle(registration=registration)
+        except Exception:
+            logger.exception("follow-up cycle failed for subject %s", registration.subject_id)
+
+    async def _maybe_publish_digest(self, registration: SubjectRegistration) -> None:
+        if self._digest_builder is None:
+            return
+        now = self._now()
+        if now.weekday() != registration.digest_day:
+            return
+        if now.hour != registration.digest_hour:
+            return
+        if self._digest_sent_on.get(registration.subject_id) == now.date():
+            return
+        try:
+            body = await self._digest_builder.build(subject_id=registration.subject_id)
+            await self._outbound_dispatcher.dispatch(
+                OutboundDispatchRequest(
+                    body=body,
+                    assistance_mode=AssistanceMode.NORMAL,
+                    publish_target=PublishTarget.surface(DiscordSurface.TEACHER_DIGEST),
+                    subject_id=registration.subject_id,
+                    user_id=SCHEDULER_USER,
+                )
+            )
+            self._digest_sent_on[registration.subject_id] = now.date()
+        except Exception:
+            logger.exception("weekly digest failed for subject %s", registration.subject_id)
