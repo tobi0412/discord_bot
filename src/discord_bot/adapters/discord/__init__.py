@@ -15,6 +15,7 @@ from discord_bot.adapters.discord.public_mention_gateway import (
     StudentMessageGateway,
 )
 from discord_bot.adapters.discord.retrying_outbound_dispatcher import RetryingOutboundDispatcher
+from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
 
 __all__ = [
     "DiscordClient",
@@ -22,6 +23,7 @@ __all__ = [
     "DiscordMembershipReaderAdapter",
     "DiscordOutboundDispatcher",
     "RetryingOutboundDispatcher",
+    "TeacherCommandGateway",
     "PublicMentionGateway",
     "StudentMessageGateway",
     "StudentMentionDiscordClient",

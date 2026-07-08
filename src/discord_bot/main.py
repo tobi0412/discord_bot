@@ -16,6 +16,7 @@ from discord_bot.adapters.discord import (
     RetryingOutboundDispatcher,
     StudentMentionDiscordClient,
     StudentMessageGateway,
+    TeacherCommandGateway,
     public_mention_intents,
 )
 from discord_bot.adapters.llm import LiteLLMClient
@@ -41,9 +42,13 @@ from discord_bot.application.agents.a3_admin import A3AdminAgent
 from discord_bot.application.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.application.agents.specialist import SpecialistRegistry
 from discord_bot.application.pipeline.student_turn import student_turn
+from discord_bot.application.pipeline.teacher_ingest import teacher_ingest
 from discord_bot.domain.models import (
     ActiveSpecialist,
+    ConfigUpdateConfirmationRequest,
     OriginVisibility,
+    TeacherIngestRequest,
+    TeacherIngestResult,
     TurnContext,
 )
 from discord_bot.domain.ports.config_store import ConfigStore
@@ -175,6 +180,13 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
             human_referral=resolved.a3_human_referral,
         )
     }
+    teacher_command_gateway = TeacherCommandGateway(
+        subject_registry=subject_registry,
+        ingest_handler=_TeacherIngestHandler(
+            build_a6_curator(session=session, llm_client=llm_client)
+        ),
+        outbound_dispatcher=outbound_dispatcher,
+    )
 
     client.gateway = StudentMessageGateway(
         subject_router=InMemorySubjectRouter(
@@ -199,8 +211,35 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
         outbound_dispatcher=outbound_dispatcher,
         subject_choice_interpreter=a1,
         crisis_command_handler=crisis_escalation,
+        teacher_material_command_handler=teacher_command_gateway,
     )
+    client.teacher_command_gateway = teacher_command_gateway
+    client.slash_guild_ids_provider = _RegisteredGuildIdsProvider(subject_registry)
     return client
+
+
+class _TeacherIngestHandler:
+    """Adapter-local callable that invokes the teacher_ingest application pipeline."""
+
+    def __init__(self, a6: A6KnowledgeCurator) -> None:
+        self._a6 = a6
+
+    async def __call__(
+        self,
+        request: TeacherIngestRequest | ConfigUpdateConfirmationRequest,
+    ) -> TeacherIngestResult:
+        return await teacher_ingest(request=request, a6=self._a6)
+
+
+class _RegisteredGuildIdsProvider:
+    """Adapter-local callable returning registered guild ids for slash sync."""
+
+    def __init__(self, subject_registry: SubjectRegistry) -> None:
+        self._subject_registry = subject_registry
+
+    async def __call__(self) -> tuple[str, ...]:
+        registrations = await self._subject_registry.list_subject_registrations()
+        return tuple(str(registration.guild_id) for registration in registrations)
 
 
 class _StudentTurnHandler:

@@ -63,6 +63,22 @@ class CrisisThreadCommandHandler(Protocol):
         """Run one crisis-thread command scoped to its active case."""
 
 
+class TeacherMaterialCommandHandler(Protocol):
+    """Handler for the @bot incorporar text command in the material channel."""
+
+    async def handle_incorporar_material(
+        self,
+        *,
+        guild_id: str | None,
+        channel_id: str,
+        user_id: str,
+        role_ids: Sequence[str],
+        content: str,
+        source_label: str | None,
+    ) -> str:
+        """Ingest teacher material and return a short operator-facing note."""
+
+
 class SubjectChoiceInterpreter(Protocol):
     """A1-assisted interpreter for DM subject choices."""
 
@@ -134,6 +150,7 @@ class StudentMessageGateway:
         outbound_dispatcher: OutboundDispatcher | None = None,
         subject_choice_interpreter: SubjectChoiceInterpreter | None = None,
         crisis_command_handler: CrisisThreadCommandHandler | None = None,
+        teacher_material_command_handler: TeacherMaterialCommandHandler | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self._subject_router = subject_router
@@ -144,6 +161,7 @@ class StudentMessageGateway:
         self._outbound_dispatcher = outbound_dispatcher
         self._subject_choice_interpreter = subject_choice_interpreter
         self._crisis_command_handler = crisis_command_handler
+        self._teacher_material_command_handler = teacher_material_command_handler
         self._now = now or (lambda: datetime.now(UTC))
 
     async def handle_message(self, *, message: DiscordMessage, bot_user_id: str) -> bool:
@@ -182,6 +200,12 @@ class StudentMessageGateway:
             return await self._handle_crisis_thread_command(
                 message=message,
                 registration=registration,
+                bot_user_id=normalized_bot_user_id,
+            )
+
+        if channel_id == str(registration.teacher_material_channel_id):
+            return await self._handle_teacher_material_mention(
+                message=message,
                 bot_user_id=normalized_bot_user_id,
             )
 
@@ -240,6 +264,30 @@ class StudentMessageGateway:
                 body=f"@bot {stripped}",
                 requested_at=self._now(),
             )
+        )
+        return True
+
+    async def _handle_teacher_material_mention(
+        self,
+        *,
+        message: DiscordMessage,
+        bot_user_id: str,
+    ) -> bool:
+        if self._teacher_material_command_handler is None:
+            return False
+        stripped = _strip_bot_mention(message.content, bot_user_id=bot_user_id)
+        first, _, rest = stripped.partition(" ")
+        if first.lower() != "incorporar":
+            return False
+        content = rest.strip()
+        guild = message.guild
+        await self._teacher_material_command_handler.handle_incorporar_material(
+            guild_id=str(guild.id) if guild is not None else None,
+            channel_id=str(message.channel.id),
+            user_id=str(message.author.id),
+            role_ids=tuple(str(role.id) for role in message.author.roles),
+            content=content,
+            source_label=None,
         )
         return True
 

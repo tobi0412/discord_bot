@@ -1,0 +1,227 @@
+"""Unit tests for the Discord teacher command gateway and slash registration."""
+
+from __future__ import annotations
+
+from datetime import time
+
+import discord
+from discord import app_commands
+from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
+
+from discord_bot.adapters.discord.teacher_command_gateway import (
+    INVALID_FIELDS_REPLY,
+    RESULT_PUBLISHED_REPLY,
+    UNREGISTERED_GUILD_REPLY,
+    WRONG_CHANNEL_REPLY,
+    TeacherCommandGateway,
+)
+from discord_bot.adapters.discord.teacher_slash_commands import register_teacher_commands
+from discord_bot.domain.models import (
+    ConfigStoreField,
+    ConfigUpdateConfirmationRequest,
+    DiscordChannelId,
+    DiscordRoleId,
+    DiscordSurface,
+    GuildId,
+    ParticipantRole,
+    SubjectDisplayName,
+    SubjectId,
+    SubjectRegistration,
+    TeacherCommand,
+    TeacherIngestRequest,
+    TeacherIngestResult,
+    TeacherIngestUnavailable,
+)
+from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
+
+SUBJECT = SubjectId("math")
+
+
+def _registration() -> SubjectRegistration:
+    return SubjectRegistration(
+        subject_id=SUBJECT,
+        display_name=SubjectDisplayName("Math"),
+        guild_id=GuildId("guild-1"),
+        student_public_channel_id=DiscordChannelId("100"),
+        teacher_material_channel_id=DiscordChannelId("101"),
+        teacher_digest_channel_id=DiscordChannelId("102"),
+        teacher_crisis_channel_id=DiscordChannelId("103"),
+        student_role_id=DiscordRoleId("student-role"),
+        teacher_role_id=DiscordRoleId("teacher-role"),
+        assistant_role_id=DiscordRoleId("assistant-role"),
+        course_timezone="America/Argentina/Buenos_Aires",
+        quiet_hours_start=time(2, 0),
+        quiet_hours_end=time(10, 0),
+        digest_day=0,
+        digest_hour=14,
+    )
+
+
+class RecordingIngestHandler:
+    def __init__(self, *, body: str = "resultado A6") -> None:
+        self.requests: list[TeacherIngestRequest | ConfigUpdateConfirmationRequest] = []
+        self._body = body
+
+    async def __call__(
+        self,
+        request: TeacherIngestRequest | ConfigUpdateConfirmationRequest,
+    ) -> TeacherIngestResult:
+        self.requests.append(request)
+        return TeacherIngestUnavailable(body=self._body)
+
+
+def _gateway(
+    *,
+    handler: RecordingIngestHandler | None = None,
+    dispatcher: FakeOutboundDispatcher | None = None,
+) -> tuple[TeacherCommandGateway, RecordingIngestHandler, FakeOutboundDispatcher]:
+    resolved_handler = handler or RecordingIngestHandler()
+    resolved_dispatcher = dispatcher or FakeOutboundDispatcher()
+    registry = InMemorySubjectRegistry(registrations={SUBJECT: _registration()})
+    gateway = TeacherCommandGateway(
+        subject_registry=registry,
+        ingest_handler=resolved_handler,
+        outbound_dispatcher=resolved_dispatcher,
+    )
+    return gateway, resolved_handler, resolved_dispatcher
+
+
+async def test_actualizar_catedra_routes_normalized_request_and_publishes_result() -> None:
+    gateway, handler, dispatcher = _gateway()
+
+    reply = await gateway.handle_actualizar_catedra(
+        guild_id="guild-1",
+        channel_id="101",
+        user_id="teacher-7",
+        role_ids=("teacher-role",),
+        text="El parcial pasa al 20/08.",
+    )
+
+    assert reply == RESULT_PUBLISHED_REPLY
+    assert len(handler.requests) == 1
+    request = handler.requests[0]
+    assert isinstance(request, TeacherIngestRequest)
+    assert request.command is TeacherCommand.ACTUALIZAR_CATEDRA
+    assert request.subject_id == SUBJECT
+    assert request.role is ParticipantRole.TEACHER
+    assert request.surface is DiscordSurface.TEACHER_MATERIAL
+    assert len(dispatcher.publishes) == 1
+    publish = dispatcher.publishes[0]
+    assert publish.body == "resultado A6"
+    assert publish.publish_target.discord_surface is DiscordSurface.TEACHER_MATERIAL
+
+
+async def test_wrong_channel_is_rejected_before_ingest() -> None:
+    gateway, handler, dispatcher = _gateway()
+
+    reply = await gateway.handle_actualizar_catedra(
+        guild_id="guild-1",
+        channel_id="100",
+        user_id="teacher-7",
+        role_ids=("teacher-role",),
+        text="El parcial pasa al 20/08.",
+    )
+
+    assert reply == WRONG_CHANNEL_REPLY
+    assert handler.requests == []
+    assert dispatcher.publishes == []
+
+
+async def test_unregistered_guild_is_rejected() -> None:
+    gateway, handler, _ = _gateway()
+
+    reply = await gateway.handle_actualizar_catedra(
+        guild_id="guild-unknown",
+        channel_id="101",
+        user_id="teacher-7",
+        role_ids=("teacher-role",),
+        text="novedades",
+    )
+
+    assert reply == UNREGISTERED_GUILD_REPLY
+    assert handler.requests == []
+
+
+async def test_confirmar_catedra_parses_draft_and_fields() -> None:
+    gateway, handler, _ = _gateway()
+
+    reply = await gateway.handle_confirmar_catedra(
+        guild_id="guild-1",
+        channel_id="101",
+        user_id="assistant-3",
+        role_ids=("assistant-role",),
+        draft_id=" draft-9 ",
+        fields_raw="dates, active_evaluables",
+    )
+
+    assert reply == RESULT_PUBLISHED_REPLY
+    request = handler.requests[0]
+    assert isinstance(request, ConfigUpdateConfirmationRequest)
+    assert str(request.draft_id) == "draft-9"
+    assert request.fields == (
+        ConfigStoreField.DATES,
+        ConfigStoreField.ACTIVE_EVALUABLES,
+    )
+    assert request.role is ParticipantRole.ASSISTANT
+
+
+async def test_confirmar_catedra_rejects_unknown_fields_without_ingest() -> None:
+    gateway, handler, _ = _gateway()
+
+    reply = await gateway.handle_confirmar_catedra(
+        guild_id="guild-1",
+        channel_id="101",
+        user_id="teacher-7",
+        role_ids=("teacher-role",),
+        draft_id="draft-9",
+        fields_raw="dates, notas",
+    )
+
+    assert reply == INVALID_FIELDS_REPLY
+    assert handler.requests == []
+
+
+async def test_incorporar_material_builds_content_request_with_source_label() -> None:
+    gateway, handler, _ = _gateway()
+
+    await gateway.handle_incorporar_material(
+        guild_id="guild-1",
+        channel_id="101",
+        user_id="teacher-7",
+        role_ids=("teacher-role",),
+        content="Apunte de límites.",
+        source_label="apunte.md",
+    )
+
+    request = handler.requests[0]
+    assert isinstance(request, TeacherIngestRequest)
+    assert request.command is TeacherCommand.INCORPORAR_MATERIAL
+    assert request.text == "Apunte de límites."
+    assert request.source_label == "apunte.md"
+
+
+async def test_student_role_reaches_ingest_where_a6_revalidates() -> None:
+    gateway, handler, _ = _gateway()
+
+    await gateway.handle_actualizar_catedra(
+        guild_id="guild-1",
+        channel_id="101",
+        user_id="student-1",
+        role_ids=("student-role",),
+        text="quiero cambiar el parcial",
+    )
+
+    request = handler.requests[0]
+    assert isinstance(request, TeacherIngestRequest)
+    assert request.role is ParticipantRole.STUDENT
+
+
+def test_register_teacher_commands_adds_three_commands() -> None:
+    client = discord.Client(intents=discord.Intents.default())
+    tree = app_commands.CommandTree(client)
+    gateway, _, _ = _gateway()
+
+    register_teacher_commands(tree, gateway)
+
+    names = {command.name for command in tree.get_commands()}
+    assert names == {"actualizar-catedra", "confirmar-catedra", "incorporar-material"}

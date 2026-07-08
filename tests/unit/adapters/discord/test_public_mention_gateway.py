@@ -493,6 +493,98 @@ async def test_thread_outside_crisis_channel_does_not_reach_crisis_handler() -> 
     assert escalation.thread_commands == []
 
 
+class RecordingMaterialHandler:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    async def handle_incorporar_material(
+        self,
+        *,
+        guild_id: str | None,
+        channel_id: str,
+        user_id: str,
+        role_ids: object,
+        content: str,
+        source_label: str | None,
+    ) -> str:
+        self.calls.append(
+            {
+                "guild_id": guild_id,
+                "channel_id": channel_id,
+                "user_id": user_id,
+                "content": content,
+                "source_label": source_label,
+            }
+        )
+        return "ok"
+
+
+def _material_gateway(
+    *, handler: RecordingTurnHandler, material_handler: RecordingMaterialHandler
+) -> PublicMentionGateway:
+    registry = InMemorySubjectRegistry(
+        registrations={SubjectId("math"): _registration()},
+    )
+    router = InMemorySubjectRouter(
+        registry,
+        dm_candidate_resolver=NoDmCandidates(),
+    )
+    return PublicMentionGateway(
+        subject_router=router,
+        subject_registry=registry,
+        turn_handler=handler,
+        teacher_material_command_handler=material_handler,
+    )
+
+
+async def test_bot_incorporar_mention_in_material_channel_routes_to_handler() -> None:
+    handler = RecordingTurnHandler()
+    material_handler = RecordingMaterialHandler()
+    gateway = _material_gateway(handler=handler, material_handler=material_handler)
+    message = FakeMessage(
+        content="<@99> incorporar Apunte de límites con ejemplos.",
+        guild_id="guild-1",
+        channel_id="101",
+        author_id="teacher-7",
+        mention_ids=("99",),
+        role_ids=("teacher-role",),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="99")
+
+    assert handled is True
+    assert handler.calls == []
+    assert material_handler.calls == [
+        {
+            "guild_id": "guild-1",
+            "channel_id": "101",
+            "user_id": "teacher-7",
+            "content": "Apunte de límites con ejemplos.",
+            "source_label": None,
+        }
+    ]
+
+
+async def test_material_channel_mention_without_incorporar_keyword_is_ignored() -> None:
+    handler = RecordingTurnHandler()
+    material_handler = RecordingMaterialHandler()
+    gateway = _material_gateway(handler=handler, material_handler=material_handler)
+    message = FakeMessage(
+        content="<@99> hola, ¿cómo va?",
+        guild_id="guild-1",
+        channel_id="101",
+        author_id="teacher-7",
+        mention_ids=("99",),
+        role_ids=("teacher-role",),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="99")
+
+    assert handled is False
+    assert material_handler.calls == []
+    assert handler.calls == []
+
+
 def _registration() -> SubjectRegistration:
     return SubjectRegistration(
         subject_id=SubjectId("math"),

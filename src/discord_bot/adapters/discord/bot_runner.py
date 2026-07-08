@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import cast
 
 import discord
+from discord import app_commands
 
 from discord_bot.adapters.discord.public_mention_gateway import DiscordMessage, PublicMentionGateway
+from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
+from discord_bot.adapters.discord.teacher_slash_commands import register_teacher_commands
 
 LOGGER = logging.getLogger(__name__)
+
+GuildIdsProvider = Callable[[], Awaitable[tuple[str, ...]]]
 
 
 class StudentMentionDiscordClient(discord.Client):
@@ -20,9 +26,14 @@ class StudentMentionDiscordClient(discord.Client):
         *,
         intents: discord.Intents,
         gateway: PublicMentionGateway | None = None,
+        teacher_command_gateway: TeacherCommandGateway | None = None,
+        slash_guild_ids_provider: GuildIdsProvider | None = None,
     ) -> None:
         super().__init__(intents=intents)
         self.gateway = gateway
+        self.teacher_command_gateway = teacher_command_gateway
+        self.slash_guild_ids_provider = slash_guild_ids_provider
+        self.tree = app_commands.CommandTree(self)
         # Scaffolding for the outbound edit-target path (issue #33). No producer
         # populates this yet: a future slash/component gateway must register
         # interactions here (e.g. from `on_interaction`). Until then edit-target
@@ -32,6 +43,26 @@ class StudentMentionDiscordClient(discord.Client):
     def get_interaction(self, interaction_id: int) -> discord.Interaction | None:
         """Return a cached interaction for outbound edit delivery."""
         return self._interaction_cache.get(interaction_id)
+
+    async def setup_hook(self) -> None:
+        """Register and sync teacher slash commands per registered guild."""
+        if self.teacher_command_gateway is None:
+            return
+        register_teacher_commands(self.tree, self.teacher_command_gateway)
+        if self.slash_guild_ids_provider is None:
+            return
+        try:
+            guild_ids = await self.slash_guild_ids_provider()
+        except Exception:
+            LOGGER.exception("failed to load registered guilds for slash sync")
+            return
+        for guild_id in guild_ids:
+            guild = discord.Object(id=int(guild_id))
+            self.tree.copy_global_to(guild=guild)
+            try:
+                await self.tree.sync(guild=guild)
+            except discord.HTTPException:
+                LOGGER.exception("slash command sync failed for guild %s", guild_id)
 
     async def on_message(self, message: discord.Message) -> None:
         """Handle one Discord message event."""
