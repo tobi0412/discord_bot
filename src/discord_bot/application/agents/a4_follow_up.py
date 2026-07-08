@@ -16,6 +16,11 @@ from discord_bot.domain.ports.follow_up_opportunity_source import (
     FollowUpOpportunitySource,
 )
 from discord_bot.domain.ports.follow_up_store import FollowUpStore
+from discord_bot.domain.ports.llm_client import (
+    LLMClient,
+    LlmCompletionRequest,
+    LlmCompletionUnavailable,
+)
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatchDelivered,
     OutboundDispatcher,
@@ -26,6 +31,15 @@ from discord_bot.domain.ports.outbound_dispatcher import (
 MIN_DAYS_AFTER_SESSION = 2
 MAX_DAYS_AFTER_SESSION = 5
 DEFAULT_CONTACT_INTERVAL = timedelta(days=7)
+MAX_DRAFT_CHARS = 600
+
+_DRAFT_SYSTEM = (
+    "Redactá un único mensaje directo corto y cálido (máximo 3 oraciones, en "
+    "español rioplatense) para retomar con un estudiante el tema que consultó "
+    "hace unos días. Tono de invitación sin presión; nada de vigilancia, "
+    "calificaciones ni anuncios oficiales. Respondé solo con el texto del "
+    "mensaje, sin saludos de cierre ni instrucciones de opt-out."
+)
 
 OPT_OUT_NOTE = (
     "Si preferís que no te escriba más, usá /seguimiento-desactivar en el servidor de la materia."
@@ -42,6 +56,7 @@ class A4FollowUpAgent:
         follow_up_store: FollowUpStore,
         crisis_case_store: CrisisCaseStore,
         outbound_dispatcher: OutboundDispatcher,
+        llm_client: LLMClient | None = None,
         now: Callable[[], datetime] | None = None,
         contact_interval: timedelta = DEFAULT_CONTACT_INTERVAL,
     ) -> None:
@@ -49,6 +64,7 @@ class A4FollowUpAgent:
         self._follow_up_store = follow_up_store
         self._crisis_case_store = crisis_case_store
         self._outbound_dispatcher = outbound_dispatcher
+        self._llm_client = llm_client
         self._now = now or (lambda: datetime.now(UTC))
         self._contact_interval = contact_interval
 
@@ -68,10 +84,8 @@ class A4FollowUpAgent:
         )
         sent = 0
         contacted: set[UserId] = set()
-        for opportunity in opportunities:
+        for opportunity in _select_relevant(opportunities, now=now):
             if opportunity.user_id in contacted:
-                continue
-            if not _in_window(opportunity=opportunity, now=now):
                 continue
             if not await self._eligible(opportunity=opportunity, now=now):
                 continue
@@ -113,7 +127,7 @@ class A4FollowUpAgent:
     async def _send_follow_up(self, *, opportunity: FollowUpOpportunity) -> bool:
         result = await self._outbound_dispatcher.dispatch(
             OutboundDispatchRequest(
-                body=_follow_up_body(opportunity),
+                body=await self._draft_body(opportunity),
                 assistance_mode=AssistanceMode.NORMAL,
                 publish_target=PublishTarget.dm(),
                 subject_id=opportunity.subject_id,
@@ -121,6 +135,40 @@ class A4FollowUpAgent:
             )
         )
         return isinstance(result, OutboundDispatchDelivered)
+
+    async def _draft_body(self, opportunity: FollowUpOpportunity) -> str:
+        if self._llm_client is None:
+            return _follow_up_body(opportunity)
+        topic = opportunity.topic or "lo que estuviste trabajando"
+        completion = await self._llm_client.complete(
+            LlmCompletionRequest(prompt=f"Tema consultado: {topic}", system=_DRAFT_SYSTEM)
+        )
+        if isinstance(completion, LlmCompletionUnavailable):
+            return _follow_up_body(opportunity)
+        draft = completion.content.strip()
+        if not draft or len(draft) > MAX_DRAFT_CHARS:
+            return _follow_up_body(opportunity)
+        return f"{draft}\n{OPT_OUT_NOTE}"
+
+
+def _select_relevant(
+    opportunities: tuple[FollowUpOpportunity, ...],
+    *,
+    now: datetime,
+) -> tuple[FollowUpOpportunity, ...]:
+    """Keep one in-window opportunity per student: most recent, topic first."""
+    best: dict[UserId, FollowUpOpportunity] = {}
+    for opportunity in opportunities:
+        if not _in_window(opportunity=opportunity, now=now):
+            continue
+        current = best.get(opportunity.user_id)
+        if current is None or _relevance_key(opportunity) > _relevance_key(current):
+            best[opportunity.user_id] = opportunity
+    return tuple(best.values())
+
+
+def _relevance_key(opportunity: FollowUpOpportunity) -> tuple[bool, datetime]:
+    return (opportunity.topic is not None, opportunity.session_closed_at)
 
 
 def _in_window(*, opportunity: FollowUpOpportunity, now: datetime) -> bool:

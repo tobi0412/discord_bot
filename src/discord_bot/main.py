@@ -219,6 +219,7 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
         follow_up_store=follow_up_store,
         crisis_case_store=crisis_case_store,
         outbound_dispatcher=outbound_dispatcher,
+        llm_client=llm_client,
     )
     scheduler = PeriodicAgentScheduler(
         subject_registry=subject_registry,

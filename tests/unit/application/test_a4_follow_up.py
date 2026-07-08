@@ -191,3 +191,89 @@ async def test_at_most_one_dm_per_student_per_cycle() -> None:
 
     assert sent == 1
     assert len(dispatcher.publishes) == 1
+
+
+async def test_most_recent_topic_bearing_opportunity_is_selected() -> None:
+    agent, store, dispatcher = _agent(
+        opportunities=(
+            _opportunity(days_ago=4, topic="límites"),
+            _opportunity(days_ago=2, topic=None),
+            _opportunity(days_ago=3, topic="series"),
+        ),
+    )
+    await _opt_in(store)
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 1
+    assert "series" in dispatcher.publishes[0].body
+
+
+async def test_llm_drafted_body_is_used_with_opt_out_note_appended() -> None:
+    from tests.fakes.llm_client import FakeLLMClient
+
+    store = FakeFollowUpStore()
+    dispatcher = FakeOutboundDispatcher()
+    agent = A4FollowUpAgent(
+        opportunity_source=FakeFollowUpOpportunitySource((_opportunity(),)),
+        follow_up_store=store,
+        crisis_case_store=FakeCrisisCaseStore(),
+        outbound_dispatcher=dispatcher,
+        llm_client=FakeLLMClient(
+            default_response="¿Cómo venís con límites? Si querés repasamos algo puntual."
+        ),
+        now=lambda: NOW,
+    )
+    await _opt_in(store)
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 1
+    body = dispatcher.publishes[0].body
+    assert body.startswith("¿Cómo venís con límites?")
+    assert "/seguimiento-desactivar" in body
+
+
+async def test_llm_outage_falls_back_to_template() -> None:
+    from tests.fakes.llm_client import FakeLLMClient
+
+    store = FakeFollowUpStore()
+    dispatcher = FakeOutboundDispatcher()
+    agent = A4FollowUpAgent(
+        opportunity_source=FakeFollowUpOpportunitySource((_opportunity(),)),
+        follow_up_store=store,
+        crisis_case_store=FakeCrisisCaseStore(),
+        outbound_dispatcher=dispatcher,
+        llm_client=FakeLLMClient(unavailable=True),
+        now=lambda: NOW,
+    )
+    await _opt_in(store)
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 1
+    body = dispatcher.publishes[0].body
+    assert "límites" in body
+    assert "/seguimiento-desactivar" in body
+
+
+async def test_overlong_llm_draft_falls_back_to_template() -> None:
+    from tests.fakes.llm_client import FakeLLMClient
+
+    store = FakeFollowUpStore()
+    dispatcher = FakeOutboundDispatcher()
+    agent = A4FollowUpAgent(
+        opportunity_source=FakeFollowUpOpportunitySource((_opportunity(),)),
+        follow_up_store=store,
+        crisis_case_store=FakeCrisisCaseStore(),
+        outbound_dispatcher=dispatcher,
+        llm_client=FakeLLMClient(default_response="x" * 1000),
+        now=lambda: NOW,
+    )
+    await _opt_in(store)
+
+    await agent.run_cycle(registration=_registration())
+
+    body = dispatcher.publishes[0].body
+    assert "Hace unos días estuviste consultando" in body
+    assert "/seguimiento-desactivar" in body
