@@ -39,6 +39,10 @@ from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouter
 
 DM_DISAMBIGUATION_TTL = timedelta(minutes=30)
 
+WRONG_SURFACE_REPLY = (
+    "Este bot atiende consultas de la materia solo en el canal configurado por la cátedra."
+)
+
 
 class PublicMentionTurnHandler(Protocol):
     """Callable that runs the application turn from a Discord inbound event."""
@@ -210,7 +214,11 @@ class StudentMessageGateway:
             )
 
         if channel_id != str(registration.student_public_channel_id):
-            return False
+            return await self._handle_wrong_surface_mention(
+                registration=registration,
+                channel_id=channel_id,
+                user_id=UserId(str(message.author.id)),
+            )
 
         sanitized_message = _strip_bot_mention(
             message.content,
@@ -263,6 +271,32 @@ class StudentMessageGateway:
                 requester_user_id=UserId(str(message.author.id)),
                 body=f"@bot {stripped}",
                 requested_at=self._now(),
+            )
+        )
+        return True
+
+    async def _handle_wrong_surface_mention(
+        self,
+        *,
+        registration: SubjectRegistration,
+        channel_id: str,
+        user_id: UserId,
+    ) -> bool:
+        teacher_surfaces = {
+            str(registration.teacher_digest_channel_id),
+            str(registration.teacher_crisis_channel_id),
+        }
+        if channel_id in teacher_surfaces:
+            return False
+        if self._outbound_dispatcher is None:
+            return False
+        await self._outbound_dispatcher.dispatch(
+            OutboundDispatchRequest(
+                body=WRONG_SURFACE_REPLY,
+                assistance_mode=AssistanceMode.NORMAL,
+                publish_target=PublishTarget.channel(channel_id),
+                subject_id=registration.subject_id,
+                user_id=user_id,
             )
         )
         return True

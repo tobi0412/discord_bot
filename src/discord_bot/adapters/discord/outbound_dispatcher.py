@@ -118,6 +118,8 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
                         forbidden_reason=_forbidden_reason_for_target(request),
                     )
 
+            if request.publish_target.channel_id is not None:
+                return await self._dispatch_channel(request)
             if request.publish_target.discord_surface is None:
                 return await self._dispatch_dm(request)
             if request.subject_id is None:
@@ -131,6 +133,31 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
             return OutboundDispatchFailed(reason="discord_http_error"), 0
         except Exception:
             return OutboundDispatchFailed(reason="discord_unexpected_error"), 0
+
+    async def _dispatch_channel(
+        self,
+        request: OutboundDispatchRequest,
+    ) -> tuple[OutboundDispatchResult, int]:
+        snowflake = _parse_snowflake(request.publish_target.channel_id or "")
+        if snowflake is None:
+            return OutboundDispatchFailed(reason="invalid_discord_id"), 0
+
+        channel = self._client.get_channel(snowflake)
+        if channel is None:
+            try:
+                channel = await self._client.fetch_channel(snowflake)
+            except discord.NotFound:
+                return OutboundDispatchFailed(reason="channel_not_found"), 0
+        messageable = _as_messageable(channel)
+        if messageable is None:
+            return OutboundDispatchFailed(reason="channel_not_sendable"), 0
+
+        return await self._deliver_with_retry(
+            messageable,
+            request,
+            channel_id=snowflake,
+            forbidden_reason="discord_permission_denied",
+        )
 
     async def _dispatch_surface(
         self,

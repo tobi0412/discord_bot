@@ -12,7 +12,10 @@ from tests.fakes.memory_store import FakeMemoryStore
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 from tests.fakes.subject_registry import make_subject_registration
 
-from discord_bot.adapters.discord.public_mention_gateway import PublicMentionGateway
+from discord_bot.adapters.discord.public_mention_gateway import (
+    WRONG_SURFACE_REPLY,
+    PublicMentionGateway,
+)
 from discord_bot.application.agents.a1_coordinator import A1Coordinator
 from discord_bot.domain.models import (
     DiscordChannelId,
@@ -583,6 +586,88 @@ async def test_material_channel_mention_without_incorporar_keyword_is_ignored() 
     assert handled is False
     assert material_handler.calls == []
     assert handler.calls == []
+
+
+def _surface_gateway(
+    *, handler: RecordingTurnHandler
+) -> tuple[PublicMentionGateway, FakeOutboundDispatcher]:
+    registry = InMemorySubjectRegistry(
+        registrations={SubjectId("math"): _registration()},
+    )
+    router = InMemorySubjectRouter(
+        registry,
+        dm_candidate_resolver=NoDmCandidates(),
+    )
+    dispatcher = FakeOutboundDispatcher()
+    gateway = PublicMentionGateway(
+        subject_router=router,
+        subject_registry=registry,
+        turn_handler=handler,
+        outbound_dispatcher=dispatcher,
+    )
+    return gateway, dispatcher
+
+
+async def test_wrong_channel_mention_gets_controlled_reply_without_student_turn() -> None:
+    handler = RecordingTurnHandler()
+    gateway, dispatcher = _surface_gateway(handler=handler)
+    message = FakeMessage(
+        content="<@99> ¿cuándo es el parcial?",
+        guild_id="guild-1",
+        channel_id="999",
+        author_id="42",
+        mention_ids=("99",),
+        role_ids=("student-role",),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="99")
+
+    assert handled is True
+    assert handler.calls == []
+    assert len(dispatcher.publishes) == 1
+    publish = dispatcher.publishes[0]
+    assert publish.body == WRONG_SURFACE_REPLY
+    assert publish.publish_target.channel_id == "999"
+    assert publish.publish_target.discord_surface is None
+
+
+async def test_teacher_digest_and_crisis_channel_mentions_stay_silent() -> None:
+    handler = RecordingTurnHandler()
+    gateway, dispatcher = _surface_gateway(handler=handler)
+    for channel_id in ("102", "103"):
+        message = FakeMessage(
+            content="<@99> hola",
+            guild_id="guild-1",
+            channel_id=channel_id,
+            author_id="42",
+            mention_ids=("99",),
+            role_ids=("teacher-role",),
+        )
+
+        handled = await gateway.handle_message(message=message, bot_user_id="99")
+
+        assert handled is False
+
+    assert dispatcher.publishes == []
+    assert handler.calls == []
+
+
+async def test_unregistered_guild_mention_stays_silent_with_dispatcher() -> None:
+    handler = RecordingTurnHandler()
+    gateway, dispatcher = _surface_gateway(handler=handler)
+    message = FakeMessage(
+        content="<@99> hola",
+        guild_id="guild-desconocido",
+        channel_id="999",
+        author_id="42",
+        mention_ids=("99",),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="99")
+
+    assert handled is False
+    assert dispatcher.publishes == []
 
 
 def _registration() -> SubjectRegistration:

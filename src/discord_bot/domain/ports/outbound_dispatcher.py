@@ -15,9 +15,15 @@ from discord_bot.domain.models import (
 
 @dataclass(frozen=True, slots=True)
 class PublishTarget:
-    """Where an approved fragment would be written — a guild surface or DM."""
+    """Where an approved fragment would be written — a surface, DM, or channel.
+
+    ``channel_id`` targets one explicit channel for controlled gateway replies
+    (e.g. wrong-surface guidance); registered surfaces remain the default for
+    all specialist and teacher publishes.
+    """
 
     discord_surface: DiscordSurface | None
+    channel_id: str | None = None
 
     @staticmethod
     def dm() -> PublishTarget:
@@ -26,6 +32,10 @@ class PublishTarget:
     @staticmethod
     def surface(value: DiscordSurface) -> PublishTarget:
         return PublishTarget(discord_surface=value)
+
+    @staticmethod
+    def channel(channel_id: str) -> PublishTarget:
+        return PublishTarget(discord_surface=None, channel_id=channel_id)
 
 
 @dataclass(frozen=True, slots=True)
