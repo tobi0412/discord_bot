@@ -38,6 +38,7 @@ from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
     SqlAlchemySubjectRegistry,
 )
 from discord_bot.application.agents.a1_coordinator import A1Coordinator
+from discord_bot.application.agents.a2_tutor import A2TutorAgent
 from discord_bot.application.agents.a3_admin import A3AdminAgent
 from discord_bot.application.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.application.agents.specialist import SpecialistRegistry
@@ -174,11 +175,15 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
         dm_history_reader=crisis_thread_gateway,
     )
     specialists: SpecialistRegistry = {
+        ActiveSpecialist.TUTOR: A2TutorAgent(
+            kb_store=SqlAlchemyKbStore(session),
+            llm_client=llm_client,
+        ),
         ActiveSpecialist.ADMIN: A3AdminAgent(
             config_store=config_store,
             llm_client=llm_client,
             human_referral=resolved.a3_human_referral,
-        )
+        ),
     }
     teacher_command_gateway = TeacherCommandGateway(
         subject_registry=subject_registry,

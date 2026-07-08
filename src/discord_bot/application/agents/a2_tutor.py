@@ -1,0 +1,131 @@
+"""A2 tutor agent — pedagogical answers grounded in KB Store."""
+
+from __future__ import annotations
+
+import json
+
+from discord_bot.domain.models import KbMaterial, SpecialistReply, SubjectId
+from discord_bot.domain.ports.kb_store import KbStore
+from discord_bot.domain.ports.llm_client import (
+    LLMClient,
+    LlmCompletionRequest,
+    LlmCompletionUnavailable,
+)
+
+DEFAULT_MAX_MATERIALS = 5
+DEFAULT_MAX_CHARS_PER_MATERIAL = 1500
+
+NO_MATERIAL_BODY = (
+    "Todavía no tengo material de la cátedra cargado para esta materia, así que "
+    "no puedo responder con fuentes oficiales. Consultá los apuntes de la cátedra "
+    "o pedile a tu docente que incorpore el material."
+)
+
+UNAVAILABLE_BODY = (
+    "No puedo preparar una explicación en este momento. Volvé a intentarlo en unos minutos."
+)
+
+_TUTOR_SYSTEM = (
+    "Sos el tutor pedagógico de una materia universitaria. Respondé SOLO con la "
+    "información de los extractos de la base de conocimiento provistos; no "
+    "inventes fuentes ni contenido de la cátedra. Explicá conceptos, interpretá "
+    "consignas sin oficializarlas, orientá sobre código y generá quizzes o "
+    "checklists formativos. Nunca des una solución completa lista para entregar, "
+    "nunca corrijas oficialmente ni asignes notas. "
+    'Respondé JSON: {"handoff": bool, "body": str, "used": [int]}. '
+    "handoff=true si el mensaje es administrativo (fechas, reglas, modalidad), "
+    "feedback de la cursada, fuera del alcance de la materia o una situación de "
+    "riesgo personal; en ese caso body vacío. used lista los números de extracto "
+    "que usaste."
+)
+
+
+class A2TutorAgent:
+    """Pedagogical specialist grounded in the subject's KB materials."""
+
+    def __init__(
+        self,
+        *,
+        kb_store: KbStore,
+        llm_client: LLMClient,
+        max_materials: int = DEFAULT_MAX_MATERIALS,
+        max_chars_per_material: int = DEFAULT_MAX_CHARS_PER_MATERIAL,
+    ) -> None:
+        self._kb_store = kb_store
+        self._llm_client = llm_client
+        self._max_materials = max_materials
+        self._max_chars_per_material = max_chars_per_material
+
+    async def handle(self, *, subject_id: SubjectId, message: str) -> SpecialistReply:
+        materials = await self._kb_store.list_materials(subject_id=subject_id)
+        selected = materials[: self._max_materials]
+        if not selected:
+            return SpecialistReply(body=NO_MATERIAL_BODY, handoff_required=False)
+
+        completion = await self._llm_client.complete(
+            LlmCompletionRequest(
+                prompt=self._build_prompt(message=message, materials=selected),
+                system=_TUTOR_SYSTEM,
+            )
+        )
+        if isinstance(completion, LlmCompletionUnavailable):
+            return SpecialistReply(body=UNAVAILABLE_BODY, handoff_required=False)
+
+        handoff, body, used = _parse_completion(completion.content)
+        if handoff:
+            return SpecialistReply(body="", handoff_required=True)
+        if not body.strip():
+            return SpecialistReply(body=UNAVAILABLE_BODY, handoff_required=False)
+        cited = _cited_materials(selected, used)
+        return SpecialistReply(
+            body=f"{body.strip()}\n\n{_citation_line(cited)}",
+            handoff_required=False,
+        )
+
+    def _build_prompt(self, *, message: str, materials: tuple[KbMaterial, ...]) -> str:
+        sections = []
+        for index, material in enumerate(materials, start=1):
+            excerpt = material.content_text[: self._max_chars_per_material]
+            sections.append(f"[{index}] ({_material_label(material)})\n{excerpt}")
+        joined = "\n\n".join(sections)
+        return (
+            f"Extractos de la base de conocimiento:\n{joined}\n\nMensaje del estudiante:\n{message}"
+        )
+
+
+def _parse_completion(content: str) -> tuple[bool, str, tuple[int, ...] | None]:
+    try:
+        payload = json.loads(content)
+    except json.JSONDecodeError:
+        return (False, content, None)
+    if not isinstance(payload, dict):
+        return (False, content, None)
+    handoff = payload.get("handoff") is True
+    body = payload.get("body")
+    used_raw = payload.get("used")
+    used: tuple[int, ...] | None = None
+    if isinstance(used_raw, list) and all(isinstance(item, int) for item in used_raw):
+        used = tuple(used_raw)
+    return (handoff, body if isinstance(body, str) else "", used)
+
+
+def _cited_materials(
+    materials: tuple[KbMaterial, ...],
+    used: tuple[int, ...] | None,
+) -> tuple[KbMaterial, ...]:
+    if used:
+        cited = tuple(materials[index - 1] for index in used if 1 <= index <= len(materials))
+        if cited:
+            return cited
+    return materials
+
+
+def _material_label(material: KbMaterial) -> str:
+    return material.source_label or f"material {material.material_id}"
+
+
+def _citation_line(materials: tuple[KbMaterial, ...]) -> str:
+    cited = ", ".join(
+        f"{_material_label(material)} (versión {material.source_version})" for material in materials
+    )
+    return f"Fuente: KB Store / {cited}"
