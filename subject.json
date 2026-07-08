@@ -1,0 +1,17 @@
+{
+  "subject_id": "algebra",
+  "display_name": "Algebra",
+  "guild_id": "1524199990564487310",
+  "student_public_channel_id": "1524212151856795698",
+  "teacher_material_channel_id": "1524212334556479699",
+  "teacher_digest_channel_id": "1524218252824416391",
+  "teacher_crisis_channel_id": "1524212411060719627",
+  "student_role_id": "1524211439462645781",
+  "teacher_role_id": "1524211278061502614",
+  "assistant_role_id": "1524211610837717137",
+  "course_timezone": "America/Argentina/Buenos_Aires",
+  "quiet_hours_start": "02:00",
+  "quiet_hours_end": "10:00",
+  "digest_day": 0,
+  "digest_hour": 14
+}

@@ -1,6 +1,13 @@
 """Ports (interfaces) that application depends on; implemented in adapters or infrastructure."""
 
 from discord_bot.domain.ports.config_store import ConfigStore
+from discord_bot.domain.ports.config_store_writer import (
+    ConfigStoreFieldPublished,
+    ConfigStoreWriter,
+    ConfigStoreWriteResult,
+    ConfigStoreWriteUnavailable,
+)
+from discord_bot.domain.ports.config_update_draft_store import ConfigUpdateDraftStore
 from discord_bot.domain.ports.discord_membership import DiscordMembershipReader
 from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationStore
 from discord_bot.domain.ports.dm_subject_candidate_resolver import DmSubjectCandidateResolver
@@ -44,6 +51,11 @@ from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouter
 __all__ = [
     "BlockedReason",
     "ConfigStore",
+    "ConfigStoreFieldPublished",
+    "ConfigStoreWriteResult",
+    "ConfigStoreWriteUnavailable",
+    "ConfigStoreWriter",
+    "ConfigUpdateDraftStore",
     "DiscordMembershipReader",
     "DmDisambiguationStore",
     "DmSubjectCandidateResolver",

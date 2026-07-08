@@ -19,6 +19,12 @@ from discord_bot.adapters.discord import (
 )
 from discord_bot.adapters.llm import LiteLLMClient
 from discord_bot.adapters.persistence.sqlalchemy_config_store import SqlAlchemyConfigStore
+from discord_bot.adapters.persistence.sqlalchemy_config_store_writer import (
+    SqlAlchemyConfigStoreWriter,
+)
+from discord_bot.adapters.persistence.sqlalchemy_config_update_draft_store import (
+    SqlAlchemyConfigUpdateDraftStore,
+)
 from discord_bot.adapters.persistence.sqlalchemy_dm_disambiguation_store import (
     SqlAlchemyDmDisambiguationStore,
 )
@@ -27,6 +33,7 @@ from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
 )
 from discord_bot.application.agents.a1_coordinator import A1Coordinator
 from discord_bot.application.agents.a3_admin import A3AdminAgent
+from discord_bot.application.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.application.agents.specialist import SpecialistRegistry
 from discord_bot.application.pipeline.student_turn import student_turn
 from discord_bot.domain.models import (
@@ -105,6 +112,20 @@ def build_memory_store(
 def build_output_policy(*, config_store: ConfigStore) -> OutputPolicy:
     """Construct the runtime OutputPolicy."""
     return ConfigStoreOutputPolicy(config_store)
+
+
+def build_a6_curator(*, session: Session, llm_client: LLMClient) -> A6KnowledgeCurator:
+    """Construct the A6 curator over the SQL config stores.
+
+    The teacher-facing Discord command surface registers against this curator
+    (slash command gateway tracked separately); composition stays here.
+    """
+    return A6KnowledgeCurator(
+        config_store=SqlAlchemyConfigStore(session),
+        config_store_writer=SqlAlchemyConfigStoreWriter(session),
+        draft_store=SqlAlchemyConfigUpdateDraftStore(session),
+        llm_client=llm_client,
+    )
 
 
 def build_live_discord_client(settings: AppSettings | None = None) -> StudentMentionDiscordClient:

@@ -51,3 +51,40 @@ class DmDisambiguationPendingRow(Base):
     original_message: Mapped[str] = mapped_column()
     candidate_subject_ids: Mapped[str] = mapped_column()
     expires_at: Mapped[str] = mapped_column()
+
+
+class ConfigStoreFieldHistoryRow(Base):
+    """Audit history row for one confirmed Config Store field publication."""
+
+    __tablename__ = "config_store_field_history"
+
+    subject_id: Mapped[str] = mapped_column(primary_key=True)
+    field_key: Mapped[str] = mapped_column(primary_key=True)
+    source_version: Mapped[str] = mapped_column(primary_key=True)
+    value_text: Mapped[str] = mapped_column()
+    published_at: Mapped[str] = mapped_column()
+
+
+class ConfigUpdateDraftRow(Base):
+    """Pending /actualizar-catedra draft awaiting teacher confirmation."""
+
+    __tablename__ = "config_update_drafts"
+
+    draft_id: Mapped[str] = mapped_column(primary_key=True)
+    subject_id: Mapped[str] = mapped_column()
+    created_by: Mapped[str] = mapped_column()
+    created_at: Mapped[str] = mapped_column()
+    expires_at: Mapped[str] = mapped_column()
+
+
+class ConfigUpdateDraftFieldRow(Base):
+    """One candidate field inside a pending config update draft."""
+
+    __tablename__ = "config_update_draft_fields"
+
+    draft_id: Mapped[str] = mapped_column(primary_key=True)
+    field_key: Mapped[str] = mapped_column(primary_key=True)
+    proposed_value_text: Mapped[str] = mapped_column()
+    source_fragment: Mapped[str] = mapped_column()
+    observed_source_version: Mapped[str | None] = mapped_column(nullable=True)
+    confirmed: Mapped[bool] = mapped_column(default=False)

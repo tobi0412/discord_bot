@@ -393,6 +393,150 @@ class SpecialistReply:
     requested_assistance_mode: AssistanceMode | None = None
 
 
+ConfigUpdateDraftId = NewType("ConfigUpdateDraftId", str)
+
+
+class TeacherCommand(StrEnum):
+    ACTUALIZAR_CATEDRA = "actualizar_catedra"
+
+
+@dataclass(frozen=True, slots=True)
+class TeacherIngestRequest:
+    """Normalized teacher update input; Discord routing already resolved context."""
+
+    subject_id: SubjectId
+    user_id: UserId
+    role: ParticipantRole
+    surface: DiscordSurface
+    command: TeacherCommand
+    text: str
+    source_label: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigUpdateDraftField:
+    """One candidate Config Store field extracted into a pending draft."""
+
+    field: ConfigStoreField
+    proposed_value: ConfigStoreFieldValue
+    source_fragment: str
+    observed_source_version: SourceVersion | None
+    confirmed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigUpdateDraft:
+    """Pending A6 proposal awaiting field-by-field teacher confirmation."""
+
+    draft_id: ConfigUpdateDraftId
+    subject_id: SubjectId
+    created_by: UserId
+    created_at: datetime
+    expires_at: datetime
+    fields: tuple[ConfigUpdateDraftField, ...]
+
+    def field_for(self, field: ConfigStoreField) -> ConfigUpdateDraftField | None:
+        for candidate in self.fields:
+            if candidate.field is field:
+                return candidate
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigUpdateConfirmationRequest:
+    """Teacher decision naming a draft and the selected fields to publish."""
+
+    subject_id: SubjectId
+    user_id: UserId
+    role: ParticipantRole
+    surface: DiscordSurface
+    draft_id: ConfigUpdateDraftId
+    fields: tuple[ConfigStoreField, ...]
+
+
+class TeacherIngestRejectionReason(StrEnum):
+    UNAUTHORIZED_ROLE = "unauthorized_role"
+    WRONG_SURFACE = "wrong_surface"
+    UNSUPPORTED_COMMAND = "unsupported_command"
+
+
+@dataclass(frozen=True, slots=True)
+class TeacherIngestRejected:
+    """Request failed authorization or command validation; nothing was written."""
+
+    reason: TeacherIngestRejectionReason
+    body: str
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigUpdateFieldProposal:
+    """Teacher-facing review data for one drafted field."""
+
+    field: ConfigStoreField
+    proposed_value: ConfigStoreFieldValue
+    source_fragment: str
+    current_value: ConfigStoreFieldValue | None
+    conflicts_with_current: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigUpdateDraftCreated:
+    """Draft persisted; fields await teacher confirmation."""
+
+    draft: ConfigUpdateDraft
+    proposals: tuple[ConfigUpdateFieldProposal, ...]
+    body: str
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigUpdateNoConfirmableFields:
+    """Extraction produced no field with a clear source fragment; no draft stored."""
+
+    body: str
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigUpdatePublishedField:
+    """One confirmed field published to Config Store with its new version."""
+
+    field: ConfigStoreField
+    source_version: SourceVersion
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigUpdateConfirmed:
+    """Confirmation processed; stale or unknown fields were not published."""
+
+    published: tuple[ConfigUpdatePublishedField, ...]
+    stale: tuple[ConfigStoreField, ...]
+    not_confirmable: tuple[ConfigStoreField, ...]
+    body: str
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigUpdateDraftNotFound:
+    """Named draft is unknown, expired, or belongs to another subject."""
+
+    body: str
+
+
+@dataclass(frozen=True, slots=True)
+class TeacherIngestUnavailable:
+    """The ingest path could not run; no unconfirmed truth was published."""
+
+    body: str
+
+
+TeacherIngestResult = (
+    TeacherIngestRejected
+    | ConfigUpdateDraftCreated
+    | ConfigUpdateNoConfirmableFields
+    | ConfigUpdateConfirmed
+    | ConfigUpdateDraftNotFound
+    | TeacherIngestUnavailable
+)
+
+
 @dataclass(frozen=True, slots=True)
 class Resolved:
     """DM or in-guild routing resolved to exactly one subject."""
