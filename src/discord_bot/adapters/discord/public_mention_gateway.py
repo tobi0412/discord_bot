@@ -11,6 +11,9 @@ from typing import Protocol
 from discord_bot.domain.models import (
     AssistanceMode,
     ChannelMetadata,
+    CrisisThreadCommandRequest,
+    CrisisThreadCommandResult,
+    CrisisThreadRef,
     DiscordSurface,
     DmDisambiguationPending,
     GuildId,
@@ -48,6 +51,16 @@ class PublicMentionTurnHandler(Protocol):
         content_origin_visibility: OriginVisibility,
     ) -> object:
         """Run the student turn for one accepted public mention."""
+
+
+class CrisisThreadCommandHandler(Protocol):
+    """Handler for restricted teacher crisis-thread text commands."""
+
+    async def handle_thread_text_command(
+        self,
+        request: CrisisThreadCommandRequest,
+    ) -> CrisisThreadCommandResult:
+        """Run one crisis-thread command scoped to its active case."""
 
 
 class SubjectChoiceInterpreter(Protocol):
@@ -120,6 +133,7 @@ class StudentMessageGateway:
         memory_store: MemoryStore | None = None,
         outbound_dispatcher: OutboundDispatcher | None = None,
         subject_choice_interpreter: SubjectChoiceInterpreter | None = None,
+        crisis_command_handler: CrisisThreadCommandHandler | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self._subject_router = subject_router
@@ -129,6 +143,7 @@ class StudentMessageGateway:
         self._memory_store = memory_store
         self._outbound_dispatcher = outbound_dispatcher
         self._subject_choice_interpreter = subject_choice_interpreter
+        self._crisis_command_handler = crisis_command_handler
         self._now = now or (lambda: datetime.now(UTC))
 
     async def handle_message(self, *, message: DiscordMessage, bot_user_id: str) -> bool:
@@ -161,6 +176,15 @@ class StudentMessageGateway:
             return False
 
         channel_id = str(message.channel.id)
+        crisis_parent_id = str(registration.teacher_crisis_channel_id)
+        channel_parent_id = getattr(message.channel, "parent_id", None)
+        if channel_parent_id is not None and str(channel_parent_id) == crisis_parent_id:
+            return await self._handle_crisis_thread_command(
+                message=message,
+                registration=registration,
+                bot_user_id=normalized_bot_user_id,
+            )
+
         if channel_id != str(registration.student_public_channel_id):
             return False
 
@@ -192,6 +216,31 @@ class StudentMessageGateway:
                 publish_target=PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC),
                 content_origin_visibility=OriginVisibility.PUBLIC,
             )
+        return True
+
+    async def _handle_crisis_thread_command(
+        self,
+        *,
+        message: DiscordMessage,
+        registration: SubjectRegistration,
+        bot_user_id: str,
+    ) -> bool:
+        if self._crisis_command_handler is None:
+            return False
+        role = _participant_role(author=message.author, registration=registration)
+        if role not in (ParticipantRole.TEACHER, ParticipantRole.ASSISTANT):
+            return False
+        stripped = _strip_bot_mention(message.content, bot_user_id=bot_user_id)
+        if stripped == "":
+            return False
+        await self._crisis_command_handler.handle_thread_text_command(
+            CrisisThreadCommandRequest(
+                thread_ref=CrisisThreadRef(str(message.channel.id)),
+                requester_user_id=UserId(str(message.author.id)),
+                body=f"@bot {stripped}",
+                requested_at=self._now(),
+            )
+        )
         return True
 
     async def _handle_dm(self, message: DiscordMessage) -> bool:

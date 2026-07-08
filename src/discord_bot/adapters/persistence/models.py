@@ -88,3 +88,30 @@ class ConfigUpdateDraftFieldRow(Base):
     source_fragment: Mapped[str] = mapped_column()
     observed_source_version: Mapped[str | None] = mapped_column(nullable=True)
     confirmed: Mapped[bool] = mapped_column(default=False)
+
+
+class CrisisCaseRow(Base):
+    """Restricted crisis case state, separate from learning memory."""
+
+    __tablename__ = "crisis_cases"
+
+    case_id: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column()
+    subject_id: Mapped[str] = mapped_column()
+    crisis_level: Mapped[str] = mapped_column()
+    opened_at: Mapped[str] = mapped_column()
+    thread_ref: Mapped[str | None] = mapped_column(nullable=True)
+    active: Mapped[bool] = mapped_column(default=True)
+
+
+class CrisisTranscriptAccessAuditRow(Base):
+    """Restricted audit of crisis transcript expansion access; no transcript content."""
+
+    __tablename__ = "crisis_transcript_access_audits"
+
+    audit_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    case_id: Mapped[str] = mapped_column()
+    requester_user_id: Mapped[str] = mapped_column()
+    requested_at: Mapped[str] = mapped_column()
+    outcome: Mapped[str] = mapped_column()
+    message_count: Mapped[int] = mapped_column()

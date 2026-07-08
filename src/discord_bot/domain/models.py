@@ -257,6 +257,30 @@ CrisisThreadCommandResult = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class CrisisEscalationCompleted:
+    """Crisis case has a teacher thread reference."""
+
+    thread_ref: CrisisThreadRef
+
+
+@dataclass(frozen=True, slots=True)
+class CrisisEscalationFailed:
+    """Crisis thread operation failed with a stable reason."""
+
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class CrisisEscalationUnavailable:
+    """Crisis escalation could not run; caller must fail closed."""
+
+
+CrisisEscalationResult = (
+    CrisisEscalationCompleted | CrisisEscalationFailed | CrisisEscalationUnavailable
+)
+
+
 class ActiveSpecialist(StrEnum):
     TUTOR = "a2"
     ADMIN = "a3"

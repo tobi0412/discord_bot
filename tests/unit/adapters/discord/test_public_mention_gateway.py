@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, time
 
+from tests.fakes.crisis_escalation import FakeCrisisEscalation
 from tests.fakes.discord_membership import FakeDiscordMembershipReader
 from tests.fakes.dm_disambiguation_store import FakeDmDisambiguationStore
 from tests.fakes.llm_client import FakeLLMClient
@@ -404,6 +405,94 @@ def _dm_gateway(
     return gateway, dispatcher, pending_store, memory_store
 
 
+def _crisis_gateway(
+    *,
+    handler: RecordingTurnHandler,
+    crisis_escalation: FakeCrisisEscalation,
+) -> PublicMentionGateway:
+    registry = InMemorySubjectRegistry(
+        registrations={SubjectId("math"): _registration()},
+    )
+    router = InMemorySubjectRouter(
+        registry,
+        dm_candidate_resolver=NoDmCandidates(),
+    )
+    return PublicMentionGateway(
+        subject_router=router,
+        subject_registry=registry,
+        turn_handler=handler,
+        crisis_command_handler=crisis_escalation,
+        now=lambda: FUTURE,
+    )
+
+
+async def test_teacher_crisis_thread_command_routes_to_crisis_handler() -> None:
+    handler = RecordingTurnHandler()
+    escalation = FakeCrisisEscalation()
+    gateway = _crisis_gateway(handler=handler, crisis_escalation=escalation)
+    message = FakeMessage(
+        content="<@99> ampliar-historial-dm",
+        guild_id="guild-1",
+        channel_id="555",
+        channel_parent_id="103",
+        author_id="teacher-7",
+        mention_ids=("99",),
+        role_ids=("teacher-role",),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="99")
+
+    assert handled is True
+    assert handler.calls == []
+    assert len(escalation.thread_commands) == 1
+    request = escalation.thread_commands[0]
+    assert str(request.thread_ref) == "555"
+    assert str(request.requester_user_id) == "teacher-7"
+    assert request.body == "@bot ampliar-historial-dm"
+    assert request.requested_at == FUTURE
+
+
+async def test_student_in_crisis_thread_is_ignored() -> None:
+    handler = RecordingTurnHandler()
+    escalation = FakeCrisisEscalation()
+    gateway = _crisis_gateway(handler=handler, crisis_escalation=escalation)
+    message = FakeMessage(
+        content="<@99> ampliar-historial-dm",
+        guild_id="guild-1",
+        channel_id="555",
+        channel_parent_id="103",
+        author_id="student-1",
+        mention_ids=("99",),
+        role_ids=("student-role",),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="99")
+
+    assert handled is False
+    assert escalation.thread_commands == []
+    assert handler.calls == []
+
+
+async def test_thread_outside_crisis_channel_does_not_reach_crisis_handler() -> None:
+    handler = RecordingTurnHandler()
+    escalation = FakeCrisisEscalation()
+    gateway = _crisis_gateway(handler=handler, crisis_escalation=escalation)
+    message = FakeMessage(
+        content="<@99> ampliar-historial-dm",
+        guild_id="guild-1",
+        channel_id="555",
+        channel_parent_id="101",
+        author_id="teacher-7",
+        mention_ids=("99",),
+        role_ids=("teacher-role",),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="99")
+
+    assert handled is False
+    assert escalation.thread_commands == []
+
+
 def _registration() -> SubjectRegistration:
     return SubjectRegistration(
         subject_id=SubjectId("math"),
@@ -473,10 +562,11 @@ class FakeMessage:
         mention_ids: tuple[str, ...],
         role_ids: tuple[str, ...],
         author_bot: bool = False,
+        channel_parent_id: str | None = None,
     ) -> None:
         self.content = content
         self.guild = FakeGuild(guild_id) if guild_id is not None else None
-        self.channel = FakeChannel(channel_id)
+        self.channel = FakeChannel(channel_id, parent_id=channel_parent_id)
         self.author = FakeAuthor(author_id, bot=author_bot, role_ids=role_ids)
         self.mentions = tuple(FakeMention(user_id) for user_id in mention_ids)
 
@@ -491,9 +581,11 @@ class FakeGuild:
 
 
 class FakeChannel:
-    def __init__(self, channel_id: str) -> None:
+    def __init__(self, channel_id: str, *, parent_id: str | None = None) -> None:
         self.id = channel_id
         self.typing_entries = 0
+        if parent_id is not None:
+            self.parent_id = parent_id
 
     def typing(self) -> FakeTyping:
         return FakeTyping(self)

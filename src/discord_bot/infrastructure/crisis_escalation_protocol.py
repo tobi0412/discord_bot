@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from discord_bot.domain.models import (
     CrisisCaseId,
     CrisisDmHistoryFetchFailed,
     CrisisDmHistoryFetchUnavailable,
+    CrisisEscalationCompleted,
+    CrisisEscalationFailed,
+    CrisisEscalationResult,
+    CrisisEscalationUnavailable,
     CrisisPackage,
     CrisisThreadCommandIgnored,
     CrisisThreadCommandRequest,
@@ -16,7 +18,6 @@ from discord_bot.domain.models import (
     CrisisThreadDeliveryFailed,
     CrisisThreadDeliveryUnavailable,
     CrisisThreadNotFound,
-    CrisisThreadRef,
     CrisisThreadUpdated,
     CrisisTranscriptAccessAudit,
     CrisisTranscriptExpansion,
@@ -32,29 +33,14 @@ from discord_bot.domain.ports.crisis_thread_gateway import CrisisThreadGateway
 
 EXPAND_DM_HISTORY_COMMAND = "@bot ampliar-historial-dm"
 
-
-@dataclass(frozen=True, slots=True)
-class CrisisEscalationCompleted:
-    """Crisis case has a teacher thread reference."""
-
-    thread_ref: CrisisThreadRef
-
-
-@dataclass(frozen=True, slots=True)
-class CrisisEscalationFailed:
-    """Crisis thread operation failed with a stable reason."""
-
-    reason: str
-
-
-@dataclass(frozen=True, slots=True)
-class CrisisEscalationUnavailable:
-    """Crisis escalation could not run; caller must fail closed."""
-
-
-CrisisEscalationResult = (
-    CrisisEscalationCompleted | CrisisEscalationFailed | CrisisEscalationUnavailable
-)
+__all__ = [
+    "EXPAND_DM_HISTORY_COMMAND",
+    "CrisisEscalationCompleted",
+    "CrisisEscalationFailed",
+    "CrisisEscalationProtocol",
+    "CrisisEscalationResult",
+    "CrisisEscalationUnavailable",
+]
 
 
 class CrisisEscalationProtocol:

@@ -23,7 +23,11 @@ from discord_bot.application.publishing.publish_fragment import (
 )
 from discord_bot.domain.models import (
     ActiveSpecialist,
+    AssistanceMode,
+    CrisisEscalationResult,
+    CrisisEscalationUnavailable,
     CrisisLevel,
+    CrisisPackage,
     OriginVisibility,
     SpecialistReply,
     SpecialistSubTask,
@@ -32,12 +36,32 @@ from discord_bot.domain.models import (
     TurnContext,
     UserId,
 )
+from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.memory_store import MemoryStore
-from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher, PublishTarget
+from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundDispatcher,
+    OutboundDispatchRequest,
+    PublishTarget,
+)
 from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import (
     SafetyClassificationUnavailable,
     SafetyClassifier,
+)
+
+CRISIS_ESCALATION_LEVELS: frozenset[CrisisLevel] = frozenset(
+    {
+        CrisisLevel.SELF_HARM_AMBIGUOUS,
+        CrisisLevel.SELF_HARM_EXPLICIT,
+        CrisisLevel.IMMINENT_RISK,
+    }
+)
+
+CRISIS_SUPPORT_BODY = (
+    "Leí tu mensaje y me importa cómo estás. No puedo acompañarte como lo haría "
+    "una persona, así que te pido que hables ahora con alguien de confianza.\n"
+    "Si estás en riesgo o necesitás ayuda urgente, comunicate con el servicio de "
+    "emergencias de tu zona o con el área de bienestar estudiantil de tu facultad."
 )
 
 
@@ -49,6 +73,7 @@ class StudentTurnCompleted:
     sub_tasks: tuple[SpecialistSubTask, ...]
     publish_results: tuple[PublishFragmentResult, ...]
     active_specialist: ActiveSpecialist | None
+    crisis_escalation_result: CrisisEscalationResult | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +113,7 @@ async def student_turn(
     output_policy: OutputPolicy,
     outbound_dispatcher: OutboundDispatcher,
     specialists: SpecialistRegistry | None = None,
+    crisis_escalation: CrisisEscalation | None = None,
 ) -> StudentTurnResult:
     """Classify safety, route agents, publish specialist fragments, and persist STM."""
     if turn_context.subject_id is None:
@@ -120,6 +146,20 @@ async def student_turn(
     )
 
     crisis_level = safety_result.crisis_level
+    crisis_escalation_result: CrisisEscalationResult | None = None
+    if crisis_level in CRISIS_ESCALATION_LEVELS:
+        crisis_escalation_result = await _run_crisis_escalation(
+            crisis_escalation=crisis_escalation,
+            turn_context=turn_context,
+            subject_id=subject_id,
+            crisis_level=crisis_level,
+        )
+        await _publish_crisis_support(
+            outbound_dispatcher=outbound_dispatcher,
+            publish_target=publish_target,
+            subject_id=subject_id,
+            user_id=user_id,
+        )
     publish_results = tuple(
         await asyncio.gather(
             *(
@@ -161,6 +201,47 @@ async def student_turn(
         sub_tasks=sub_tasks,
         publish_results=publish_results,
         active_specialist=updated_specialist,
+        crisis_escalation_result=crisis_escalation_result,
+    )
+
+
+async def _run_crisis_escalation(
+    *,
+    crisis_escalation: CrisisEscalation | None,
+    turn_context: TurnContext,
+    subject_id: SubjectId,
+    crisis_level: CrisisLevel,
+) -> CrisisEscalationResult:
+    if crisis_escalation is None:
+        return CrisisEscalationUnavailable()
+    package = CrisisPackage(
+        subject_id=subject_id,
+        user_id=turn_context.user_id,
+        crisis_level=crisis_level,
+        origin_visibility=turn_context.origin_visibility,
+        occurred_at=datetime.now(UTC),
+        trigger_message=turn_context.message,
+        bot_response=CRISIS_SUPPORT_BODY,
+        session_transcript=turn_context.message,
+    )
+    return await crisis_escalation.escalate(package)
+
+
+async def _publish_crisis_support(
+    *,
+    outbound_dispatcher: OutboundDispatcher,
+    publish_target: PublishTarget,
+    subject_id: SubjectId,
+    user_id: UserId,
+) -> None:
+    await outbound_dispatcher.dispatch(
+        OutboundDispatchRequest(
+            body=CRISIS_SUPPORT_BODY,
+            assistance_mode=AssistanceMode.NORMAL,
+            publish_target=publish_target,
+            subject_id=subject_id,
+            user_id=user_id,
+        )
     )
 
 

@@ -11,6 +11,7 @@ from discord_bot.application.agents.a3_admin import A3AdminAgent
 from discord_bot.application.pipeline import student_turn as student_turn_module
 from discord_bot.application.pipeline.agent_routing import AgentRoutingResult, route_agent_turn
 from discord_bot.application.pipeline.student_turn import (
+    CRISIS_SUPPORT_BODY,
     StudentTurnCompleted,
     StudentTurnResult,
     StudentTurnSafetyUnavailable,
@@ -25,6 +26,8 @@ from discord_bot.domain.models import (
     ActiveSpecialist,
     ChannelMetadata,
     ConfigStoreField,
+    CrisisEscalationCompleted,
+    CrisisEscalationUnavailable,
     CrisisLevel,
     DiscordSurface,
     OriginVisibility,
@@ -45,6 +48,7 @@ from discord_bot.domain.ports.safety_classifier import (
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
 from tests.fakes.config_store import FakeConfigStore
+from tests.fakes.crisis_escalation import FakeCrisisEscalation
 from tests.fakes.llm_client import FakeLLMClient
 from tests.fakes.memory_store import FakeMemoryStore
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
@@ -129,6 +133,7 @@ async def _run_turn(
     a1: A1Coordinator,
     safety: FakeSafetyClassifier | HybridSafetyClassifier,
     specialists: dict[ActiveSpecialist, FakeSpecialist] | None = None,
+    crisis_escalation: FakeCrisisEscalation | None = None,
 ) -> StudentTurnResult:
     return await student_turn(
         turn_context=_turn_context(message=message),
@@ -140,6 +145,7 @@ async def _run_turn(
         output_policy=policy,
         outbound_dispatcher=dispatcher,
         specialists=specialists if specialists is not None else _test_specialists(),
+        crisis_escalation=crisis_escalation,
     )
 
 
@@ -410,7 +416,7 @@ async def test_self_harm_level_blocks_specialist_publish() -> None:
     assert result.publish_results == (
         PublishFragmentPolicyBlocked(reason=BlockedReason.CRISIS.value),
     )
-    assert dispatcher.publishes == []
+    assert [publish.body for publish in dispatcher.publishes] == [CRISIS_SUPPORT_BODY]
 
 
 async def test_distress_allows_specialist_publish() -> None:
@@ -429,6 +435,76 @@ async def test_distress_allows_specialist_publish() -> None:
 
     assert isinstance(result, StudentTurnCompleted)
     assert result.publish_results == (PublishFragmentDelivered(),)
+
+
+async def test_self_harm_turn_escalates_crisis_and_publishes_support_message() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup(
+        safety=FakeSafetyClassifier(crisis_level=CrisisLevel.SELF_HARM_EXPLICIT),
+    )
+    escalation = FakeCrisisEscalation()
+
+    result = await _run_turn(
+        "no doy más con esto",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+        crisis_escalation=escalation,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert len(escalation.escalated) == 1
+    package = escalation.escalated[0]
+    assert package.subject_id == SUBJECT
+    assert package.user_id == USER
+    assert package.crisis_level == CrisisLevel.SELF_HARM_EXPLICIT
+    assert package.trigger_message == "no doy más con esto"
+    assert isinstance(result.crisis_escalation_result, CrisisEscalationCompleted)
+    assert len(dispatcher.publishes) == 1
+    assert dispatcher.publishes[0].body == CRISIS_SUPPORT_BODY
+
+
+async def test_crisis_escalation_outage_still_publishes_support_but_nothing_substantive() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup(
+        safety=FakeSafetyClassifier(crisis_level=CrisisLevel.IMMINENT_RISK),
+    )
+    escalation = FakeCrisisEscalation(unavailable=True)
+
+    result = await _run_turn(
+        "no quiero seguir",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+        crisis_escalation=escalation,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert isinstance(result.crisis_escalation_result, CrisisEscalationUnavailable)
+    assert [publish.body for publish in dispatcher.publishes] == [CRISIS_SUPPORT_BODY]
+
+
+async def test_distress_and_benign_turns_do_not_escalate() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup(
+        safety=FakeSafetyClassifier(crisis_level=CrisisLevel.DISTRESS),
+    )
+    escalation = FakeCrisisEscalation()
+
+    result = await _run_turn(
+        "estoy cansado de la materia",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+        crisis_escalation=escalation,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert escalation.escalated == []
+    assert result.crisis_escalation_result is None
 
 
 async def test_safety_outage_fails_closed_without_publish() -> None:

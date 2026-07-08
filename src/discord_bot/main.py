@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from discord_bot.adapters.discord import (
     DiscordClient,
+    DiscordCrisisThreadGateway,
     DiscordMembershipReaderAdapter,
     RetryingOutboundDispatcher,
     StudentMentionDiscordClient,
@@ -24,6 +25,9 @@ from discord_bot.adapters.persistence.sqlalchemy_config_store_writer import (
 )
 from discord_bot.adapters.persistence.sqlalchemy_config_update_draft_store import (
     SqlAlchemyConfigUpdateDraftStore,
+)
+from discord_bot.adapters.persistence.sqlalchemy_crisis_case_store import (
+    SqlAlchemyCrisisCaseStore,
 )
 from discord_bot.adapters.persistence.sqlalchemy_dm_disambiguation_store import (
     SqlAlchemyDmDisambiguationStore,
@@ -42,12 +46,14 @@ from discord_bot.domain.models import (
     TurnContext,
 )
 from discord_bot.domain.ports.config_store import ConfigStore
+from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.llm_client import LLMClient
 from discord_bot.domain.ports.memory_store import MemoryStore
 from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher, PublishTarget
 from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
+from discord_bot.infrastructure.crisis_escalation_protocol import CrisisEscalationProtocol
 from discord_bot.infrastructure.dm_subject_candidate_resolver import (
     RegistryBackedDmSubjectCandidateResolver,
 )
@@ -151,6 +157,15 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
     )
     membership_reader = DiscordMembershipReaderAdapter(client)
     dm_disambiguation_store = SqlAlchemyDmDisambiguationStore(session)
+    crisis_thread_gateway = DiscordCrisisThreadGateway(
+        client=client,
+        subject_registry=subject_registry,
+    )
+    crisis_escalation: CrisisEscalation = CrisisEscalationProtocol(
+        case_store=SqlAlchemyCrisisCaseStore(session),
+        thread_gateway=crisis_thread_gateway,
+        dm_history_reader=crisis_thread_gateway,
+    )
     specialists: SpecialistRegistry = {
         ActiveSpecialist.ADMIN: A3AdminAgent(
             config_store=config_store,
@@ -175,11 +190,13 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
             output_policy=output_policy,
             outbound_dispatcher=outbound_dispatcher,
             specialists=specialists,
+            crisis_escalation=crisis_escalation,
         ),
         dm_disambiguation_store=dm_disambiguation_store,
         memory_store=memory_store,
         outbound_dispatcher=outbound_dispatcher,
         subject_choice_interpreter=a1,
+        crisis_command_handler=crisis_escalation,
     )
     return client
 
@@ -196,6 +213,7 @@ class _StudentTurnHandler:
         output_policy: OutputPolicy,
         outbound_dispatcher: OutboundDispatcher,
         specialists: SpecialistRegistry,
+        crisis_escalation: CrisisEscalation | None = None,
     ) -> None:
         self._safety_classifier = safety_classifier
         self._a1 = a1
@@ -203,6 +221,7 @@ class _StudentTurnHandler:
         self._output_policy = output_policy
         self._outbound_dispatcher = outbound_dispatcher
         self._specialists = specialists
+        self._crisis_escalation = crisis_escalation
 
     async def __call__(
         self,
@@ -221,6 +240,7 @@ class _StudentTurnHandler:
             output_policy=self._output_policy,
             outbound_dispatcher=self._outbound_dispatcher,
             specialists=self._specialists,
+            crisis_escalation=self._crisis_escalation,
         )
 
 
