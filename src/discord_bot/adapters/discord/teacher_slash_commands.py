@@ -9,10 +9,35 @@ from discord import app_commands
 
 from discord_bot.adapters.discord.follow_up_command_gateway import FollowUpCommandGateway
 from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
+from discord_bot.adapters.discord.teacher_document_extraction import (
+    MAX_DOCUMENT_BYTES,
+    TeacherDocumentExtractionResult,
+    TeacherDocumentRejected,
+    extract_teacher_document,
+    is_supported_document,
+)
 
 LOGGER = logging.getLogger(__name__)
 
 PROCESSING_FALLBACK_REPLY = "No pude procesar el comando; volvé a intentarlo."
+MISSING_MATERIAL_REPLY = (
+    "No recibí contenido: escribí el material en `contenido` o adjuntá un "
+    "archivo .txt/.md en `archivo`."
+)
+
+
+async def _extract_slash_attachment(
+    attachment: discord.Attachment,
+) -> TeacherDocumentExtractionResult:
+    if not is_supported_document(attachment.filename) or attachment.size > MAX_DOCUMENT_BYTES:
+        return extract_teacher_document(
+            filename=attachment.filename, size=attachment.size, data=None
+        )
+    try:
+        data: bytes | None = await attachment.read()
+    except discord.HTTPException:
+        data = None
+    return extract_teacher_document(filename=attachment.filename, size=attachment.size, data=data)
 
 
 def _interaction_role_ids(interaction: discord.Interaction) -> tuple[str, ...]:
@@ -72,22 +97,36 @@ def register_teacher_commands(
         description="Incorporar material pedagógico a la base de conocimiento",
     )
     @app_commands.describe(
-        contenido="Texto del material",
+        contenido="Texto del material (opcional si adjuntás un archivo)",
         fuente="Etiqueta de la fuente (opcional)",
+        archivo="Documento .txt o .md con el material (opcional)",
     )
     async def incorporar_material(
         interaction: discord.Interaction,
-        contenido: str,
+        contenido: str | None = None,
         fuente: str | None = None,
+        archivo: discord.Attachment | None = None,
     ) -> None:
         await interaction.response.defer(ephemeral=True)
+        content = (contenido or "").strip()
+        source_label = fuente
+        if archivo is not None:
+            extraction = await _extract_slash_attachment(archivo)
+            if isinstance(extraction, TeacherDocumentRejected):
+                await interaction.followup.send(extraction.body, ephemeral=True)
+                return
+            content = extraction.text
+            source_label = fuente or extraction.source_label
+        if not content:
+            await interaction.followup.send(MISSING_MATERIAL_REPLY, ephemeral=True)
+            return
         reply = await gateway.handle_incorporar_material(
             guild_id=str(interaction.guild_id) if interaction.guild_id else None,
             channel_id=str(interaction.channel_id),
             user_id=str(interaction.user.id),
             role_ids=_interaction_role_ids(interaction),
-            content=contenido,
-            source_label=fuente,
+            content=content,
+            source_label=source_label,
         )
         await interaction.followup.send(reply, ephemeral=True)
 

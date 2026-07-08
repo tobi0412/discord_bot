@@ -8,6 +8,13 @@ from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
+from discord_bot.adapters.discord.teacher_document_extraction import (
+    MAX_DOCUMENT_BYTES,
+    TeacherDocumentExtractionResult,
+    TeacherDocumentRejected,
+    extract_teacher_document,
+    is_supported_document,
+)
 from discord_bot.domain.models import (
     AssistanceMode,
     ChannelMetadata,
@@ -130,6 +137,16 @@ class DiscordTypingChannel(Protocol):
         """Return a typing indicator context manager."""
 
 
+class DiscordAttachment(Protocol):
+    """Discord attachment shape used by the gateway."""
+
+    filename: str
+    size: int
+
+    async def read(self) -> bytes:
+        """Download the attachment bytes."""
+
+
 class DiscordMessage(Protocol):
     """Discord message shape used by the gateway."""
 
@@ -138,6 +155,31 @@ class DiscordMessage(Protocol):
     channel: DiscordTypingChannel
     author: DiscordAuthor
     mentions: Sequence[DiscordMention]
+
+
+def _first_attachment(message: DiscordMessage) -> DiscordAttachment | None:
+    attachments: Sequence[DiscordAttachment] | None = getattr(message, "attachments", None)
+    if not attachments:
+        return None
+    return attachments[0]
+
+
+async def _extract_attachment(
+    attachment: DiscordAttachment,
+) -> TeacherDocumentExtractionResult:
+    if not is_supported_document(attachment.filename):
+        return extract_teacher_document(
+            filename=attachment.filename, size=attachment.size, data=None
+        )
+    if attachment.size > MAX_DOCUMENT_BYTES:
+        return extract_teacher_document(
+            filename=attachment.filename, size=attachment.size, data=None
+        )
+    try:
+        data = await attachment.read()
+    except Exception:
+        data = None
+    return extract_teacher_document(filename=attachment.filename, size=attachment.size, data=data)
 
 
 class StudentMessageGateway:
@@ -314,6 +356,21 @@ class StudentMessageGateway:
         if first.lower() != "incorporar":
             return False
         content = rest.strip()
+        source_label: str | None = None
+
+        attachment = _first_attachment(message)
+        if attachment is not None:
+            extraction = await _extract_attachment(attachment)
+            if isinstance(extraction, TeacherDocumentRejected):
+                await self._dispatch_channel_note(
+                    body=extraction.body,
+                    channel_id=str(message.channel.id),
+                    user_id=UserId(str(message.author.id)),
+                )
+                return True
+            content = extraction.text
+            source_label = extraction.source_label
+
         guild = message.guild
         await self._teacher_material_command_handler.handle_incorporar_material(
             guild_id=str(guild.id) if guild is not None else None,
@@ -321,9 +378,28 @@ class StudentMessageGateway:
             user_id=str(message.author.id),
             role_ids=tuple(str(role.id) for role in message.author.roles),
             content=content,
-            source_label=None,
+            source_label=source_label,
         )
         return True
+
+    async def _dispatch_channel_note(
+        self,
+        *,
+        body: str,
+        channel_id: str,
+        user_id: UserId,
+    ) -> None:
+        if self._outbound_dispatcher is None:
+            return
+        await self._outbound_dispatcher.dispatch(
+            OutboundDispatchRequest(
+                body=body,
+                assistance_mode=AssistanceMode.NORMAL,
+                publish_target=PublishTarget.channel(channel_id),
+                subject_id=None,
+                user_id=user_id,
+            )
+        )
 
     async def _handle_dm(self, message: DiscordMessage) -> bool:
         if not self._dm_ready():

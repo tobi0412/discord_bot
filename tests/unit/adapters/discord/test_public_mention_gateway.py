@@ -568,6 +568,84 @@ async def test_bot_incorporar_mention_in_material_channel_routes_to_handler() ->
     ]
 
 
+class FakeAttachment:
+    def __init__(self, *, filename: str, size: int, data: bytes) -> None:
+        self.filename = filename
+        self.size = size
+        self._data = data
+
+    async def read(self) -> bytes:
+        return self._data
+
+
+async def test_bot_incorporar_with_text_attachment_extracts_document() -> None:
+    handler = RecordingTurnHandler()
+    material_handler = RecordingMaterialHandler()
+    gateway = _material_gateway(handler=handler, material_handler=material_handler)
+    message = FakeMessage(
+        content="<@99> incorporar",
+        guild_id="guild-1",
+        channel_id="101",
+        author_id="teacher-7",
+        mention_ids=("99",),
+        role_ids=("teacher-role",),
+    )
+    message.attachments = (
+        FakeAttachment(
+            filename="apunte.md",
+            size=32,
+            data="# Límites\r\nDefinición formal.".encode(),
+        ),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="99")
+
+    assert handled is True
+    assert material_handler.calls == [
+        {
+            "guild_id": "guild-1",
+            "channel_id": "101",
+            "user_id": "teacher-7",
+            "content": "# Límites\nDefinición formal.",
+            "source_label": "apunte.md",
+        }
+    ]
+
+
+async def test_bot_incorporar_with_unsupported_attachment_is_rejected_without_ingest() -> None:
+    handler = RecordingTurnHandler()
+    material_handler = RecordingMaterialHandler()
+    registry = InMemorySubjectRegistry(
+        registrations={SubjectId("math"): _registration()},
+    )
+    router = InMemorySubjectRouter(registry, dm_candidate_resolver=NoDmCandidates())
+    dispatcher = FakeOutboundDispatcher()
+    gateway = PublicMentionGateway(
+        subject_router=router,
+        subject_registry=registry,
+        turn_handler=handler,
+        outbound_dispatcher=dispatcher,
+        teacher_material_command_handler=material_handler,
+    )
+    message = FakeMessage(
+        content="<@99> incorporar",
+        guild_id="guild-1",
+        channel_id="101",
+        author_id="teacher-7",
+        mention_ids=("99",),
+        role_ids=("teacher-role",),
+    )
+    message.attachments = (FakeAttachment(filename="programa.pdf", size=64, data=b"%PDF-1.7"),)
+
+    handled = await gateway.handle_message(message=message, bot_user_id="99")
+
+    assert handled is True
+    assert material_handler.calls == []
+    assert len(dispatcher.publishes) == 1
+    assert dispatcher.publishes[0].publish_target.channel_id == "101"
+    assert ".txt" in dispatcher.publishes[0].body
+
+
 async def test_material_channel_mention_without_incorporar_keyword_is_ignored() -> None:
     handler = RecordingTurnHandler()
     material_handler = RecordingMaterialHandler()
