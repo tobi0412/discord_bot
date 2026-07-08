@@ -90,6 +90,21 @@ def register_teacher_commands(
         )
         await interaction.followup.send(reply, ephemeral=True)
 
+    @app_commands.command(
+        name="digest-feedback",
+        description="Publicar el resumen de feedback voluntario en el canal de digest",
+    )
+    async def digest_feedback(interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        reply = await gateway.handle_digest_feedback(
+            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
+            channel_id=str(interaction.channel_id),
+            user_id=str(interaction.user.id),
+            role_ids=_interaction_role_ids(interaction),
+        )
+        await interaction.followup.send(reply, ephemeral=True)
+
     tree.add_command(actualizar_catedra)
     tree.add_command(confirmar_catedra)
     tree.add_command(incorporar_material)
+    tree.add_command(digest_feedback)

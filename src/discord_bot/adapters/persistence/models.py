@@ -118,6 +118,19 @@ class KbMaterialRow(Base):
     source_version: Mapped[str] = mapped_column()
 
 
+class FeedbackEntryRow(Base):
+    """Anonymized voluntary feedback entry; no student identity columns."""
+
+    __tablename__ = "feedback_entries"
+
+    entry_id: Mapped[str] = mapped_column(primary_key=True)
+    subject_id: Mapped[str] = mapped_column()
+    axis: Mapped[str] = mapped_column()
+    body: Mapped[str] = mapped_column()
+    hostile: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[str] = mapped_column()
+
+
 class CrisisTranscriptAccessAuditRow(Base):
     """Restricted audit of crisis transcript expansion access; no transcript content."""
 

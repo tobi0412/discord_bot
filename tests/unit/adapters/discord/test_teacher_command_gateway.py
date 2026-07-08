@@ -9,8 +9,10 @@ from discord import app_commands
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 
 from discord_bot.adapters.discord.teacher_command_gateway import (
+    DIGEST_PUBLISHED_REPLY,
     INVALID_FIELDS_REPLY,
     RESULT_PUBLISHED_REPLY,
+    UNAUTHORIZED_DIGEST_REPLY,
     UNREGISTERED_GUILD_REPLY,
     WRONG_CHANNEL_REPLY,
     TeacherCommandGateway,
@@ -216,7 +218,7 @@ async def test_student_role_reaches_ingest_where_a6_revalidates() -> None:
     assert request.role is ParticipantRole.STUDENT
 
 
-def test_register_teacher_commands_adds_three_commands() -> None:
+def test_register_teacher_commands_adds_all_commands() -> None:
     client = discord.Client(intents=discord.Intents.default())
     tree = app_commands.CommandTree(client)
     gateway, _, _ = _gateway()
@@ -224,4 +226,65 @@ def test_register_teacher_commands_adds_three_commands() -> None:
     register_teacher_commands(tree, gateway)
 
     names = {command.name for command in tree.get_commands()}
-    assert names == {"actualizar-catedra", "confirmar-catedra", "incorporar-material"}
+    assert names == {
+        "actualizar-catedra",
+        "confirmar-catedra",
+        "incorporar-material",
+        "digest-feedback",
+    }
+
+
+class FixedDigestBuilder:
+    def __init__(self, body: str = "resumen de feedback") -> None:
+        self.body = body
+        self.requested_subjects: list[SubjectId] = []
+
+    async def build(self, *, subject_id: SubjectId) -> str:
+        self.requested_subjects.append(subject_id)
+        return self.body
+
+
+def _digest_gateway() -> tuple[TeacherCommandGateway, FixedDigestBuilder, FakeOutboundDispatcher]:
+    builder = FixedDigestBuilder()
+    dispatcher = FakeOutboundDispatcher()
+    registry = InMemorySubjectRegistry(registrations={SUBJECT: _registration()})
+    gateway = TeacherCommandGateway(
+        subject_registry=registry,
+        ingest_handler=RecordingIngestHandler(),
+        outbound_dispatcher=dispatcher,
+        feedback_digest_builder=builder,
+    )
+    return gateway, builder, dispatcher
+
+
+async def test_digest_feedback_publishes_to_digest_surface() -> None:
+    gateway, builder, dispatcher = _digest_gateway()
+
+    reply = await gateway.handle_digest_feedback(
+        guild_id="guild-1",
+        channel_id="101",
+        user_id="teacher-7",
+        role_ids=("teacher-role",),
+    )
+
+    assert reply == DIGEST_PUBLISHED_REPLY
+    assert builder.requested_subjects == [SUBJECT]
+    assert len(dispatcher.publishes) == 1
+    publish = dispatcher.publishes[0]
+    assert publish.body == "resumen de feedback"
+    assert publish.publish_target.discord_surface is DiscordSurface.TEACHER_DIGEST
+
+
+async def test_digest_feedback_rejects_students_without_building() -> None:
+    gateway, builder, dispatcher = _digest_gateway()
+
+    reply = await gateway.handle_digest_feedback(
+        guild_id="guild-1",
+        channel_id="101",
+        user_id="student-1",
+        role_ids=("student-role",),
+    )
+
+    assert reply == UNAUTHORIZED_DIGEST_REPLY
+    assert builder.requested_subjects == []
+    assert dispatcher.publishes == []

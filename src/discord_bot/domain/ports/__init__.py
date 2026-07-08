@@ -12,6 +12,12 @@ from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.discord_membership import DiscordMembershipReader
 from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationStore
 from discord_bot.domain.ports.dm_subject_candidate_resolver import DmSubjectCandidateResolver
+from discord_bot.domain.ports.feedback_store import (
+    FeedbackEntryStored,
+    FeedbackStore,
+    FeedbackWriteResult,
+    FeedbackWriteUnavailable,
+)
 from discord_bot.domain.ports.kb_store import (
     KbMaterialWritten,
     KbStore,
@@ -71,6 +77,10 @@ __all__ = [
     "KbWriteResult",
     "KbWriteUnavailable",
     "DmSubjectCandidateResolver",
+    "FeedbackEntryStored",
+    "FeedbackStore",
+    "FeedbackWriteResult",
+    "FeedbackWriteUnavailable",
     "LLMClient",
     "LlmCompletionRequest",
     "LlmCompletionResult",

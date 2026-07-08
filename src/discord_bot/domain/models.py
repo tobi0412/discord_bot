@@ -419,6 +419,25 @@ class SpecialistReply:
 
 ConfigUpdateDraftId = NewType("ConfigUpdateDraftId", str)
 KbMaterialId = NewType("KbMaterialId", str)
+FeedbackEntryId = NewType("FeedbackEntryId", str)
+
+
+class FeedbackAxis(StrEnum):
+    CURSADA = "cursada"
+    MATERIAL = "material"
+    ASISTENTE = "asistente"
+
+
+@dataclass(frozen=True, slots=True)
+class FeedbackEntry:
+    """One anonymized voluntary feedback entry; no student identity stored."""
+
+    entry_id: FeedbackEntryId
+    subject_id: SubjectId
+    axis: FeedbackAxis
+    body: str
+    hostile: bool
+    created_at: datetime
 
 
 class TeacherCommand(StrEnum):

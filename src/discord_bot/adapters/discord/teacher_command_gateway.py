@@ -47,6 +47,9 @@ RESULT_PUBLISHED_REPLY = "Listo: publiqué el resultado en el canal de material.
 RESULT_DELIVERY_FAILED_REPLY = (
     "Procesé el comando pero no pude publicar el resultado en el canal. Reintentá."
 )
+UNAUTHORIZED_DIGEST_REPLY = "Solo docentes o ayudantes pueden pedir el resumen de feedback."
+DIGEST_PUBLISHED_REPLY = "Listo: publiqué el resumen en el canal de digest."
+DIGEST_UNAVAILABLE_REPLY = "No pude generar el resumen de feedback en este momento. Reintentá."
 
 
 class TeacherIngestHandler(Protocol):
@@ -59,6 +62,13 @@ class TeacherIngestHandler(Protocol):
         """Run teacher_ingest for one normalized request."""
 
 
+class FeedbackDigestBuilder(Protocol):
+    """Builds the anonymized feedback digest body for one subject."""
+
+    async def build(self, *, subject_id: SubjectId) -> str:
+        """Return the teacher-facing digest body."""
+
+
 class TeacherCommandGateway:
     """Validate Discord teacher commands and route them into teacher_ingest."""
 
@@ -68,10 +78,52 @@ class TeacherCommandGateway:
         subject_registry: SubjectRegistry,
         ingest_handler: TeacherIngestHandler,
         outbound_dispatcher: OutboundDispatcher,
+        feedback_digest_builder: FeedbackDigestBuilder | None = None,
     ) -> None:
         self._subject_registry = subject_registry
         self._ingest_handler = ingest_handler
         self._outbound_dispatcher = outbound_dispatcher
+        self._feedback_digest_builder = feedback_digest_builder
+
+    async def handle_digest_feedback(
+        self,
+        *,
+        guild_id: str | None,
+        channel_id: str,
+        user_id: str,
+        role_ids: Sequence[str],
+    ) -> str:
+        if self._feedback_digest_builder is None:
+            return DIGEST_UNAVAILABLE_REPLY
+        if guild_id is None:
+            return UNREGISTERED_GUILD_REPLY
+        subject_id = await self._subject_registry.subject_for_guild(GuildId(guild_id))
+        if subject_id is None:
+            return UNREGISTERED_GUILD_REPLY
+        registration = await self._subject_registry.registration_for_subject(subject_id)
+        if registration is None:
+            return UNREGISTERED_GUILD_REPLY
+
+        surface = _surface_for_channel(channel_id=channel_id, registration=registration)
+        if surface not in (DiscordSurface.TEACHER_MATERIAL, DiscordSurface.TEACHER_DIGEST):
+            return WRONG_CHANNEL_REPLY
+        role = _participant_role(role_ids=role_ids, registration=registration)
+        if role not in (ParticipantRole.TEACHER, ParticipantRole.ASSISTANT):
+            return UNAUTHORIZED_DIGEST_REPLY
+
+        body = await self._feedback_digest_builder.build(subject_id=subject_id)
+        dispatch = await self._outbound_dispatcher.dispatch(
+            OutboundDispatchRequest(
+                body=body,
+                assistance_mode=AssistanceMode.NORMAL,
+                publish_target=PublishTarget.surface(DiscordSurface.TEACHER_DIGEST),
+                subject_id=subject_id,
+                user_id=UserId(user_id),
+            )
+        )
+        if isinstance(dispatch, OutboundDispatchDelivered):
+            return DIGEST_PUBLISHED_REPLY
+        return RESULT_DELIVERY_FAILED_REPLY
 
     async def handle_actualizar_catedra(
         self,

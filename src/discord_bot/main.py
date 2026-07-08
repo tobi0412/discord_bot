@@ -33,6 +33,9 @@ from discord_bot.adapters.persistence.sqlalchemy_crisis_case_store import (
 from discord_bot.adapters.persistence.sqlalchemy_dm_disambiguation_store import (
     SqlAlchemyDmDisambiguationStore,
 )
+from discord_bot.adapters.persistence.sqlalchemy_feedback_store import (
+    SqlAlchemyFeedbackStore,
+)
 from discord_bot.adapters.persistence.sqlalchemy_kb_store import SqlAlchemyKbStore
 from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
     SqlAlchemySubjectRegistry,
@@ -40,8 +43,10 @@ from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
 from discord_bot.application.agents.a1_coordinator import A1Coordinator
 from discord_bot.application.agents.a2_tutor import A2TutorAgent
 from discord_bot.application.agents.a3_admin import A3AdminAgent
+from discord_bot.application.agents.a5_feedback import A5FeedbackAgent
 from discord_bot.application.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.application.agents.specialist import SpecialistRegistry
+from discord_bot.application.feedback_digest import FeedbackDigestService
 from discord_bot.application.pipeline.student_turn import student_turn
 from discord_bot.application.pipeline.teacher_ingest import teacher_ingest
 from discord_bot.domain.models import (
@@ -174,6 +179,7 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
         thread_gateway=crisis_thread_gateway,
         dm_history_reader=crisis_thread_gateway,
     )
+    feedback_store = SqlAlchemyFeedbackStore(session)
     specialists: SpecialistRegistry = {
         ActiveSpecialist.TUTOR: A2TutorAgent(
             kb_store=SqlAlchemyKbStore(session),
@@ -184,6 +190,11 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
             llm_client=llm_client,
             human_referral=resolved.a3_human_referral,
         ),
+        ActiveSpecialist.FEEDBACK: A5FeedbackAgent(
+            feedback_store=feedback_store,
+            llm_client=llm_client,
+            safety_classifier=safety_classifier,
+        ),
     }
     teacher_command_gateway = TeacherCommandGateway(
         subject_registry=subject_registry,
@@ -191,6 +202,7 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
             build_a6_curator(session=session, llm_client=llm_client)
         ),
         outbound_dispatcher=outbound_dispatcher,
+        feedback_digest_builder=FeedbackDigestService(feedback_store=feedback_store),
     )
 
     client.gateway = StudentMessageGateway(
