@@ -62,6 +62,7 @@ from discord_bot.domain.models import (
     TeacherIngestResult,
     TurnContext,
 )
+from discord_bot.domain.ports.assistance_mode_resolver import AssistanceModeResolver
 from discord_bot.domain.ports.config_store import ConfigStore
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.llm_client import LLMClient
@@ -243,6 +244,7 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
             outbound_dispatcher=outbound_dispatcher,
             specialists=specialists,
             crisis_escalation=crisis_escalation,
+            assistance_mode_resolver=ConfigStoreOutputPolicy(config_store),
         ),
         dm_disambiguation_store=dm_disambiguation_store,
         memory_store=memory_store,
@@ -298,6 +300,7 @@ class _StudentTurnHandler:
         outbound_dispatcher: OutboundDispatcher,
         specialists: SpecialistRegistry,
         crisis_escalation: CrisisEscalation | None = None,
+        assistance_mode_resolver: AssistanceModeResolver | None = None,
     ) -> None:
         self._safety_classifier = safety_classifier
         self._a1 = a1
@@ -306,6 +309,7 @@ class _StudentTurnHandler:
         self._outbound_dispatcher = outbound_dispatcher
         self._specialists = specialists
         self._crisis_escalation = crisis_escalation
+        self._assistance_mode_resolver = assistance_mode_resolver
 
     async def __call__(
         self,
@@ -325,6 +329,7 @@ class _StudentTurnHandler:
             outbound_dispatcher=self._outbound_dispatcher,
             specialists=self._specialists,
             crisis_escalation=self._crisis_escalation,
+            assistance_mode_resolver=self._assistance_mode_resolver,
         )
 
 

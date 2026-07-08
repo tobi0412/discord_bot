@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import json
 
-from discord_bot.domain.models import KbMaterial, SpecialistReply, SubjectId
+from discord_bot.domain.models import (
+    AssistanceMode,
+    KbMaterial,
+    SpecialistReply,
+    SubjectId,
+)
 from discord_bot.domain.ports.kb_store import KbStore
 from discord_bot.domain.ports.llm_client import (
     LLMClient,
@@ -39,6 +44,19 @@ _TUTOR_SYSTEM = (
     "que usaste."
 )
 
+_MODE_INSTRUCTIONS: dict[AssistanceMode, str] = {
+    AssistanceMode.GUIDED_ONLY: (
+        " MODO GUIADO: hay una evaluación activa. Limitate a diagnóstico y "
+        "pistas; no des la implementación final ni una respuesta corregida "
+        "completa."
+    ),
+    AssistanceMode.REFUSE_SOLUTION: (
+        " MODO RESTRINGIDO: hay una evaluación activa estricta. Si piden una "
+        "solución lista para entregar, rechazá brevemente y ofrecé como máximo "
+        "UNA pista conceptual; no des pasos completos ni código final."
+    ),
+}
+
 
 class A2TutorAgent:
     """Pedagogical specialist grounded in the subject's KB materials."""
@@ -56,7 +74,13 @@ class A2TutorAgent:
         self._max_materials = max_materials
         self._max_chars_per_material = max_chars_per_material
 
-    async def handle(self, *, subject_id: SubjectId, message: str) -> SpecialistReply:
+    async def handle(
+        self,
+        *,
+        subject_id: SubjectId,
+        message: str,
+        assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+    ) -> SpecialistReply:
         materials = await self._kb_store.list_materials(subject_id=subject_id)
         selected = materials[: self._max_materials]
         if not selected:
@@ -65,7 +89,7 @@ class A2TutorAgent:
         completion = await self._llm_client.complete(
             LlmCompletionRequest(
                 prompt=self._build_prompt(message=message, materials=selected),
-                system=_TUTOR_SYSTEM,
+                system=_TUTOR_SYSTEM + _MODE_INSTRUCTIONS.get(assistance_mode, ""),
             )
         )
         if isinstance(completion, LlmCompletionUnavailable):
@@ -80,6 +104,7 @@ class A2TutorAgent:
         return SpecialistReply(
             body=f"{body.strip()}\n\n{_citation_line(cited)}",
             handoff_required=False,
+            requested_assistance_mode=assistance_mode,
         )
 
     def _build_prompt(self, *, message: str, materials: tuple[KbMaterial, ...]) -> str:

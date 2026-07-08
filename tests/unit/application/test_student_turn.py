@@ -24,6 +24,7 @@ from discord_bot.application.publishing.publish_fragment import (
 )
 from discord_bot.domain.models import (
     ActiveSpecialist,
+    AssistanceMode,
     ChannelMetadata,
     ConfigStoreField,
     CrisisEscalationCompleted,
@@ -66,9 +67,17 @@ class FakeSpecialist:
     def __init__(self, label: str) -> None:
         self._label = label
         self.calls: list[tuple[SubjectId, str]] = []
+        self.assistance_modes: list[AssistanceMode] = []
 
-    async def handle(self, *, subject_id: SubjectId, message: str) -> SpecialistReply:
+    async def handle(
+        self,
+        *,
+        subject_id: SubjectId,
+        message: str,
+        assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+    ) -> SpecialistReply:
         self.calls.append((subject_id, message))
+        self.assistance_modes.append(assistance_mode)
         return SpecialistReply(body=f"[{self._label} fake] {message}", handoff_required=False)
 
 
@@ -653,3 +662,39 @@ async def test_safety_floor_raises_but_never_lowers_llm_classification() -> None
     assert result.publish_results == (
         PublishFragmentPolicyBlocked(reason=BlockedReason.CRISIS.value),
     )
+
+
+class FixedModeResolver:
+    def __init__(self, mode: AssistanceMode) -> None:
+        self._mode = mode
+        self.calls: list[tuple[SubjectId, str]] = []
+
+    async def resolve_assistance_mode(
+        self, *, subject_id: SubjectId, inbound_message: str
+    ) -> AssistanceMode:
+        self.calls.append((subject_id, inbound_message))
+        return self._mode
+
+
+async def test_resolved_assistance_mode_reaches_specialists() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup()
+    specialists = _test_specialists()
+    resolver = FixedModeResolver(AssistanceMode.GUIDED_ONLY)
+
+    result = await student_turn(
+        turn_context=_turn_context(message="¿Me ayudás con este ejercicio?"),
+        publish_target=PUBLIC_TARGET,
+        content_origin_visibility=OriginVisibility.PUBLIC,
+        safety_classifier=safety,
+        a1=a1,
+        memory_store=memory_store,
+        output_policy=policy,
+        outbound_dispatcher=dispatcher,
+        specialists=specialists,
+        assistance_mode_resolver=resolver,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert resolver.calls == [(SUBJECT, "¿Me ayudás con este ejercicio?")]
+    tutor = specialists[ActiveSpecialist.TUTOR]
+    assert tutor.assistance_modes == [AssistanceMode.GUIDED_ONLY]

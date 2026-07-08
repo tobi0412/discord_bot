@@ -8,6 +8,7 @@ from enum import StrEnum
 
 from discord_bot.domain.models import (
     ActiveEvaluable,
+    AssistanceMode,
     ConfigStoreField,
     ConfigStoreFieldAvailable,
     ConfigStoreFieldValue,
@@ -108,7 +109,13 @@ class A3AdminAgent:
         self._llm_client = llm_client
         self._human_referral = human_referral
 
-    async def handle(self, *, subject_id: SubjectId, message: str) -> SpecialistReply:
+    async def handle(
+        self,
+        *,
+        subject_id: SubjectId,
+        message: str,
+        assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+    ) -> SpecialistReply:
         if _is_personal_admin_case(message):
             return SpecialistReply(
                 body=_personal_case_reply(human_referral=self._human_referral),

@@ -69,6 +69,38 @@ def _request(
     )
 
 
+async def test_resolver_returns_floor_from_active_evaluables() -> None:
+    policy = _policy(
+        evaluables=(ActiveEvaluable(label="TP1", assistance_mode_floor=AssistanceMode.GUIDED_ONLY),)
+    )
+
+    mode = await policy.resolve_assistance_mode(
+        subject_id=SUBJECT, inbound_message="¿Cómo empiezo este ejercicio?"
+    )
+
+    assert mode is AssistanceMode.GUIDED_ONLY
+
+
+async def test_resolver_bumps_solution_requests_to_refuse() -> None:
+    policy = _policy(evaluables=())
+
+    mode = await policy.resolve_assistance_mode(
+        subject_id=SUBJECT, inbound_message="dame la solución completa del TP"
+    )
+
+    assert mode is AssistanceMode.REFUSE_SOLUTION
+
+
+async def test_resolver_fails_closed_to_strictest_mode() -> None:
+    policy = _policy(seed_config=False)
+
+    mode = await policy.resolve_assistance_mode(
+        subject_id=SUBJECT, inbound_message="¿Cómo empiezo?"
+    )
+
+    assert mode is AssistanceMode.REFUSE_SOLUTION
+
+
 async def test_approves_with_mode_raise_from_requested() -> None:
     policy = _policy(
         evaluables=(

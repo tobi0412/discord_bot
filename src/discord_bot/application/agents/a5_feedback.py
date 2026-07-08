@@ -5,7 +5,13 @@ from __future__ import annotations
 import json
 import re
 
-from discord_bot.domain.models import CrisisLevel, FeedbackAxis, SpecialistReply, SubjectId
+from discord_bot.domain.models import (
+    AssistanceMode,
+    CrisisLevel,
+    FeedbackAxis,
+    SpecialistReply,
+    SubjectId,
+)
 from discord_bot.domain.ports.feedback_store import FeedbackEntryStored, FeedbackStore
 from discord_bot.domain.ports.llm_client import (
     LLMClient,
@@ -64,7 +70,14 @@ class A5FeedbackAgent:
         self._llm_client = llm_client
         self._safety_classifier = safety_classifier
 
-    async def handle(self, *, subject_id: SubjectId, message: str) -> SpecialistReply:
+    async def handle(
+        self,
+        *,
+        subject_id: SubjectId,
+        message: str,
+        assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+    ) -> SpecialistReply:
+        del assistance_mode
         explicit = bool(_FEEDBACK_PREFIX.search(message))
         body = _FEEDBACK_PREFIX.sub("", message).strip()
         if not body:

@@ -36,6 +36,7 @@ from discord_bot.domain.models import (
     TurnContext,
     UserId,
 )
+from discord_bot.domain.ports.assistance_mode_resolver import AssistanceModeResolver
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.memory_store import MemoryStore
 from discord_bot.domain.ports.outbound_dispatcher import (
@@ -114,6 +115,7 @@ async def student_turn(
     outbound_dispatcher: OutboundDispatcher,
     specialists: SpecialistRegistry | None = None,
     crisis_escalation: CrisisEscalation | None = None,
+    assistance_mode_resolver: AssistanceModeResolver | None = None,
 ) -> StudentTurnResult:
     """Classify safety, route agents, publish specialist fragments, and persist STM."""
     if turn_context.subject_id is None:
@@ -139,10 +141,18 @@ async def student_turn(
     if isinstance(safety_result, SafetyClassificationUnavailable):
         return StudentTurnSafetyUnavailable(sub_tasks=sub_tasks)
 
+    assistance_mode = AssistanceMode.NORMAL
+    if assistance_mode_resolver is not None:
+        assistance_mode = await assistance_mode_resolver.resolve_assistance_mode(
+            subject_id=subject_id,
+            inbound_message=turn_context.message,
+        )
+
     fragments, executions = await _fragments_from_routing(
         routing_result,
         subject_id=subject_id,
         specialists=specialists or {},
+        assistance_mode=assistance_mode,
     )
 
     crisis_level = safety_result.crisis_level
@@ -285,12 +295,14 @@ async def _fragments_from_routing(
     *,
     subject_id: SubjectId,
     specialists: SpecialistRegistry,
+    assistance_mode: AssistanceMode,
 ) -> tuple[tuple[SpecialistReply, ...], tuple[_SpecialistExecution, ...]]:
     if isinstance(routing_result, AgentRoutingDecomposition):
         executions = await _execute_specialist_tasks(
             routing_result.sub_tasks,
             subject_id=subject_id,
             specialists=specialists,
+            assistance_mode=assistance_mode,
         )
         return (tuple(execution.reply for execution in executions), executions)
     if isinstance(routing_result, AgentRoutingBoundary):
@@ -300,6 +312,7 @@ async def _fragments_from_routing(
         routing_result.task,
         subject_id=subject_id,
         specialists=specialists,
+        assistance_mode=assistance_mode,
     )
     return ((execution.reply,), (execution,))
 
@@ -309,6 +322,7 @@ async def _execute_specialist_tasks(
     *,
     subject_id: SubjectId,
     specialists: SpecialistRegistry,
+    assistance_mode: AssistanceMode,
 ) -> tuple[_SpecialistExecution, ...]:
     return tuple(
         await asyncio.gather(
@@ -317,6 +331,7 @@ async def _execute_specialist_tasks(
                     task,
                     subject_id=subject_id,
                     specialists=specialists,
+                    assistance_mode=assistance_mode,
                 )
                 for task in tasks
             )
@@ -329,6 +344,7 @@ async def _execute_specialist_task(
     *,
     subject_id: SubjectId,
     specialists: SpecialistRegistry,
+    assistance_mode: AssistanceMode,
 ) -> _SpecialistExecution:
     specialist = specialists.get(task.target)
     if specialist is None:
@@ -339,7 +355,11 @@ async def _execute_specialist_task(
         )
     return _SpecialistExecution(
         task=task,
-        reply=await specialist.handle(subject_id=subject_id, message=task.message),
+        reply=await specialist.handle(
+            subject_id=subject_id,
+            message=task.message,
+            assistance_mode=assistance_mode,
+        ),
         registered=True,
     )
 
