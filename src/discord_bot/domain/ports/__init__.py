@@ -12,6 +12,12 @@ from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.discord_membership import DiscordMembershipReader
 from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationStore
 from discord_bot.domain.ports.dm_subject_candidate_resolver import DmSubjectCandidateResolver
+from discord_bot.domain.ports.kb_store import (
+    KbMaterialWritten,
+    KbStore,
+    KbWriteResult,
+    KbWriteUnavailable,
+)
 from discord_bot.domain.ports.llm_client import (
     LLMClient,
     LlmCompletionRequest,
@@ -60,6 +66,10 @@ __all__ = [
     "CrisisEscalation",
     "DiscordMembershipReader",
     "DmDisambiguationStore",
+    "KbMaterialWritten",
+    "KbStore",
+    "KbWriteResult",
+    "KbWriteUnavailable",
     "DmSubjectCandidateResolver",
     "LLMClient",
     "LlmCompletionRequest",

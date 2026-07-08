@@ -27,6 +27,8 @@ async def teacher_ingest(
         return await a6.confirm_config_update(request=request)
     if request.command is TeacherCommand.ACTUALIZAR_CATEDRA:
         return await a6.propose_config_update(request=request)
+    if request.command is TeacherCommand.INCORPORAR_MATERIAL:
+        return await a6.ingest_material(request=request)
     return TeacherIngestRejected(
         reason=TeacherIngestRejectionReason.UNSUPPORTED_COMMAND,
         body="Comando de cátedra no soportado.",

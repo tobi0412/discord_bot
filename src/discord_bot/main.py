@@ -32,6 +32,7 @@ from discord_bot.adapters.persistence.sqlalchemy_crisis_case_store import (
 from discord_bot.adapters.persistence.sqlalchemy_dm_disambiguation_store import (
     SqlAlchemyDmDisambiguationStore,
 )
+from discord_bot.adapters.persistence.sqlalchemy_kb_store import SqlAlchemyKbStore
 from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
     SqlAlchemySubjectRegistry,
 )
@@ -131,6 +132,7 @@ def build_a6_curator(*, session: Session, llm_client: LLMClient) -> A6KnowledgeC
         config_store_writer=SqlAlchemyConfigStoreWriter(session),
         draft_store=SqlAlchemyConfigUpdateDraftStore(session),
         llm_client=llm_client,
+        kb_store=SqlAlchemyKbStore(session),
     )
 
 

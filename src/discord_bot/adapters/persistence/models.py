@@ -104,6 +104,20 @@ class CrisisCaseRow(Base):
     active: Mapped[bool] = mapped_column(default=True)
 
 
+class KbMaterialRow(Base):
+    """Append-only versioned pedagogical material for one subject."""
+
+    __tablename__ = "kb_materials"
+
+    material_id: Mapped[str] = mapped_column(primary_key=True)
+    subject_id: Mapped[str] = mapped_column()
+    content_text: Mapped[str] = mapped_column()
+    source_label: Mapped[str | None] = mapped_column(nullable=True)
+    created_by: Mapped[str] = mapped_column()
+    created_at: Mapped[str] = mapped_column()
+    source_version: Mapped[str] = mapped_column()
+
+
 class CrisisTranscriptAccessAuditRow(Base):
     """Restricted audit of crisis transcript expansion access; no transcript content."""
 

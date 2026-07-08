@@ -418,10 +418,25 @@ class SpecialistReply:
 
 
 ConfigUpdateDraftId = NewType("ConfigUpdateDraftId", str)
+KbMaterialId = NewType("KbMaterialId", str)
 
 
 class TeacherCommand(StrEnum):
     ACTUALIZAR_CATEDRA = "actualizar_catedra"
+    INCORPORAR_MATERIAL = "incorporar_material"
+
+
+@dataclass(frozen=True, slots=True)
+class KbMaterial:
+    """Versioned pedagogical material stored as canonical KB text."""
+
+    material_id: KbMaterialId
+    subject_id: SubjectId
+    content_text: str
+    source_label: str | None
+    created_by: UserId
+    created_at: datetime
+    source_version: SourceVersion
 
 
 @dataclass(frozen=True, slots=True)
@@ -551,12 +566,22 @@ class TeacherIngestUnavailable:
     body: str
 
 
+@dataclass(frozen=True, slots=True)
+class KbMaterialIngested:
+    """Pedagogical material was versioned into KB Store for A2 retrieval."""
+
+    material: KbMaterial
+    suggested_config_update: bool
+    body: str
+
+
 TeacherIngestResult = (
     TeacherIngestRejected
     | ConfigUpdateDraftCreated
     | ConfigUpdateNoConfirmableFields
     | ConfigUpdateConfirmed
     | ConfigUpdateDraftNotFound
+    | KbMaterialIngested
     | TeacherIngestUnavailable
 )
 

@@ -1,8 +1,9 @@
-"""A6 knowledge curator agent — /actualizar-catedra config update path."""
+"""A6 knowledge curator agent — teacher config update and content ingestion paths."""
 
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -24,6 +25,8 @@ from discord_bot.domain.models import (
     ConfigUpdateNoConfirmableFields,
     ConfigUpdatePublishedField,
     DiscordSurface,
+    KbMaterial,
+    KbMaterialIngested,
     ParticipantRole,
     SourceVersion,
     TeacherIngestRejected,
@@ -38,6 +41,7 @@ from discord_bot.domain.ports.config_store_writer import (
     ConfigStoreWriter,
 )
 from discord_bot.domain.ports.config_update_draft_store import ConfigUpdateDraftStore
+from discord_bot.domain.ports.kb_store import KbMaterialWritten, KbStore
 from discord_bot.domain.ports.llm_client import (
     LLMClient,
     LlmCompletionRequest,
@@ -75,6 +79,7 @@ class A6KnowledgeCurator:
         config_store_writer: ConfigStoreWriter,
         draft_store: ConfigUpdateDraftStore,
         llm_client: LLMClient,
+        kb_store: KbStore | None = None,
         now: Callable[[], datetime] | None = None,
         draft_id_factory: Callable[[], ConfigUpdateDraftId] | None = None,
     ) -> None:
@@ -82,8 +87,41 @@ class A6KnowledgeCurator:
         self._config_store_writer = config_store_writer
         self._draft_store = draft_store
         self._llm_client = llm_client
+        self._kb_store = kb_store
         self._now = now or (lambda: datetime.now(UTC))
         self._draft_id_factory = draft_id_factory or _default_draft_id
+
+    async def ingest_material(self, *, request: TeacherIngestRequest) -> TeacherIngestResult:
+        rejection = _authorize(role=request.role, surface=request.surface)
+        if rejection is not None:
+            return rejection
+        content = request.text.strip()
+        if not content:
+            return TeacherIngestRejected(
+                reason=TeacherIngestRejectionReason.UNSUPPORTED_COMMAND,
+                body=(
+                    "No recibí contenido para incorporar. Enviá el material "
+                    "pedagógico junto con el comando."
+                ),
+            )
+        if self._kb_store is None:
+            return TeacherIngestUnavailable(body=_KB_UNAVAILABLE_BODY)
+
+        write = await self._kb_store.add_material(
+            subject_id=request.subject_id,
+            content_text=content,
+            source_label=request.source_label,
+            created_by=request.user_id,
+        )
+        if not isinstance(write, KbMaterialWritten):
+            return TeacherIngestUnavailable(body=_KB_UNAVAILABLE_BODY)
+
+        suggested = _looks_administrative(content)
+        return KbMaterialIngested(
+            material=write.material,
+            suggested_config_update=suggested,
+            body=_material_ingested_body(material=write.material, suggested=suggested),
+        )
 
     async def propose_config_update(self, *, request: TeacherIngestRequest) -> TeacherIngestResult:
         rejection = _authorize(role=request.role, surface=request.surface)
@@ -311,6 +349,44 @@ _DRAFT_NOT_FOUND_BODY = (
     "No hay un borrador pendiente con ese identificador para esta materia "
     "(puede haber expirado a las 24 horas). Volvé a enviar /actualizar-catedra."
 )
+
+_KB_UNAVAILABLE_BODY = (
+    "No pude incorporar el material en este momento. "
+    "No se guardó nada; volvé a intentarlo más tarde."
+)
+
+_ADMINISTRATIVE_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\bparcial\b.{0,40}\b(es|ser[aá]|pasa|cambia)\b",
+        r"\b(es|ser[aá]|pasa|cambia).{0,40}\bparcial\b",
+        r"\bmodalidad\b.{0,40}\b(pasa|cambia|es|ser[aá])\b",
+        r"\bfecha de (entrega|examen|parcial|final)\b",
+        r"\bregla(s)? de (aprobaci[oó]n|cursada)\b",
+        r"\bentrega\b.{0,40}\b(vence|cierra)\b",
+    )
+)
+
+
+def _looks_administrative(content: str) -> bool:
+    return any(pattern.search(content) for pattern in _ADMINISTRATIVE_PATTERNS)
+
+
+def _material_ingested_body(*, material: KbMaterial, suggested: bool) -> str:
+    lines = [
+        "Material incorporado a la base de conocimiento de la materia "
+        f"(versión {material.source_version})."
+    ]
+    if material.source_label:
+        lines.append(f"Fuente: {material.source_label}.")
+    if suggested:
+        lines.append(
+            "El contenido parece incluir información administrativa (fechas, reglas "
+            "o modalidad). Si querés publicarla como información oficial, enviala "
+            "también con /actualizar-catedra; este comando solo guarda material "
+            "pedagógico."
+        )
+    return "\n".join(lines)
 
 
 def _format_value(value: ConfigStoreFieldValue) -> str:
