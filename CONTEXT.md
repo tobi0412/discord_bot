@@ -247,7 +247,7 @@ Where the fragment body originated — `public` or `dm`. Passed to `OutputPolicy
 _Avoid_: inferring origin only from `TurnContext.origin_visibility`
 
 **publish_target**:
-Where an approved fragment would be written — a registered `discord_surface` or DM. Privacy block applies when `content_origin_visibility` is `dm` and the target is a public guild surface (unless a later slice adds traced transfer).
+Where an approved fragment would be written — a registered `discord_surface`, DM, or explicit channel (controlled gateway replies). Privacy block applies when `content_origin_visibility` is `dm` and the target is a public guild surface, unless the request carries `traced_transfer` (explicit student `publicar:` command).
 _Avoid_: channel_id as the policy key, merge target into `SpecialistReply`
 
 **pre_subject_dm_publish**:
@@ -337,6 +337,14 @@ _Avoid_: help level, tutoring mode
 **KB Store**:
 Versioned pedagogical material with citations. Written by A6 content pipeline; read by A2. Chunk text and citation metadata live here (Postgres).
 _Avoid_: knowledge base table, docs store
+
+**ltm_fact**:
+Minimal cross-session learning fact — `topic` plus `session_closed_at`, partitioned by `user_id + subject_id`. Written when a session expires with a topic; read for new-session continuity and A4 follow-up opportunities; wiped by `/borrar-historial`.
+_Avoid_: raw transcript rows, code snippets in memory, cross-subject facts
+
+**dm_traced_transfer**:
+Explicit student `publicar: <fragmento>` DM command publishing one quoted fragment to the subject's public channel with a visible attribution note. Safety-classified first (crisis levels never publish) and approved by `OutputPolicy` via `traced_transfer`; the only dm→public path.
+_Avoid_: implicit transfers, paraphrased fragments, untraced publishes
 
 **VectorStore**:
 Port for semantic KB retrieval. Index only — embeddings keyed by `chunk_id` + `subject_id`; chunk text and citations remain in KB Store (Postgres). Backend TBD (Pinecone, Chroma, etc.).
