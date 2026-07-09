@@ -33,3 +33,7 @@ class InMemorySubjectRegistry(SubjectRegistry):
                 key=lambda registration: str(registration.subject_id),
             )
         )
+
+    async def upsert_registration(self, registration: SubjectRegistration) -> None:
+        """Create or update one complete subject registration."""
+        self.registrations[registration.subject_id] = registration

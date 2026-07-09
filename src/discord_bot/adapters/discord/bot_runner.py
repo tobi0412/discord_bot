@@ -24,6 +24,7 @@ LOGGER = logging.getLogger(__name__)
 
 GuildIdsProvider = Callable[[], Awaitable[tuple[str, ...]]]
 BackgroundRunner = Callable[[], Coroutine[Any, Any, None]]
+GuildJoinHandler = Callable[[str], Awaitable[None]]
 
 
 class StudentMentionDiscordClient(discord.Client):
@@ -39,6 +40,7 @@ class StudentMentionDiscordClient(discord.Client):
         memory_command_gateway: MemoryCommandGateway | None = None,
         slash_guild_ids_provider: GuildIdsProvider | None = None,
         scheduler_runner: BackgroundRunner | None = None,
+        guild_join_handler: GuildJoinHandler | None = None,
     ) -> None:
         super().__init__(intents=intents)
         self.gateway = gateway
@@ -47,6 +49,7 @@ class StudentMentionDiscordClient(discord.Client):
         self.memory_command_gateway = memory_command_gateway
         self.slash_guild_ids_provider = slash_guild_ids_provider
         self.scheduler_runner = scheduler_runner
+        self.guild_join_handler = guild_join_handler
         self.tree = app_commands.CommandTree(self)
         self._scheduler_task: asyncio.Task[None] | None = None
         # Scaffolding for the outbound edit-target path (issue #33). No producer
@@ -98,6 +101,15 @@ class StudentMentionDiscordClient(discord.Client):
             )
         except Exception:
             LOGGER.exception("public mention gateway failed")
+
+    async def on_guild_join(self, guild: discord.Guild) -> None:
+        """Provision subject infrastructure when the bot joins a guild."""
+        if self.guild_join_handler is None:
+            return
+        try:
+            await self.guild_join_handler(str(guild.id))
+        except Exception:
+            LOGGER.exception("guild join provisioning failed for guild %s", guild.id)
 
 
 def public_mention_intents() -> discord.Intents:

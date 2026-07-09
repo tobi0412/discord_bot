@@ -1,0 +1,93 @@
+"""Dynamic subject provisioning from Discord guild infrastructure."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from datetime import time
+
+from discord_bot.domain.models import (
+    GuildId,
+    GuildProvisioningBlocked,
+    GuildSubjectInfrastructure,
+    SubjectDisplayName,
+    SubjectId,
+    SubjectProvisioningAlreadyExists,
+    SubjectProvisioningCreated,
+    SubjectProvisioningResult,
+    SubjectRegistration,
+)
+from discord_bot.domain.ports.guild_provisioning import GuildProvisioningGateway
+from discord_bot.domain.ports.subject_registry import SubjectRegistrationWriter, SubjectRegistry
+
+DEFAULT_COURSE_TIMEZONE = "America/Argentina/Buenos_Aires"
+DEFAULT_QUIET_HOURS_START = time(2, 0)
+DEFAULT_QUIET_HOURS_END = time(10, 0)
+DEFAULT_DIGEST_DAY = 0
+DEFAULT_DIGEST_HOUR = 14
+
+
+@dataclass(frozen=True, slots=True)
+class SubjectProvisioningService:
+    """Create subject registrations from dynamically provisioned guilds."""
+
+    subject_registry: SubjectRegistry
+    subject_registration_writer: SubjectRegistrationWriter
+    guild_provisioning_gateway: GuildProvisioningGateway
+
+    async def provision_guild(self, *, guild_id: GuildId) -> SubjectProvisioningResult:
+        """Provision one guild idempotently and persist a subject registration."""
+        existing_subject = await self.subject_registry.subject_for_guild(guild_id)
+        if existing_subject is not None:
+            registration = await self.subject_registry.registration_for_subject(existing_subject)
+            if registration is not None:
+                return SubjectProvisioningAlreadyExists(registration=registration)
+
+        provisioned = await self.guild_provisioning_gateway.provision_guild(guild_id)
+        if isinstance(provisioned, GuildProvisioningBlocked):
+            return provisioned
+
+        registration = await self._registration_from_infrastructure(provisioned)
+        await self.subject_registration_writer.upsert_registration(registration)
+        return SubjectProvisioningCreated(registration=registration)
+
+    async def _registration_from_infrastructure(
+        self,
+        infrastructure: GuildSubjectInfrastructure,
+    ) -> SubjectRegistration:
+        subject_id = await self._available_subject_id(
+            base=_slugify(infrastructure.guild_name),
+            guild_id=infrastructure.guild_id,
+        )
+        return SubjectRegistration(
+            subject_id=subject_id,
+            display_name=SubjectDisplayName(infrastructure.guild_name.strip()),
+            guild_id=infrastructure.guild_id,
+            student_public_channel_id=infrastructure.student_public_channel_id,
+            teacher_material_channel_id=infrastructure.teacher_material_channel_id,
+            teacher_digest_channel_id=infrastructure.teacher_digest_channel_id,
+            teacher_crisis_channel_id=infrastructure.teacher_crisis_channel_id,
+            student_role_id=infrastructure.student_role_id,
+            teacher_role_id=infrastructure.teacher_role_id,
+            assistant_role_id=infrastructure.assistant_role_id,
+            course_timezone=DEFAULT_COURSE_TIMEZONE,
+            quiet_hours_start=DEFAULT_QUIET_HOURS_START,
+            quiet_hours_end=DEFAULT_QUIET_HOURS_END,
+            digest_day=DEFAULT_DIGEST_DAY,
+            digest_hour=DEFAULT_DIGEST_HOUR,
+        )
+
+    async def _available_subject_id(self, *, base: str, guild_id: GuildId) -> SubjectId:
+        subject_id = SubjectId(base or f"guild-{guild_id}")
+        existing = await self.subject_registry.registration_for_subject(subject_id)
+        if existing is None or existing.guild_id == guild_id:
+            return subject_id
+        suffix = str(guild_id)[-6:] or str(guild_id)
+        return SubjectId(f"{subject_id}-{suffix}")
+
+
+def _slugify(value: str) -> str:
+    ascii_text = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
+    normalized = re.sub(r"[^a-z0-9]+", "-", ascii_text.lower())
+    return normalized.strip("-")

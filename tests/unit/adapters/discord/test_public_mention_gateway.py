@@ -17,12 +17,15 @@ from discord_bot.adapters.discord.public_mention_gateway import (
     PublicMentionGateway,
 )
 from discord_bot.application.agents.a1_coordinator import A1Coordinator
+from discord_bot.application.subject_provisioning import SubjectProvisioningService
 from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
     DiscordSurface,
     DmDisambiguationPending,
     GuildId,
+    GuildProvisioningResult,
+    GuildSubjectInfrastructure,
     OriginVisibility,
     ParticipantRole,
     SubjectDisplayName,
@@ -748,6 +751,48 @@ async def test_unregistered_guild_mention_stays_silent_with_dispatcher() -> None
     assert dispatcher.publishes == []
 
 
+async def test_public_mention_routes_after_dynamic_subject_provisioning() -> None:
+    registry = InMemorySubjectRegistry()
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeProvisioningGateway(
+            GuildSubjectInfrastructure(
+                guild_id=GuildId("guild-1"),
+                guild_name="Sistemas Multiagente",
+                student_public_channel_id=DiscordChannelId("100"),
+                teacher_material_channel_id=DiscordChannelId("101"),
+                teacher_digest_channel_id=DiscordChannelId("102"),
+                teacher_crisis_channel_id=DiscordChannelId("103"),
+                student_role_id=DiscordRoleId("student-role"),
+                teacher_role_id=DiscordRoleId("teacher-role"),
+                assistant_role_id=DiscordRoleId("assistant-role"),
+            )
+        ),
+    )
+    await service.provision_guild(guild_id=GuildId("guild-1"))
+    handler = RecordingTurnHandler()
+    gateway = PublicMentionGateway(
+        subject_router=InMemorySubjectRouter(registry, dm_candidate_resolver=NoDmCandidates()),
+        subject_registry=registry,
+        turn_handler=handler,
+    )
+    message = FakeMessage(
+        content="<@99> hola",
+        guild_id="guild-1",
+        channel_id="100",
+        author_id="42",
+        mention_ids=("99",),
+        role_ids=("student-role",),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="99")
+
+    assert handled is True
+    assert len(handler.calls) == 1
+    assert handler.calls[0].turn_context.subject_id == SubjectId("sistemas-multiagente")
+
+
 def _registration() -> SubjectRegistration:
     return SubjectRegistration(
         subject_id=SubjectId("math"),
@@ -771,6 +816,15 @@ def _registration() -> SubjectRegistration:
 class NoDmCandidates:
     async def eligible_subjects(self, user_id: object) -> tuple[SubjectId, ...]:
         return ()
+
+
+class FakeProvisioningGateway:
+    def __init__(self, result: GuildProvisioningResult) -> None:
+        self._result = result
+
+    async def provision_guild(self, guild_id: GuildId) -> GuildProvisioningResult:
+        del guild_id
+        return self._result
 
 
 class RecordingTurnHandler:

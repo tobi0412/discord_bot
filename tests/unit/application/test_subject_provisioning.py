@@ -1,0 +1,145 @@
+"""Behavior tests for dynamic subject provisioning."""
+
+from __future__ import annotations
+
+from discord_bot.application.subject_provisioning import SubjectProvisioningService
+from discord_bot.domain.models import (
+    DiscordChannelId,
+    DiscordRoleId,
+    GuildId,
+    GuildProvisioningBlocked,
+    GuildProvisioningResult,
+    GuildSubjectInfrastructure,
+    SubjectId,
+    SubjectProvisioningAlreadyExists,
+    SubjectProvisioningCreated,
+)
+from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
+from tests.fakes.subject_registry import make_subject_registration
+
+DEFAULT_GUILD = GuildId("guild-1")
+
+
+async def test_fresh_guild_provisioning_persists_complete_subject_registration() -> None:
+    registry = InMemorySubjectRegistry()
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(
+            _infrastructure(guild_name="Sistemas Multiagente")
+        ),
+    )
+
+    result = await service.provision_guild(guild_id=GuildId("guild-1"))
+
+    assert isinstance(result, SubjectProvisioningCreated)
+    registration = result.registration
+    assert registration.subject_id == SubjectId("sistemas-multiagente")
+    assert registration.display_name == "Sistemas Multiagente"
+    assert registration.guild_id == GuildId("guild-1")
+    assert registration.student_public_channel_id == DiscordChannelId("student-public")
+    assert registration.teacher_material_channel_id == DiscordChannelId("teacher-material")
+    assert registration.teacher_digest_channel_id == DiscordChannelId("teacher-digest")
+    assert registration.teacher_crisis_channel_id == DiscordChannelId("teacher-crisis")
+    assert registration.student_role_id == DiscordRoleId("student-role")
+    assert registration.teacher_role_id == DiscordRoleId("teacher-role")
+    assert registration.assistant_role_id == DiscordRoleId("assistant-role")
+    assert await registry.subject_for_guild(GuildId("guild-1")) == registration.subject_id
+
+
+async def test_existing_guild_is_idempotent_and_does_not_reprovision() -> None:
+    registration = make_subject_registration(
+        subject_id=SubjectId("math"),
+        guild_id=GuildId("guild-1"),
+    )
+    registry = InMemorySubjectRegistry(registrations={registration.subject_id: registration})
+    gateway = FakeGuildProvisioningGateway(_infrastructure())
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=gateway,
+    )
+
+    result = await service.provision_guild(guild_id=GuildId("guild-1"))
+
+    assert result == SubjectProvisioningAlreadyExists(registration=registration)
+    assert gateway.calls == []
+
+
+async def test_missing_discord_permissions_return_blocked_without_registry_write() -> None:
+    registry = InMemorySubjectRegistry()
+    blocked = GuildProvisioningBlocked(guild_id=GuildId("guild-1"), reason="missing_permissions")
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(blocked),
+    )
+
+    result = await service.provision_guild(guild_id=GuildId("guild-1"))
+
+    assert result == blocked
+    assert await registry.list_subject_registrations() == ()
+
+
+async def test_subject_id_collision_adds_guild_suffix() -> None:
+    existing = make_subject_registration(
+        subject_id=SubjectId("sistemas-multiagente"),
+        guild_id=GuildId("guild-old"),
+    )
+    registry = InMemorySubjectRegistry(registrations={existing.subject_id: existing})
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(
+            _infrastructure(guild_id=GuildId("123456789"))
+        ),
+    )
+
+    result = await service.provision_guild(guild_id=GuildId("123456789"))
+
+    assert isinstance(result, SubjectProvisioningCreated)
+    assert result.registration.subject_id == SubjectId("sistemas-multiagente-456789")
+
+
+async def test_subject_id_slug_removes_accents() -> None:
+    registry = InMemorySubjectRegistry()
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(
+            _infrastructure(guild_name="Matemática Aplicada")
+        ),
+    )
+
+    result = await service.provision_guild(guild_id=GuildId("guild-1"))
+
+    assert isinstance(result, SubjectProvisioningCreated)
+    assert result.registration.subject_id == SubjectId("matematica-aplicada")
+
+
+def _infrastructure(
+    *,
+    guild_id: GuildId = DEFAULT_GUILD,
+    guild_name: str = "Sistemas Multiagente",
+) -> GuildSubjectInfrastructure:
+    return GuildSubjectInfrastructure(
+        guild_id=guild_id,
+        guild_name=guild_name,
+        student_public_channel_id=DiscordChannelId("student-public"),
+        teacher_material_channel_id=DiscordChannelId("teacher-material"),
+        teacher_digest_channel_id=DiscordChannelId("teacher-digest"),
+        teacher_crisis_channel_id=DiscordChannelId("teacher-crisis"),
+        student_role_id=DiscordRoleId("student-role"),
+        teacher_role_id=DiscordRoleId("teacher-role"),
+        assistant_role_id=DiscordRoleId("assistant-role"),
+    )
+
+
+class FakeGuildProvisioningGateway:
+    def __init__(self, result: GuildProvisioningResult) -> None:
+        self._result = result
+        self.calls: list[GuildId] = []
+
+    async def provision_guild(self, guild_id: GuildId) -> GuildProvisioningResult:
+        self.calls.append(guild_id)
+        return self._result

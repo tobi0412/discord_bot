@@ -37,14 +37,14 @@ Useful follow-ups:
 
 ```bash
 docker compose logs -f bot        # tail the running bot
-docker compose run --rm seed      # seed one subject from subject.json (see below)
+docker compose run --rm seed      # optional manual subject seed fallback (see below)
 docker compose down               # stop the stack (add -v to also drop the database volume)
 docker compose up -d --build      # rebuild after changing dependencies or source
 ```
 
 The bot starts the live Discord surface when the required environment variables and
 service credentials are configured. For a full real Discord setup from a fresh
-machine (Discord app, server IDs, seed data, Config Store rows), follow
+machine (Discord app, dynamic subject setup, Config Store rows), follow
 [Full Real Discord Setup](#full-real-discord-setup).
 
 ### Local development without Docker
@@ -67,11 +67,11 @@ uv run pre-commit install            # install quality hooks (recommended)
 | ---- | ------- |
 | Start full stack (Postgres + migrate + bot) | `docker compose up -d` |
 | Rebuild image and restart | `docker compose up -d --build` |
-| Seed a subject (container) | `docker compose run --rm seed` |
+| Seed a subject (container fallback) | `docker compose run --rm seed` |
 | Stop the stack | `docker compose down` (add `-v` to drop the DB volume) |
 | Run bot (host) | `uv run discord-bot` or `uv run python -m discord_bot` |
 | Apply DB migrations | `uv run discord-bot-migrate` (uses `DATABASE_URL`) |
-| Seed a subject registry row | `uv run discord-bot-seed-subject --file subject.json` |
+| Seed a subject registry row manually | `uv run discord-bot-seed-subject --file subject.json` |
 | Create migration revision | `uv run alembic -c src/discord_bot/adapters/persistence/alembic.ini revision -m "description"` |
 | Lint | `uv run ruff check .` |
 | Format | `uv run ruff format .` |
@@ -87,11 +87,34 @@ Local pre-commit hooks mirror the [CI workflow](.github/workflows/ci.yml): Ruff 
 
 `main` requires pull requests (no direct pushes), allows **squash and merge** only, and requires the **CI** workflow (job: _Lint, type-check, unit tests_) to pass before merge. See [`CONTRIBUTING.md`](CONTRIBUTING.md#branch-protection).
 
-## Subject Registry Seed
+## Subject Registry Onboarding
 
-`subject_registry` is ops-owned bootstrap data for one subject's Discord guild, registered channels, role IDs, and stored UTC schedule fields. It is not written by A6 or Config Store.
+`subject_registry` is bootstrap data for one subject's Discord guild, registered channels,
+role IDs, and stored UTC schedule fields. It is not written by A6 or Config Store.
 
+By default, the live bot can create this registration dynamically when it joins a
+Discord server. It discovers or creates these resources by name:
+
+| Surface | Discord name |
+| ------- | ------------ |
+| Student public channel | `bot-estudiantes` |
+| Teacher material channel | `bot-material-docente` |
+| Teacher digest channel | `bot-feedback-docente` |
+| Teacher crisis channel | `bot-crisis-docente` |
+| Student role | `Estudiante` |
+| Teacher role | `Docente` |
+| Assistant role | `Ayudante` |
+
+The generated `subject_id` is a slug of the Discord guild name, with a guild-id
+suffix added only if that slug already belongs to another registered guild. Schedule
+defaults use UTC quiet hours `02:00`-`10:00`, Monday digest day, and digest hour `14`.
+If Discord permissions prevent discovery or creation, the bot records a blocked setup
+result and sends a non-substantive setup note to the server system channel or first
+available text channel when possible.
+
+Manual seed files remain supported for local/dev environments and controlled migrations.
 Create a JSON file with one complete registration:
+
 
 ```json
 {
@@ -208,7 +231,7 @@ OutputPolicy, outbound dispatch, and LLM calls. Prompt and completion text are n
 logged; trace metadata includes IDs, logical caller, model alias, latency, outcomes,
 and character counts.
 
-### 4. Build, start, and seed one subject
+### 4. Build, start, and provision one subject
 
 Start Postgres, apply migrations, and start the bot with one command (the image
 builds on first run):
@@ -217,7 +240,13 @@ builds on first run):
 docker compose up -d
 ```
 
-Create `subject.json` with the Discord IDs you copied:
+Add the bot to the Discord server. On guild join, the bot dynamically creates or
+discovers the registered channels and roles listed in
+[Subject Registry Onboarding](#subject-registry-onboarding), then writes the
+`subject_registry` row. If setup is blocked by Discord permissions, fix the bot role
+permissions and re-add/restart the bot, or use the manual seed fallback below.
+
+Manual fallback: create `subject.json` with the Discord IDs you copied:
 
 ```json
 {
@@ -246,7 +275,8 @@ docker compose run --rm seed
 ```
 
 The `seed` service mounts `subject.json` and runs `discord-bot-seed-subject`. It is
-idempotent by `subject_id`; rerun it after editing `subject.json`.
+idempotent by `subject_id`; rerun it after editing `subject.json`. This path is still
+supported for local/dev setup and controlled migrations.
 
 ### 5. Populate Config Store (dynamic path vs. dev bootstrap)
 

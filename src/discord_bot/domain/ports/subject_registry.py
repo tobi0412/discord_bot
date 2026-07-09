@@ -21,3 +21,10 @@ class SubjectRegistry(Protocol):
 
     async def list_subject_registrations(self) -> tuple[SubjectRegistration, ...]:
         """Return all registered subjects."""
+
+
+class SubjectRegistrationWriter(Protocol):
+    """Persist complete subject registrations."""
+
+    async def upsert_registration(self, registration: SubjectRegistration) -> None:
+        """Create or update one complete subject registration."""

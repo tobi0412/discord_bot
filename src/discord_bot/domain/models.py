@@ -331,6 +331,57 @@ class SubjectRegistration:
 
 
 @dataclass(frozen=True, slots=True)
+class GuildSubjectInfrastructure:
+    """Discord guild resources discovered or created for subject onboarding."""
+
+    guild_id: GuildId
+    guild_name: str
+    student_public_channel_id: DiscordChannelId
+    teacher_material_channel_id: DiscordChannelId
+    teacher_digest_channel_id: DiscordChannelId
+    teacher_crisis_channel_id: DiscordChannelId
+    student_role_id: DiscordRoleId
+    teacher_role_id: DiscordRoleId
+    assistant_role_id: DiscordRoleId
+
+
+@dataclass(frozen=True, slots=True)
+class GuildProvisioningBlocked:
+    """Dynamic guild provisioning could not complete safely."""
+
+    guild_id: GuildId
+    reason: str
+    setup_channel_id: DiscordChannelId | None = None
+    body: str = (
+        "No pude completar la configuración automática del servidor. "
+        "Revisá que el bot tenga permisos para ver canales, crear canales y roles, "
+        "o cargá la materia manualmente con el seed de subject_registry."
+    )
+
+
+GuildProvisioningResult = GuildSubjectInfrastructure | GuildProvisioningBlocked
+
+
+@dataclass(frozen=True, slots=True)
+class SubjectProvisioningCreated:
+    """A subject registration was created from dynamic guild provisioning."""
+
+    registration: SubjectRegistration
+
+
+@dataclass(frozen=True, slots=True)
+class SubjectProvisioningAlreadyExists:
+    """The guild already had a persisted subject registration."""
+
+    registration: SubjectRegistration
+
+
+SubjectProvisioningResult = (
+    SubjectProvisioningCreated | SubjectProvisioningAlreadyExists | GuildProvisioningBlocked
+)
+
+
+@dataclass(frozen=True, slots=True)
 class ActiveEvaluable:
     """Published evaluable with the minimum assistance strictness for OutputPolicy."""
 

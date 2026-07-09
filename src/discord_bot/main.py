@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from discord_bot.adapters.discord import (
     DiscordClient,
     DiscordCrisisThreadGateway,
+    DiscordGuildProvisioningGateway,
     DiscordMembershipReaderAdapter,
     FollowUpCommandGateway,
     MemoryCommandGateway,
@@ -63,9 +64,13 @@ from discord_bot.application.publishing.dm_transfer import (
     dm_transfer_reply_body,
     transfer_dm_fragment,
 )
+from discord_bot.application.subject_provisioning import SubjectProvisioningService
 from discord_bot.domain.models import (
     ActiveSpecialist,
+    AssistanceMode,
     ConfigUpdateConfirmationRequest,
+    GuildId,
+    GuildProvisioningBlocked,
     OriginVisibility,
     SubjectId,
     TeacherIngestRequest,
@@ -80,7 +85,11 @@ from discord_bot.domain.ports.llm_client import LLMClient
 from discord_bot.domain.ports.ltm_store import LtmStore
 from discord_bot.domain.ports.memory_store import MemoryStore
 from discord_bot.domain.ports.observability import NoopTraceRecorder, TraceRecorder
-from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher, PublishTarget
+from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundDispatcher,
+    OutboundDispatchRequest,
+    PublishTarget,
+)
 from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
@@ -315,6 +324,14 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
         follow_up_store=follow_up_store,
     )
     client.slash_guild_ids_provider = _RegisteredGuildIdsProvider(subject_registry)
+    client.guild_join_handler = _GuildJoinHandler(
+        provisioning_service=SubjectProvisioningService(
+            subject_registry=subject_registry,
+            subject_registration_writer=subject_registry,
+            guild_provisioning_gateway=DiscordGuildProvisioningGateway(client),
+        ),
+        outbound_dispatcher=outbound_dispatcher,
+    )
     client.scheduler_runner = scheduler.run_forever
     return client
 
@@ -373,6 +390,35 @@ class _RegisteredGuildIdsProvider:
     async def __call__(self) -> tuple[str, ...]:
         registrations = await self._subject_registry.list_subject_registrations()
         return tuple(str(registration.guild_id) for registration in registrations)
+
+
+class _GuildJoinHandler:
+    """Adapter-local callable for dynamic subject onboarding on guild join."""
+
+    def __init__(
+        self,
+        *,
+        provisioning_service: SubjectProvisioningService,
+        outbound_dispatcher: OutboundDispatcher,
+    ) -> None:
+        self._provisioning_service = provisioning_service
+        self._outbound_dispatcher = outbound_dispatcher
+
+    async def __call__(self, guild_id: str) -> None:
+        result = await self._provisioning_service.provision_guild(guild_id=GuildId(guild_id))
+        if not isinstance(result, GuildProvisioningBlocked):
+            return
+        if result.setup_channel_id is None:
+            return
+        await self._outbound_dispatcher.dispatch(
+            OutboundDispatchRequest(
+                body=result.body,
+                assistance_mode=AssistanceMode.NORMAL,
+                publish_target=PublishTarget.channel(str(result.setup_channel_id)),
+                subject_id=None,
+                user_id=UserId("guild-setup"),
+            )
+        )
 
 
 class _StudentTurnHandler:

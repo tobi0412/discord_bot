@@ -21,6 +21,7 @@ from discord_bot.domain.ports.feedback_store import (
 )
 from discord_bot.domain.ports.follow_up_opportunity_source import FollowUpOpportunitySource
 from discord_bot.domain.ports.follow_up_store import FollowUpStore
+from discord_bot.domain.ports.guild_provisioning import GuildProvisioningGateway
 from discord_bot.domain.ports.kb_store import (
     KbMaterialWritten,
     KbStore,
@@ -73,7 +74,7 @@ from discord_bot.domain.ports.safety_classifier import (
     SafetyClassificationUnavailable,
     SafetyClassifier,
 )
-from discord_bot.domain.ports.subject_registry import SubjectRegistry
+from discord_bot.domain.ports.subject_registry import SubjectRegistrationWriter, SubjectRegistry
 from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouterRequest
 
 __all__ = [
@@ -99,6 +100,7 @@ __all__ = [
     "FeedbackWriteUnavailable",
     "FollowUpOpportunitySource",
     "FollowUpStore",
+    "GuildProvisioningGateway",
     "LLMClient",
     "LlmCompletionRequest",
     "LlmCompletionResult",
@@ -126,6 +128,7 @@ __all__ = [
     "SafetyClassificationUnavailable",
     "SafetyClassifier",
     "SubjectRegistry",
+    "SubjectRegistrationWriter",
     "SubjectRouter",
     "SubjectRouterRequest",
     "SpanId",

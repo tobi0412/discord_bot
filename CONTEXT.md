@@ -74,6 +74,14 @@ _Avoid_: local-time scheduler decisions, timezone-dependent DB values, per-adapt
 Ops-owned bootstrap write path that creates or updates one complete `subject_registry` row before runtime uses it. Exposed as a CLI/composition-root concern backed by the persistence adapter, with JSON input as the primary path and flags allowed for local smoke usage; agents and Config Store do not own this write path.
 _Avoid_: A6 onboarding writes, Config Store subject setup, mutating registry through student turns
 
+**dynamic_subject_provisioning**:
+Runtime onboarding path triggered when the bot joins a Discord guild. It discovers or creates the registered channel and role surfaces, writes one complete `subject_registration` through the subject registry writer, and leaves existing seed-based setup available as a manual/dev fallback. It is composition/infrastructure work, not A6 Config Store truth.
+_Avoid_: agent-owned onboarding, subject setup in Config Store, processing student turns before registration exists
+
+**guild_provisioning_blocked**:
+Safe outcome when dynamic onboarding cannot discover or create required guild resources, usually due to missing Discord permissions or unavailable guild state. The bot may send a non-substantive setup note to an available setup channel through `OutboundDispatcher`, but must not run student agents for that guild.
+_Avoid_: partial subject_registration, guessed channel IDs, silent student processing
+
 **AuthRoleCheck**:
 Infrastructure port that validates guild, `discord_surface`, and Discord role membership before `teacher_ingest` or other restricted flows. Uses role IDs from `subject_registry`.
 _Avoid_: permission heuristics, LLM auth
