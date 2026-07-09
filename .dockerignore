@@ -1,0 +1,26 @@
+# Keep secrets, virtualenvs, and caches out of the build context.
+.git
+.gitignore
+
+# Local secrets — never bake into an image.
+.env
+.env.local
+.env.*.local
+
+# Virtual environments
+.venv
+
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Tool caches
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/

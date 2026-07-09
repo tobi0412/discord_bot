@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import sys
 from collections.abc import Mapping
 from datetime import time
@@ -28,6 +27,7 @@ from discord_bot.domain.models import (
     SubjectId,
     SubjectRegistration,
 )
+from discord_bot.settings import DatabaseSettings
 
 _TEXT_FIELDS = (
     "subject_id",
@@ -179,9 +179,9 @@ def registration_from_args(args: argparse.Namespace) -> SubjectRegistration:
 
 
 def database_url_from_env() -> str:
-    """Return DATABASE_URL from the environment."""
-    url = os.environ.get("DATABASE_URL")
-    if url is None or url.strip() == "":
+    """Return DATABASE_URL loaded from the environment or .env."""
+    url = DatabaseSettings().database_url
+    if url.strip() == "":
         msg = "DATABASE_URL is not set (see .env.example)"
         raise RuntimeError(msg)
     return url

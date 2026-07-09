@@ -15,5 +15,47 @@ services:
       timeout: 5s
       retries: 10
 
+  # One-shot: apply Alembic migrations, then exit. The bot waits for this to
+  # finish successfully before it starts.
+  migrate:
+    build: .
+    command: discord-bot-migrate
+    env_file: .env
+    environment:
+      # Inside the compose network the database host is the `postgres` service,
+      # not `localhost`. This overrides DATABASE_URL from .env for containers.
+      DATABASE_URL: postgresql+psycopg://user:password@postgres:5432/discord_bot
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # The live Discord bot.
+  bot:
+    build: .
+    command: discord-bot
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://user:password@postgres:5432/discord_bot
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Optional: seed one subject_registry row from subject.json. Not started by a
+  # plain `docker compose up`; run it explicitly:
+  #   docker compose run --rm seed
+  seed:
+    build: .
+    command: discord-bot-seed-subject --file subject.json
+    profiles: ["seed"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://user:password@postgres:5432/discord_bot
+    volumes:
+      - ./subject.json:/app/subject.json:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   postgres_data:

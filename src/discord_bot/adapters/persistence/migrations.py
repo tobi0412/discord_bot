@@ -2,21 +2,22 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
 
+from discord_bot.settings import DatabaseSettings
+
 _PERSISTENCE_DIR = Path(__file__).resolve().parent
 ALEMBIC_INI = _PERSISTENCE_DIR / "alembic.ini"
 
 
 def database_url_from_env() -> str:
-    """Return ``DATABASE_URL`` from the environment."""
-    url = os.environ.get("DATABASE_URL")
-    if url is None or url.strip() == "":
+    """Return ``DATABASE_URL`` loaded from the environment or ``.env``."""
+    url = DatabaseSettings().database_url
+    if url.strip() == "":
         msg = "DATABASE_URL is not set (see .env.example)"
         raise RuntimeError(msg)
     return url

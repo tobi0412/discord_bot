@@ -6,47 +6,70 @@ Discord-based multi-agent assistant for university courses. One bot identity and
 
 ## Prerequisites
 
-- **Python 3.12+**
-- **[uv](https://docs.astral.sh/uv/)** — package manager (lockfile: `uv.lock`)
-- **Optional:** Docker or a local Postgres instance for persistence work.
+- **[Docker](https://docs.docker.com/get-docker/) with Compose v2** — the primary way to run the bot, database, and migrations together.
+- **Optional (local development without containers):**
+  - **Python 3.12+**
+  - **[uv](https://docs.astral.sh/uv/)** — package manager (lockfile: `uv.lock`)
 
 ## Quickstart
 
+The whole application — Postgres, database migrations, and the bot — starts with a
+single command once your `.env` is filled in.
+
 ```bash
-# Install dependencies
-uv sync
-
-# Configure environment
+# 1. Configure environment
 cp .env.example .env
-# Edit .env with your local values (see Secrets policy below)
+# Edit .env with your local values: DISCORD_TOKEN, LITELLM_MODEL_DEFAULT, and the
+# provider API key. See Secrets policy below and Full Real Discord Setup.
 
-# Start local Postgres when working on persistence
-docker compose up -d postgres
-
-# Apply persistence migrations (requires Postgres and DATABASE_URL in .env)
-uv run discord-bot-migrate
-
-# Run the live Discord bot
-uv run discord-bot
-
-# Run tests
-uv run pytest
-
-# Install pre-commit hooks (recommended)
-uv run pre-commit install
+# 2. Start everything (builds the image on first run)
+docker compose up -d
 ```
 
-The current entry point starts the live Discord bot when required environment variables and
-service credentials are configured.
+`docker compose up -d` brings up the `postgres`, `migrate`, and `bot` services in
+order: Postgres becomes healthy, the `migrate` service applies all Alembic
+migrations and exits, then the `bot` service starts. Inside the Compose network the
+services reach Postgres at host `postgres`, so Compose overrides `DATABASE_URL` for
+the containers; the `localhost` value in `.env` is only used by the optional
+host-based `uv` workflow.
 
-For a full real Discord setup from a fresh machine, follow
-[Full Real Discord Setup](#full-real-discord-setup) before running `uv run discord-bot`.
+Useful follow-ups:
+
+```bash
+docker compose logs -f bot        # tail the running bot
+docker compose run --rm seed      # seed one subject from subject.json (see below)
+docker compose down               # stop the stack (add -v to also drop the database volume)
+docker compose up -d --build      # rebuild after changing dependencies or source
+```
+
+The bot starts the live Discord surface when the required environment variables and
+service credentials are configured. For a full real Discord setup from a fresh
+machine (Discord app, server IDs, seed data, Config Store rows), follow
+[Full Real Discord Setup](#full-real-discord-setup).
+
+### Local development without Docker
+
+To run the bot directly on your host (for example, to iterate with a debugger) you
+still need a Postgres instance — the Compose one works:
+
+```bash
+uv sync                              # install dependencies
+docker compose up -d postgres        # start only Postgres
+uv run discord-bot-migrate           # apply migrations (uses DATABASE_URL from .env)
+uv run discord-bot                   # run the bot
+uv run pytest                        # run tests
+uv run pre-commit install            # install quality hooks (recommended)
+```
 
 ## Commands
 
 | Task | Command |
 | ---- | ------- |
-| Run bot | `uv run discord-bot` or `uv run python -m discord_bot` |
+| Start full stack (Postgres + migrate + bot) | `docker compose up -d` |
+| Rebuild image and restart | `docker compose up -d --build` |
+| Seed a subject (container) | `docker compose run --rm seed` |
+| Stop the stack | `docker compose down` (add `-v` to drop the DB volume) |
+| Run bot (host) | `uv run discord-bot` or `uv run python -m discord_bot` |
 | Apply DB migrations | `uv run discord-bot-migrate` (uses `DATABASE_URL`) |
 | Seed a subject registry row | `uv run discord-bot-seed-subject --file subject.json` |
 | Create migration revision | `uv run alembic -c src/discord_bot/adapters/persistence/alembic.ini revision -m "description"` |
@@ -90,7 +113,14 @@ Create a JSON file with one complete registration:
 }
 ```
 
-Then run:
+Then seed it. With the Compose stack running, use the `seed` service (it mounts
+`subject.json` into the container):
+
+```bash
+docker compose run --rm seed
+```
+
+Or, in the host-based `uv` workflow:
 
 ```bash
 uv run discord-bot-seed-subject --file subject.json
@@ -113,7 +143,7 @@ is limited to the surfaces currently wired in code.
 3. In **Bot > Privileged Gateway Intents**, enable **Message Content Intent** and
    **Server Members Intent**. The runtime enables both intents in code because it needs
    message text and role membership for routing.
-4. In **Installation** or **OAuth2 URL Generator**, add the bot to your dev server with
+4. In **OAuth2**, add the bot to your dev server with
    the `bot` scope. For the current real setup, grant at least:
    - View Channels
    - Send Messages
@@ -171,12 +201,13 @@ DATABASE_URL=postgresql+psycopg://user:password@localhost:5432/discord_bot
 If you choose another LiteLLM provider, set `LITELLM_MODEL_DEFAULT` to that provider's
 model alias and add the provider API key expected by LiteLLM instead of `OPENAI_API_KEY`.
 
-### 4. Install, migrate, and seed one subject
+### 4. Build, start, and seed one subject
+
+Start Postgres, apply migrations, and start the bot with one command (the image
+builds on first run):
 
 ```bash
-uv sync
-docker compose up -d postgres
-uv run discord-bot-migrate
+docker compose up -d
 ```
 
 Create `subject.json` with the Discord IDs you copied:
@@ -201,16 +232,42 @@ Create `subject.json` with the Discord IDs you copied:
 }
 ```
 
-Then seed it:
+Then seed it into the running database:
 
 ```bash
-uv run discord-bot-seed-subject --file subject.json
+docker compose run --rm seed
 ```
 
-### 5. Add minimal Config Store rows
+The `seed` service mounts `subject.json` and runs `discord-bot-seed-subject`. It is
+idempotent by `subject_id`; rerun it after editing `subject.json`.
 
-The current live specialist is A3 admin. Add at least one administrative field plus
-`active_evaluables` so the admin path and output policy have data:
+### 5. Populate Config Store (dynamic path vs. dev bootstrap)
+
+The current live specialist is A3 admin, which answers from Config Store data. Two
+things must be true before the bot can publish a student answer:
+
+- **`active_evaluables` must exist** — this row is not optional. `OutputPolicy`
+  reads it on every publishable turn, and if it is missing it returns
+  `Unavailable` and the bot **fails closed** (publishes nothing — the "Fail closed"
+  invariant in [`AGENTS.md`](AGENTS.md)). An empty list (`[]`) is the valid
+  "no active evaluables" default.
+- **At least one administrative field** (for example `dates`) so A3 has something
+  to cite when a student asks about it.
+
+**The intended, dynamic way — A6 teacher curation.** In production, teachers do not
+touch the database. A teacher or assistant posts in the registered
+**teacher-material channel** with `/actualizar-catedra <texto>`. The A6 Knowledge
+Curator (`application/agents/a6_curator.py`) extracts config fields (`dates`,
+`rules`, `modality`, `active_evaluables`) from the message, creates a 24h **draft**,
+and — only after the teacher confirms — publishes to `config_store_fields` with
+version history and optimistic-concurrency checks. This path is authorized
+(teacher/assistant role only, correct channel only) and auditable. It is the real
+mechanism for keeping course config current.
+
+**The dev/demo bootstrap — direct SQL.** To try the *student* path immediately
+without first wiring the teacher role, channel, and a propose→confirm round-trip,
+you can seed the two rows directly. This bypasses A6, version history, and
+authorization, so use it only for local demos:
 
 ```sql
 insert into config_store_fields (subject_id, field_key, value_text, source_version)
@@ -228,12 +285,16 @@ With the Docker Compose database, one direct way to run that SQL is:
 docker compose exec postgres psql -U user -d discord_bot
 ```
 
-Paste the SQL, then quit `psql` with `\q`.
+Paste the SQL, then quit `psql` with `\q`. Use the `subject_id` you seeded in
+step 4 (the seed normalizes it to a slug, e.g. `sistemas-multiagente`).
 
-### 6. Run and test
+### 6. Test the running bot
+
+The bot is already running from `docker compose up -d`. Tail its logs to confirm it
+connected to Discord:
 
 ```bash
-uv run discord-bot
+docker compose logs -f bot
 ```
 
 In the registered `student_public` channel, mention the bot:
@@ -259,9 +320,9 @@ Before running the demo:
 
 1. In the Discord Developer Portal, enable **Message Content Intent** and **Server Members Intent** for the bot.
 2. Fill `.env` with `DISCORD_TOKEN`, `DATABASE_URL`, `LITELLM_MODEL_DEFAULT`, and the provider API key for the configured LiteLLM model. See [Full Real Discord Setup](#full-real-discord-setup) for how to get them.
-3. Start Postgres and run `uv run discord-bot-migrate`.
-4. Seed one `subject_registry` row with `uv run discord-bot-seed-subject --file subject.json`.
-5. Ensure Config Store has the administrative field you want to demo, plus `active_evaluables`.
+3. Start the stack with `docker compose up -d` (this applies migrations automatically).
+4. Seed one `subject_registry` row with `docker compose run --rm seed`.
+5. Ensure Config Store has the administrative field you want to demo, plus `active_evaluables` (required — `OutputPolicy` fails closed without it). Populate it the dynamic way via the A6 teacher flow, or use the dev bootstrap SQL — see [Populate Config Store](#5-populate-config-store-dynamic-path-vs-dev-bootstrap).
 
 For a local/dev real demo, the minimum Config Store rows look like:
 
@@ -275,13 +336,8 @@ set value_text = excluded.value_text,
     source_version = excluded.source_version;
 ```
 
-Then run:
-
-```bash
-uv run discord-bot
-```
-
-Mention the bot in the registered student public channel:
+The bot is already running from `docker compose up -d`. Mention the bot in the
+registered student public channel:
 
 ```text
 @bot ¿cuándo es el parcial?

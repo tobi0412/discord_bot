@@ -18,3 +18,21 @@ class AppSettings(BaseSettings):
     database_url: str
     litellm_model_default: str
     a3_human_referral: str = "Consultá el canal oficial de la cátedra."
+
+
+class DatabaseSettings(BaseSettings):
+    """Database configuration for migration and seed CLIs.
+
+    Loads ``DATABASE_URL`` from the process environment or ``.env`` so the
+    persistence tools behave like the bot, which reads ``.env`` via
+    :class:`AppSettings`. ``database_url`` defaults to empty so callers can
+    emit a friendly "not set" message instead of a validation traceback.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    database_url: str = ""
