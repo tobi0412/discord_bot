@@ -32,6 +32,9 @@ from discord_bot.adapters.persistence.sqlalchemy_config_update_draft_store impor
 from discord_bot.adapters.persistence.sqlalchemy_crisis_case_store import (
     SqlAlchemyCrisisCaseStore,
 )
+from discord_bot.adapters.persistence.sqlalchemy_digest_delivery_log import (
+    SqlAlchemyDigestDeliveryLog,
+)
 from discord_bot.adapters.persistence.sqlalchemy_dm_disambiguation_store import (
     SqlAlchemyDmDisambiguationStore,
 )
@@ -230,6 +233,7 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
     )
     scheduler = PeriodicAgentScheduler(
         subject_registry=subject_registry,
+        digest_delivery_log=SqlAlchemyDigestDeliveryLog(session),
         follow_up_runner=follow_up_agent,
         digest_builder=feedback_digest_service,
         outbound_dispatcher=outbound_dispatcher,

@@ -15,6 +15,7 @@ from discord_bot.domain.models import (
     SubjectRegistration,
     UserId,
 )
+from discord_bot.domain.ports.digest_delivery_log import DigestDeliveryLog
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatcher,
     OutboundDispatchRequest,
@@ -53,6 +54,7 @@ class PeriodicAgentScheduler:
         follow_up_runner: FollowUpCycleRunner | None = None,
         digest_builder: DigestBuilder | None = None,
         outbound_dispatcher: OutboundDispatcher,
+        digest_delivery_log: DigestDeliveryLog | None = None,
         now: Callable[[], datetime] | None = None,
         tick_interval_seconds: float = DEFAULT_TICK_INTERVAL_SECONDS,
     ) -> None:
@@ -62,6 +64,7 @@ class PeriodicAgentScheduler:
         self._outbound_dispatcher = outbound_dispatcher
         self._now = now or (lambda: datetime.now(UTC))
         self._tick_interval_seconds = tick_interval_seconds
+        self._digest_delivery_log = digest_delivery_log
         self._digest_sent_on: dict[SubjectId, date] = {}
 
     async def run_forever(self) -> None:
@@ -96,7 +99,7 @@ class PeriodicAgentScheduler:
             return
         if now.hour != registration.digest_hour:
             return
-        if self._digest_sent_on.get(registration.subject_id) == now.date():
+        if await self._digest_already_sent(registration.subject_id, now.date()):
             return
         try:
             body = await self._digest_builder.build(subject_id=registration.subject_id)
@@ -109,6 +112,17 @@ class PeriodicAgentScheduler:
                     user_id=SCHEDULER_USER,
                 )
             )
-            self._digest_sent_on[registration.subject_id] = now.date()
+            await self._record_digest_sent(registration.subject_id, now.date())
         except Exception:
             logger.exception("weekly digest failed for subject %s", registration.subject_id)
+
+    async def _digest_already_sent(self, subject_id: SubjectId, on_date: date) -> bool:
+        if self._digest_delivery_log is not None:
+            return await self._digest_delivery_log.was_sent(subject_id=subject_id, on_date=on_date)
+        return self._digest_sent_on.get(subject_id) == on_date
+
+    async def _record_digest_sent(self, subject_id: SubjectId, on_date: date) -> None:
+        if self._digest_delivery_log is not None:
+            await self._digest_delivery_log.record_sent(subject_id=subject_id, on_date=on_date)
+            return
+        self._digest_sent_on[subject_id] = on_date

@@ -154,3 +154,12 @@ class CrisisTranscriptAccessAuditRow(Base):
     requested_at: Mapped[str] = mapped_column()
     outcome: Mapped[str] = mapped_column()
     message_count: Mapped[int] = mapped_column()
+
+
+class DigestDeliveryRow(Base):
+    """One delivered weekly digest per subject and slot date."""
+
+    __tablename__ = "digest_deliveries"
+
+    subject_id: Mapped[str] = mapped_column(primary_key=True)
+    sent_on: Mapped[str] = mapped_column(primary_key=True)
