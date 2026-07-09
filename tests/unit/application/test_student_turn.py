@@ -857,3 +857,37 @@ async def test_absent_topic_proposal_keeps_prior_intent() -> None:
     persisted = await memory_store.load_stm(user_id=USER, subject_id=SUBJECT)
     assert persisted is not None
     assert persisted.active_intent == "tema anterior"
+
+
+async def test_new_session_seeds_continuity_topic_from_ltm() -> None:
+    from discord_bot.domain.models import LtmFact
+    from tests.fakes.ltm_store import FakeLtmStore
+
+    memory_store, policy, dispatcher, a1, safety = _setup()
+    ltm = FakeLtmStore()
+    await ltm.record_fact(
+        LtmFact(
+            user_id=USER,
+            subject_id=SUBJECT,
+            topic="derivadas parciales",
+            session_closed_at=datetime(2026, 7, 1, 10, 0, tzinfo=UTC),
+        )
+    )
+
+    result = await student_turn(
+        turn_context=_turn_context(message="¿seguimos con eso?"),
+        publish_target=PUBLIC_TARGET,
+        content_origin_visibility=OriginVisibility.PUBLIC,
+        safety_classifier=safety,
+        a1=a1,
+        memory_store=memory_store,
+        output_policy=policy,
+        outbound_dispatcher=dispatcher,
+        specialists=_test_specialists(),
+        ltm_store=ltm,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    persisted = await memory_store.load_stm(user_id=USER, subject_id=SUBJECT)
+    assert persisted is not None
+    assert persisted.active_intent == "derivadas parciales"

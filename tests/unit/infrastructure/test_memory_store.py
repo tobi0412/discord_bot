@@ -171,3 +171,87 @@ async def test_in_process_memory_store_loads_freshest_open_bound_subject() -> No
     )
 
     assert await store.load_bound_subject_id(user_id=user_id) == calculus
+
+
+async def test_expired_session_with_topic_records_ltm_fact() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from discord_bot.domain.models import StmSnapshot, SubjectId, UserId
+    from discord_bot.infrastructure.memory_store import InProcessMemoryStore
+    from tests.fakes.ltm_store import FakeLtmStore
+
+    closed_at = datetime(2026, 7, 8, 12, 0, tzinfo=UTC)
+    ltm = FakeLtmStore()
+    store = InProcessMemoryStore(
+        ltm_store=ltm,
+        now=lambda: closed_at + timedelta(hours=2),
+    )
+    await store.save_stm(
+        user_id=UserId("student-1"),
+        subject_id=SubjectId("algebra"),
+        snapshot=StmSnapshot(
+            subject_id=SubjectId("algebra"),
+            active_intent="límites laterales",
+            last_turn_at=closed_at,
+            confidence=0.9,
+            active_specialist=None,
+        ),
+    )
+
+    loaded = await store.load_stm(user_id=UserId("student-1"), subject_id=SubjectId("algebra"))
+
+    assert loaded is None
+    assert len(ltm.facts) == 1
+    fact = ltm.facts[0]
+    assert fact.topic == "límites laterales"
+    assert fact.session_closed_at == closed_at
+
+
+async def test_expired_session_without_topic_records_nothing() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from discord_bot.domain.models import StmSnapshot, SubjectId, UserId
+    from discord_bot.infrastructure.memory_store import InProcessMemoryStore
+    from tests.fakes.ltm_store import FakeLtmStore
+
+    closed_at = datetime(2026, 7, 8, 12, 0, tzinfo=UTC)
+    ltm = FakeLtmStore()
+    store = InProcessMemoryStore(ltm_store=ltm, now=lambda: closed_at + timedelta(hours=2))
+    await store.save_stm(
+        user_id=UserId("student-1"),
+        subject_id=SubjectId("algebra"),
+        snapshot=StmSnapshot(
+            subject_id=SubjectId("algebra"),
+            active_intent=None,
+            last_turn_at=closed_at,
+            confidence=0.9,
+            active_specialist=None,
+        ),
+    )
+
+    await store.load_stm(user_id=UserId("student-1"), subject_id=SubjectId("algebra"))
+
+    assert ltm.facts == []
+
+
+async def test_clear_stm_also_clears_ltm_facts() -> None:
+    from datetime import UTC, datetime
+
+    from discord_bot.domain.models import LtmFact, SubjectId, UserId
+    from discord_bot.infrastructure.memory_store import InProcessMemoryStore
+    from tests.fakes.ltm_store import FakeLtmStore
+
+    ltm = FakeLtmStore()
+    await ltm.record_fact(
+        LtmFact(
+            user_id=UserId("student-1"),
+            subject_id=SubjectId("algebra"),
+            topic="límites",
+            session_closed_at=datetime(2026, 7, 8, 12, 0, tzinfo=UTC),
+        )
+    )
+    store = InProcessMemoryStore(ltm_store=ltm)
+
+    await store.clear_stm(user_id=UserId("student-1"), subject_id=SubjectId("algebra"))
+
+    assert ltm.facts == []

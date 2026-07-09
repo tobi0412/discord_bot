@@ -40,6 +40,7 @@ from discord_bot.domain.models import (
 )
 from discord_bot.domain.ports.assistance_mode_resolver import AssistanceModeResolver
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
+from discord_bot.domain.ports.ltm_store import LtmStore
 from discord_bot.domain.ports.memory_store import MemoryStore
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatcher,
@@ -118,6 +119,7 @@ async def student_turn(
     specialists: SpecialistRegistry | None = None,
     crisis_escalation: CrisisEscalation | None = None,
     assistance_mode_resolver: AssistanceModeResolver | None = None,
+    ltm_store: LtmStore | None = None,
 ) -> StudentTurnResult:
     """Classify safety, route agents, publish specialist fragments, and persist STM."""
     if turn_context.subject_id is None:
@@ -130,6 +132,7 @@ async def student_turn(
         user_id=user_id,
         subject_id=subject_id,
         turn_context=turn_context,
+        ltm_store=ltm_store,
     )
     context_with_stm = _with_stm(turn_context, stm)
 
@@ -292,15 +295,21 @@ async def _load_stm(
     user_id: UserId,
     subject_id: SubjectId,
     turn_context: TurnContext,
+    ltm_store: LtmStore | None = None,
 ) -> StmSnapshot:
     loaded = await memory_store.load_stm(user_id=user_id, subject_id=subject_id)
     if loaded is not None:
         return loaded
     if turn_context.stm is not None:
         return turn_context.stm
+    continuity_topic: str | None = None
+    if ltm_store is not None:
+        fact = await ltm_store.latest_topic(user_id=user_id, subject_id=subject_id)
+        if fact is not None:
+            continuity_topic = fact.topic
     return StmSnapshot(
         subject_id=subject_id,
-        active_intent=None,
+        active_intent=continuity_topic,
         last_turn_at=None,
         confidence=None,
         active_specialist=None,

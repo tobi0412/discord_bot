@@ -7,10 +7,12 @@ from datetime import UTC, datetime, timedelta
 
 from discord_bot.domain.models import (
     FollowUpOpportunity,
+    LtmFact,
     StmSnapshot,
     SubjectId,
     UserId,
 )
+from discord_bot.domain.ports.ltm_store import LtmStore
 
 DEFAULT_SESSION_INACTIVITY_TIMEOUT = timedelta(minutes=30)
 
@@ -22,9 +24,11 @@ class InProcessMemoryStore:
         self,
         *,
         session_inactivity_timeout: timedelta = DEFAULT_SESSION_INACTIVITY_TIMEOUT,
+        ltm_store: LtmStore | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self._session_inactivity_timeout = session_inactivity_timeout
+        self._ltm_store = ltm_store
         self._now = now or (lambda: datetime.now(UTC))
         self._stm: dict[tuple[UserId, SubjectId], StmSnapshot] = {}
 
@@ -37,8 +41,31 @@ class InProcessMemoryStore:
             return snapshot
         if self._now() - snapshot.last_turn_at >= self._session_inactivity_timeout:
             del self._stm[key]
+            await self._record_closed_session_fact(
+                user_id=user_id, subject_id=subject_id, snapshot=snapshot
+            )
             return None
         return snapshot
+
+    async def _record_closed_session_fact(
+        self,
+        *,
+        user_id: UserId,
+        subject_id: SubjectId,
+        snapshot: StmSnapshot,
+    ) -> None:
+        if self._ltm_store is None or not snapshot.active_intent:
+            return
+        if snapshot.last_turn_at is None:
+            return
+        await self._ltm_store.record_fact(
+            LtmFact(
+                user_id=user_id,
+                subject_id=subject_id,
+                topic=snapshot.active_intent,
+                session_closed_at=snapshot.last_turn_at,
+            )
+        )
 
     async def save_stm(
         self,
@@ -74,6 +101,8 @@ class InProcessMemoryStore:
 
     async def clear_stm(self, *, user_id: UserId, subject_id: SubjectId) -> None:
         self._stm.pop((user_id, subject_id), None)
+        if self._ltm_store is not None:
+            await self._ltm_store.clear_facts(user_id=user_id, subject_id=subject_id)
 
     async def load_bound_subject_id(self, *, user_id: UserId) -> SubjectId | None:
         open_snapshots: list[StmSnapshot] = []

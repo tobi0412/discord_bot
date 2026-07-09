@@ -444,6 +444,16 @@ class FollowUpOpportunity:
     session_closed_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class LtmFact:
+    """Minimal cross-session learning fact: topic and when the session closed."""
+
+    user_id: UserId
+    subject_id: SubjectId
+    topic: str
+    session_closed_at: datetime
+
+
 class FeedbackAxis(StrEnum):
     CURSADA = "cursada"
     MATERIAL = "material"

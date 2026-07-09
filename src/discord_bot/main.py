@@ -45,6 +45,7 @@ from discord_bot.adapters.persistence.sqlalchemy_follow_up_store import (
     SqlAlchemyFollowUpStore,
 )
 from discord_bot.adapters.persistence.sqlalchemy_kb_store import SqlAlchemyKbStore
+from discord_bot.adapters.persistence.sqlalchemy_ltm_store import SqlAlchemyLtmStore
 from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
     SqlAlchemySubjectRegistry,
 )
@@ -76,6 +77,7 @@ from discord_bot.domain.ports.assistance_mode_resolver import AssistanceModeReso
 from discord_bot.domain.ports.config_store import ConfigStore
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.llm_client import LLMClient
+from discord_bot.domain.ports.ltm_store import LtmStore
 from discord_bot.domain.ports.memory_store import MemoryStore
 from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher, PublishTarget
 from discord_bot.domain.ports.output_policy import OutputPolicy
@@ -139,9 +141,13 @@ def build_outbound_dispatcher(
 def build_memory_store(
     *,
     session_inactivity_timeout: timedelta = DEFAULT_SESSION_INACTIVITY_TIMEOUT,
+    ltm_store: LtmStore | None = None,
 ) -> InProcessMemoryStore:
-    """Construct the volatile runtime MemoryStore."""
-    return InProcessMemoryStore(session_inactivity_timeout=session_inactivity_timeout)
+    """Construct the runtime MemoryStore (volatile STM over persistent LTM)."""
+    return InProcessMemoryStore(
+        session_inactivity_timeout=session_inactivity_timeout,
+        ltm_store=ltm_store,
+    )
 
 
 def build_output_policy(*, config_store: ConfigStore) -> OutputPolicy:
@@ -175,7 +181,8 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
     config_store = SqlAlchemyConfigStore(session)
     safety_classifier = HybridSafetyClassifier(llm_client)
     a1 = A1Coordinator(llm_client)
-    memory_store = build_memory_store()
+    ltm_store = SqlAlchemyLtmStore(session)
+    memory_store = build_memory_store(ltm_store=ltm_store)
     output_policy = build_output_policy(config_store=config_store)
 
     client = StudentMentionDiscordClient(
@@ -225,7 +232,7 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
     )
     follow_up_store = SqlAlchemyFollowUpStore(session)
     follow_up_agent = A4FollowUpAgent(
-        opportunity_source=memory_store,
+        opportunity_source=ltm_store,
         follow_up_store=follow_up_store,
         crisis_case_store=crisis_case_store,
         outbound_dispatcher=outbound_dispatcher,
@@ -257,6 +264,7 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
             specialists=specialists,
             crisis_escalation=crisis_escalation,
             assistance_mode_resolver=ConfigStoreOutputPolicy(config_store),
+            ltm_store=ltm_store,
         ),
         dm_disambiguation_store=dm_disambiguation_store,
         memory_store=memory_store,
@@ -355,6 +363,7 @@ class _StudentTurnHandler:
         specialists: SpecialistRegistry,
         crisis_escalation: CrisisEscalation | None = None,
         assistance_mode_resolver: AssistanceModeResolver | None = None,
+        ltm_store: LtmStore | None = None,
     ) -> None:
         self._safety_classifier = safety_classifier
         self._a1 = a1
@@ -364,6 +373,7 @@ class _StudentTurnHandler:
         self._specialists = specialists
         self._crisis_escalation = crisis_escalation
         self._assistance_mode_resolver = assistance_mode_resolver
+        self._ltm_store = ltm_store
 
     async def __call__(
         self,
@@ -384,6 +394,7 @@ class _StudentTurnHandler:
             specialists=self._specialists,
             crisis_escalation=self._crisis_escalation,
             assistance_mode_resolver=self._assistance_mode_resolver,
+            ltm_store=self._ltm_store,
         )
 
 
