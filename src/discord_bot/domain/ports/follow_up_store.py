@@ -37,3 +37,6 @@ class FollowUpStore(Protocol):
         at: datetime,
     ) -> None:
         """Record one proactive contact for frequency limiting."""
+
+    async def reset_preferences(self, *, user_id: UserId, subject_id: SubjectId) -> None:
+        """Delete the stored profile so the subject's defaults apply again."""

@@ -132,3 +132,15 @@ class SqlAlchemyFollowUpStore(FollowUpStore):
         else:
             row.last_contact_at = at.isoformat()
         self._session.commit()
+
+    async def reset_preferences(self, *, user_id: UserId, subject_id: SubjectId) -> None:
+        async with self._lock:
+            await asyncio.to_thread(
+                self._reset_preferences_sync, user_id=user_id, subject_id=subject_id
+            )
+
+    def _reset_preferences_sync(self, *, user_id: UserId, subject_id: SubjectId) -> None:
+        row = self._session.get(FollowUpPreferencesRow, (str(user_id), str(subject_id)))
+        if row is not None:
+            self._session.delete(row)
+            self._session.commit()

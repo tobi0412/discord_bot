@@ -11,10 +11,12 @@ import discord
 from discord import app_commands
 
 from discord_bot.adapters.discord.follow_up_command_gateway import FollowUpCommandGateway
+from discord_bot.adapters.discord.memory_command_gateway import MemoryCommandGateway
 from discord_bot.adapters.discord.public_mention_gateway import DiscordMessage, PublicMentionGateway
 from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
 from discord_bot.adapters.discord.teacher_slash_commands import (
     register_follow_up_commands,
+    register_memory_commands,
     register_teacher_commands,
 )
 
@@ -34,6 +36,7 @@ class StudentMentionDiscordClient(discord.Client):
         gateway: PublicMentionGateway | None = None,
         teacher_command_gateway: TeacherCommandGateway | None = None,
         follow_up_command_gateway: FollowUpCommandGateway | None = None,
+        memory_command_gateway: MemoryCommandGateway | None = None,
         slash_guild_ids_provider: GuildIdsProvider | None = None,
         scheduler_runner: BackgroundRunner | None = None,
     ) -> None:
@@ -41,6 +44,7 @@ class StudentMentionDiscordClient(discord.Client):
         self.gateway = gateway
         self.teacher_command_gateway = teacher_command_gateway
         self.follow_up_command_gateway = follow_up_command_gateway
+        self.memory_command_gateway = memory_command_gateway
         self.slash_guild_ids_provider = slash_guild_ids_provider
         self.scheduler_runner = scheduler_runner
         self.tree = app_commands.CommandTree(self)
@@ -65,6 +69,8 @@ class StudentMentionDiscordClient(discord.Client):
             registered = True
         if self.follow_up_command_gateway is not None:
             register_follow_up_commands(self.tree, self.follow_up_command_gateway)
+        if self.memory_command_gateway is not None:
+            register_memory_commands(self.tree, self.memory_command_gateway)
             registered = True
         if not registered or self.slash_guild_ids_provider is None:
             return

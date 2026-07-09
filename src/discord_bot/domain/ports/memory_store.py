@@ -24,3 +24,6 @@ class MemoryStore(Protocol):
 
     async def load_bound_subject_id(self, *, user_id: UserId) -> SubjectId | None:
         """Return the currently bound DM subject from open STM, if any."""
+
+    async def clear_stm(self, *, user_id: UserId, subject_id: SubjectId) -> None:
+        """Delete the student's memory for one subject partition."""

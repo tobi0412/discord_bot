@@ -8,6 +8,7 @@ import discord
 from discord import app_commands
 
 from discord_bot.adapters.discord.follow_up_command_gateway import FollowUpCommandGateway
+from discord_bot.adapters.discord.memory_command_gateway import MemoryCommandGateway
 from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
 from discord_bot.adapters.discord.teacher_document_extraction import (
     MAX_DOCUMENT_BYTES,
@@ -184,3 +185,50 @@ def register_follow_up_commands(
 
     tree.add_command(seguimiento_activar)
     tree.add_command(seguimiento_desactivar)
+
+
+def register_memory_commands(
+    tree: app_commands.CommandTree,
+    gateway: MemoryCommandGateway,
+) -> None:
+    """Register the student memory slash commands (ephemeral replies only)."""
+
+    @app_commands.command(
+        name="mi-historial",
+        description="Ver el resumen de tu memoria guardada para esta materia",
+    )
+    async def mi_historial(interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        reply = await gateway.handle_mi_historial(
+            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
+            user_id=str(interaction.user.id),
+        )
+        await interaction.followup.send(reply, ephemeral=True)
+
+    @app_commands.command(
+        name="borrar-historial",
+        description="Borrar tu memoria guardada para esta materia",
+    )
+    async def borrar_historial(interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        reply = await gateway.handle_borrar_historial(
+            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
+            user_id=str(interaction.user.id),
+        )
+        await interaction.followup.send(reply, ephemeral=True)
+
+    @app_commands.command(
+        name="restablecer-perfil",
+        description="Restablecer tu perfil y preferencias para esta materia",
+    )
+    async def restablecer_perfil(interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        reply = await gateway.handle_restablecer_perfil(
+            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
+            user_id=str(interaction.user.id),
+        )
+        await interaction.followup.send(reply, ephemeral=True)
+
+    tree.add_command(mi_historial)
+    tree.add_command(borrar_historial)
+    tree.add_command(restablecer_perfil)

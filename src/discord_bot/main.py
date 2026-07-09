@@ -14,6 +14,7 @@ from discord_bot.adapters.discord import (
     DiscordCrisisThreadGateway,
     DiscordMembershipReaderAdapter,
     FollowUpCommandGateway,
+    MemoryCommandGateway,
     RetryingOutboundDispatcher,
     StudentMentionDiscordClient,
     StudentMessageGateway,
@@ -257,6 +258,11 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
     client.teacher_command_gateway = teacher_command_gateway
     client.follow_up_command_gateway = FollowUpCommandGateway(
         subject_registry=subject_registry,
+        follow_up_store=follow_up_store,
+    )
+    client.memory_command_gateway = MemoryCommandGateway(
+        subject_registry=subject_registry,
+        memory_store=memory_store,
         follow_up_store=follow_up_store,
     )
     client.slash_guild_ids_provider = _RegisteredGuildIdsProvider(subject_registry)

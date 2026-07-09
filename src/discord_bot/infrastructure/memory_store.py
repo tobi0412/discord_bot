@@ -72,6 +72,9 @@ class InProcessMemoryStore:
             )
         return tuple(opportunities)
 
+    async def clear_stm(self, *, user_id: UserId, subject_id: SubjectId) -> None:
+        self._stm.pop((user_id, subject_id), None)
+
     async def load_bound_subject_id(self, *, user_id: UserId) -> SubjectId | None:
         open_snapshots: list[StmSnapshot] = []
         for stored_user_id, subject_id in list(self._stm):

@@ -25,6 +25,9 @@ class FakeMemoryStore:
     ) -> None:
         self._stm[(user_id, subject_id)] = snapshot
 
+    async def clear_stm(self, *, user_id: UserId, subject_id: SubjectId) -> None:
+        self._stm.pop((user_id, subject_id), None)
+
     async def load_bound_subject_id(self, *, user_id: UserId) -> SubjectId | None:
         snapshots = [
             snapshot

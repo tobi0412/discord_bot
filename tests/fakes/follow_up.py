@@ -68,6 +68,9 @@ class FakeFollowUpStore:
             last_contact_at=at,
         )
 
+    async def reset_preferences(self, *, user_id: UserId, subject_id: SubjectId) -> None:
+        self._preferences.pop((user_id, subject_id), None)
+
 
 class FakeFollowUpOpportunitySource:
     """Returns scripted opportunities per subject."""
