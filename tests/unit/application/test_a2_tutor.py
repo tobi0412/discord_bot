@@ -163,3 +163,32 @@ async def test_plain_text_completion_is_used_as_body_with_all_provided_sources()
     assert reply.body.startswith("La continuidad se estudia con límites.")
     assert "Fuente: KB Store" in reply.body
     assert "apunte-continuidad.md" in reply.body
+
+
+async def test_a2_proposes_minimal_memory_topic() -> None:
+    kb = await seeded_kb()
+    llm = FakeLLMClient(
+        default_response=json.dumps(
+            {"handoff": False, "body": "Explicación.", "topic": "continuidad de funciones"}
+        )
+    )
+    tutor = A2TutorAgent(kb_store=kb, llm_client=llm)
+
+    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
+
+    assert reply.proposed_memory_topic == "continuidad de funciones"
+
+
+async def test_a2_drops_code_looking_or_overlong_topics() -> None:
+    kb = await seeded_kb()
+    for bad_topic in ("def f():\n    return 1", "```python```", "x" * 200):
+        llm = FakeLLMClient(
+            default_response=json.dumps(
+                {"handoff": False, "body": "Explicación.", "topic": bad_topic}
+            )
+        )
+        tutor = A2TutorAgent(kb_store=kb, llm_client=llm)
+
+        reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
+
+        assert reply.proposed_memory_topic is None

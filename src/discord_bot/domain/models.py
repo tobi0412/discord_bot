@@ -415,6 +415,7 @@ class SpecialistReply:
     body: str
     handoff_required: bool
     requested_assistance_mode: AssistanceMode | None = None
+    proposed_memory_topic: str | None = None
 
 
 ConfigUpdateDraftId = NewType("ConfigUpdateDraftId", str)

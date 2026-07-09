@@ -786,3 +786,74 @@ async def test_resolved_assistance_mode_reaches_specialists() -> None:
     assert resolver.calls == [(SUBJECT, "¿Me ayudás con este ejercicio?")]
     tutor = specialists[ActiveSpecialist.TUTOR]
     assert tutor.assistance_modes == [AssistanceMode.GUIDED_ONLY]
+
+
+class TopicProposingSpecialist:
+    def __init__(self, topic: str | None) -> None:
+        self._topic = topic
+
+    async def handle(
+        self,
+        *,
+        subject_id: SubjectId,
+        message: str,
+        assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+    ) -> SpecialistReply:
+        return SpecialistReply(
+            body="respuesta",
+            handoff_required=False,
+            proposed_memory_topic=self._topic,
+        )
+
+
+async def test_proposed_memory_topic_is_persisted_into_stm() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup()
+
+    result = await student_turn(
+        turn_context=_turn_context(message="¿Me ayudás con este ejercicio?"),
+        publish_target=PUBLIC_TARGET,
+        content_origin_visibility=OriginVisibility.PUBLIC,
+        safety_classifier=safety,
+        a1=a1,
+        memory_store=memory_store,
+        output_policy=policy,
+        outbound_dispatcher=dispatcher,
+        specialists={ActiveSpecialist.TUTOR: TopicProposingSpecialist("límites laterales")},
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    persisted = await memory_store.load_stm(user_id=USER, subject_id=SUBJECT)
+    assert persisted is not None
+    assert persisted.active_intent == "límites laterales"
+
+
+async def test_absent_topic_proposal_keeps_prior_intent() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup()
+    await memory_store.save_stm(
+        user_id=USER,
+        subject_id=SUBJECT,
+        snapshot=StmSnapshot(
+            subject_id=SUBJECT,
+            active_intent="tema anterior",
+            last_turn_at=datetime(2026, 1, 1, 12, 0, tzinfo=UTC),
+            confidence=0.8,
+            active_specialist=ActiveSpecialist.TUTOR,
+        ),
+    )
+
+    result = await student_turn(
+        turn_context=_turn_context(message="seguime explicando eso"),
+        publish_target=PUBLIC_TARGET,
+        content_origin_visibility=OriginVisibility.PUBLIC,
+        safety_classifier=safety,
+        a1=a1,
+        memory_store=memory_store,
+        output_policy=policy,
+        outbound_dispatcher=dispatcher,
+        specialists={ActiveSpecialist.TUTOR: TopicProposingSpecialist(None)},
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    persisted = await memory_store.load_stm(user_id=USER, subject_id=SUBJECT)
+    assert persisted is not None
+    assert persisted.active_intent == "tema anterior"

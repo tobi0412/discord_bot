@@ -217,12 +217,20 @@ async def student_turn(
         current=current_specialist,
         executions=executions,
     )
+    proposed_topic = next(
+        (
+            execution.reply.proposed_memory_topic
+            for execution in executions
+            if execution.reply.proposed_memory_topic
+        ),
+        None,
+    )
     await memory_store.save_stm(
         user_id=user_id,
         subject_id=subject_id,
         snapshot=StmSnapshot(
             subject_id=subject_id,
-            active_intent=stm.active_intent,
+            active_intent=proposed_topic or stm.active_intent,
             last_turn_at=datetime.now(UTC),
             confidence=stm.confidence,
             active_specialist=updated_specialist,

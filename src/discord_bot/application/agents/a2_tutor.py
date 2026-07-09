@@ -19,6 +19,7 @@ from discord_bot.domain.ports.llm_client import (
 
 DEFAULT_MAX_MATERIALS = 5
 DEFAULT_MAX_CHARS_PER_MATERIAL = 1500
+MAX_TOPIC_CHARS = 80
 
 NO_MATERIAL_BODY = (
     "Todavía no tengo material de la cátedra cargado para esta materia, así que "
@@ -37,11 +38,12 @@ _TUTOR_SYSTEM = (
     "consignas sin oficializarlas, orientá sobre código y generá quizzes o "
     "checklists formativos. Nunca des una solución completa lista para entregar, "
     "nunca corrijas oficialmente ni asignes notas. "
-    'Respondé JSON: {"handoff": bool, "body": str, "used": [int]}. '
+    'Respondé JSON: {"handoff": bool, "body": str, "used": [int], "topic": str|null}. '
     "handoff=true si el mensaje es administrativo (fechas, reglas, modalidad), "
     "feedback de la cursada, fuera del alcance de la materia o una situación de "
     "riesgo personal; en ese caso body vacío. used lista los números de extracto "
-    "que usaste."
+    "que usaste. topic es una frase corta con el tema que el estudiante está "
+    "trabajando (sin código), o null."
 )
 
 _MODE_INSTRUCTIONS: dict[AssistanceMode, str] = {
@@ -95,7 +97,7 @@ class A2TutorAgent:
         if isinstance(completion, LlmCompletionUnavailable):
             return SpecialistReply(body=UNAVAILABLE_BODY, handoff_required=False)
 
-        handoff, body, used = _parse_completion(completion.content)
+        handoff, body, used, topic = _parse_completion(completion.content)
         if handoff:
             return SpecialistReply(body="", handoff_required=True)
         if not body.strip():
@@ -105,6 +107,7 @@ class A2TutorAgent:
             body=f"{body.strip()}\n\n{_citation_line(cited)}",
             handoff_required=False,
             requested_assistance_mode=assistance_mode,
+            proposed_memory_topic=topic,
         )
 
     def _build_prompt(self, *, message: str, materials: tuple[KbMaterial, ...]) -> str:
@@ -118,20 +121,39 @@ class A2TutorAgent:
         )
 
 
-def _parse_completion(content: str) -> tuple[bool, str, tuple[int, ...] | None]:
+def _parse_completion(
+    content: str,
+) -> tuple[bool, str, tuple[int, ...] | None, str | None]:
     try:
         payload = json.loads(content)
     except json.JSONDecodeError:
-        return (False, content, None)
+        return (False, content, None, None)
     if not isinstance(payload, dict):
-        return (False, content, None)
+        return (False, content, None, None)
     handoff = payload.get("handoff") is True
     body = payload.get("body")
     used_raw = payload.get("used")
     used: tuple[int, ...] | None = None
     if isinstance(used_raw, list) and all(isinstance(item, int) for item in used_raw):
         used = tuple(used_raw)
-    return (handoff, body if isinstance(body, str) else "", used)
+    return (
+        handoff,
+        body if isinstance(body, str) else "",
+        used,
+        _validated_topic(payload.get("topic")),
+    )
+
+
+def _validated_topic(raw_topic: object) -> str | None:
+    """Keep only short, single-line, code-free topics; never trust the model."""
+    if not isinstance(raw_topic, str):
+        return None
+    topic = raw_topic.strip()
+    if not topic or len(topic) > MAX_TOPIC_CHARS:
+        return None
+    if "\n" in topic or "`" in topic or "def " in topic or ";" in topic:
+        return None
+    return topic
 
 
 def _cited_materials(
