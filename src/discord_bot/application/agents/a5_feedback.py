@@ -110,7 +110,11 @@ class A5FeedbackAgent:
 
     async def _classify(self, body: str) -> tuple[FeedbackAxis | None, bool]:
         completion = await self._llm_client.complete(
-            LlmCompletionRequest(prompt=body, system=_CLASSIFY_SYSTEM)
+            LlmCompletionRequest(
+                prompt=body,
+                system=_CLASSIFY_SYSTEM,
+                logical_caller="a5.feedback_classification",
+            )
         )
         if isinstance(completion, LlmCompletionUnavailable):
             return (None, False)

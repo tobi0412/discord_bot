@@ -129,7 +129,11 @@ class A6KnowledgeCurator:
             return rejection
 
         completion = await self._llm_client.complete(
-            LlmCompletionRequest(prompt=request.text, system=_EXTRACTION_SYSTEM)
+            LlmCompletionRequest(
+                prompt=request.text,
+                system=_EXTRACTION_SYSTEM,
+                logical_caller="a6.config_update_extraction",
+            )
         )
         if isinstance(completion, LlmCompletionUnavailable):
             return TeacherIngestUnavailable(body=_UNAVAILABLE_BODY)

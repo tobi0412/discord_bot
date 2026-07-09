@@ -18,6 +18,7 @@ class AppSettings(BaseSettings):
     database_url: str
     litellm_model_default: str
     a3_human_referral: str = "Consultá el canal oficial de la cátedra."
+    observability_enabled: bool = False
 
 
 class DatabaseSettings(BaseSettings):

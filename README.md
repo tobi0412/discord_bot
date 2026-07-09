@@ -188,6 +188,7 @@ Minimum runtime variables:
 | `LITELLM_MODEL_DEFAULT` | LiteLLM model alias, for example `openai/gpt-5-mini` |
 | `OPENAI_API_KEY` | OpenAI dashboard API key, if using an OpenAI-backed model |
 | `A3_HUMAN_REFERRAL` | Local text the admin agent uses for human referral |
+| `OBSERVABILITY_ENABLED` | Optional `true`/`false`; when true, emits metadata-only agent trace logs |
 
 `DISCORD_GUILD_ID` in `.env.example` is a local note for humans and future integration
 tests; runtime subject routing comes from the `subject_registry` database row.
@@ -200,6 +201,12 @@ DATABASE_URL=postgresql+psycopg://user:password@localhost:5432/discord_bot
 
 If you choose another LiteLLM provider, set `LITELLM_MODEL_DEFAULT` to that provider's
 model alias and add the provider API key expected by LiteLLM instead of `OPENAI_API_KEY`.
+
+Agent observability is disabled by default. Set `OBSERVABILITY_ENABLED=true` to emit
+metadata-only trace logs for student turns, safety/routing, specialist execution,
+OutputPolicy, outbound dispatch, and LLM calls. Prompt and completion text are not
+logged; trace metadata includes IDs, logical caller, model alias, latency, outcomes,
+and character counts.
 
 ### 4. Build, start, and seed one subject
 

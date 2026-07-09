@@ -11,6 +11,7 @@ from discord_bot.main import (
     build_llm_client,
     build_memory_store,
     build_outbound_dispatcher,
+    build_trace_recorder,
     load_settings,
 )
 from discord_bot.settings import AppSettings
@@ -34,6 +35,38 @@ def test_build_llm_client_uses_model_alias() -> None:
     )
 
     assert client.__class__.__name__ == "LiteLLMClient"
+
+
+def test_build_llm_client_wraps_with_observability_when_enabled() -> None:
+    client = build_llm_client(
+        AppSettings(
+            discord_token="discord-token",
+            database_url="sqlite:///:memory:",
+            litellm_model_default="openai/gpt-4o-mini",
+            observability_enabled=True,
+        )
+    )
+
+    assert client.__class__.__name__ == "ObservedLLMClient"
+
+
+def test_build_trace_recorder_uses_noop_by_default() -> None:
+    trace_recorder = build_trace_recorder(_settings())
+
+    assert trace_recorder.__class__.__name__ == "NoopTraceRecorder"
+
+
+def test_build_trace_recorder_uses_logging_when_enabled() -> None:
+    trace_recorder = build_trace_recorder(
+        AppSettings(
+            discord_token="discord-token",
+            database_url="sqlite:///:memory:",
+            litellm_model_default="openai/gpt-4o-mini",
+            observability_enabled=True,
+        )
+    )
+
+    assert trace_recorder.__class__.__name__ == "LoggingTraceRecorder"
 
 
 def test_build_outbound_dispatcher_uses_discord_adapter() -> None:

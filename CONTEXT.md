@@ -144,6 +144,14 @@ _Avoid_: keep previous specialist, sticky wrong-agent routing
 Turn orchestration in `application/pipeline/`. One module per major flow — not one per agent.
 _Avoid_: handler, controller, use case
 
+**trace_recorder**:
+Port for metadata-only agent run observability. It records trace events for spans such as `student_turn`, `safety_monitor`, `agent_routing`, specialist execution, `OutputPolicy`, `OutboundDispatcher`, and LLM calls. It is operational observability, not product truth or student memory, and failures must not change bot behavior.
+_Avoid_: agent audit store, transcript log, LangSmith SDK in application
+
+**agent_trace_event**:
+One start or finish event emitted by `trace_recorder`, correlated by opaque `trace_id` and `span_id`. Attributes may include logical caller, model alias, latency, outcome, and content lengths, but not raw prompt, completion, DM content, code, or full transcripts by default.
+_Avoid_: raw prompt capture, conversation history, grading audit
+
 **student_turn**:
 Pipeline for inbound student interactions (public channel, DM, memory/follow-up slash commands). After `turn_context` is built, forks in parallel into **`safety_monitor`** and **`agent_routing`**; may invoke `crisis_escalation` from the safety branch.
 _Avoid_: message_handler, student_handler

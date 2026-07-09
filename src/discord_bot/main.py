@@ -79,6 +79,7 @@ from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.llm_client import LLMClient
 from discord_bot.domain.ports.ltm_store import LtmStore
 from discord_bot.domain.ports.memory_store import MemoryStore
+from discord_bot.domain.ports.observability import NoopTraceRecorder, TraceRecorder
 from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher, PublishTarget
 from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
@@ -99,6 +100,10 @@ from discord_bot.infrastructure.outbound_delivery_retry import BoundedOutboundDe
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
 from discord_bot.infrastructure.scheduler import PeriodicAgentScheduler
+from discord_bot.infrastructure.trace_observability import (
+    LoggingTraceRecorder,
+    ObservedLLMClient,
+)
 from discord_bot.settings import AppSettings
 
 
@@ -118,10 +123,29 @@ def load_settings() -> AppSettings:
         raise RuntimeError("Invalid application settings") from exc
 
 
-def build_llm_client(settings: AppSettings | None = None) -> LLMClient:
+def build_trace_recorder(settings: AppSettings | None = None) -> TraceRecorder:
+    """Construct the runtime trace recorder."""
+    resolved = settings or load_settings()
+    if not resolved.observability_enabled:
+        return NoopTraceRecorder()
+    return LoggingTraceRecorder()
+
+
+def build_llm_client(
+    settings: AppSettings | None = None,
+    *,
+    trace_recorder: TraceRecorder | None = None,
+) -> LLMClient:
     """Construct the production LLMClient from environment configuration."""
     resolved = settings or load_settings()
-    return LiteLLMClient(model_alias=resolved.litellm_model_default)
+    client = LiteLLMClient(model_alias=resolved.litellm_model_default)
+    if not resolved.observability_enabled:
+        return client
+    return ObservedLLMClient(
+        inner=client,
+        trace_recorder=trace_recorder or build_trace_recorder(resolved),
+        model_alias=resolved.litellm_model_default,
+    )
 
 
 def build_outbound_dispatcher(
@@ -173,7 +197,8 @@ def build_a6_curator(*, session: Session, llm_client: LLMClient) -> A6KnowledgeC
 def build_live_discord_client(settings: AppSettings | None = None) -> StudentMentionDiscordClient:
     """Wire the live Discord client and public mention gateway."""
     resolved = settings or load_settings()
-    llm_client = build_llm_client(resolved)
+    trace_recorder = build_trace_recorder(resolved)
+    llm_client = build_llm_client(resolved, trace_recorder=trace_recorder)
     engine = create_engine(resolved.database_url)
     session = Session(engine)
 
@@ -265,6 +290,7 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
             crisis_escalation=crisis_escalation,
             assistance_mode_resolver=ConfigStoreOutputPolicy(config_store),
             ltm_store=ltm_store,
+            trace_recorder=trace_recorder,
         ),
         dm_disambiguation_store=dm_disambiguation_store,
         memory_store=memory_store,
@@ -364,6 +390,7 @@ class _StudentTurnHandler:
         crisis_escalation: CrisisEscalation | None = None,
         assistance_mode_resolver: AssistanceModeResolver | None = None,
         ltm_store: LtmStore | None = None,
+        trace_recorder: TraceRecorder | None = None,
     ) -> None:
         self._safety_classifier = safety_classifier
         self._a1 = a1
@@ -374,6 +401,7 @@ class _StudentTurnHandler:
         self._crisis_escalation = crisis_escalation
         self._assistance_mode_resolver = assistance_mode_resolver
         self._ltm_store = ltm_store
+        self._trace_recorder = trace_recorder
 
     async def __call__(
         self,
@@ -395,6 +423,7 @@ class _StudentTurnHandler:
             crisis_escalation=self._crisis_escalation,
             assistance_mode_resolver=self._assistance_mode_resolver,
             ltm_store=self._ltm_store,
+            trace_recorder=self._trace_recorder,
         )
 
 

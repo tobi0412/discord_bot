@@ -82,7 +82,11 @@ class HybridSafetyClassifier(SafetyClassifier):
 
     async def _llm_level(self, message: str) -> CrisisLevel | None:
         result = await self._llm_client.complete(
-            LlmCompletionRequest(prompt=message, system=_SAFETY_LLM_SYSTEM),
+            LlmCompletionRequest(
+                prompt=message,
+                system=_SAFETY_LLM_SYSTEM,
+                logical_caller="safety.classification",
+            ),
         )
         if isinstance(result, LlmCompletionUnavailable):
             return None

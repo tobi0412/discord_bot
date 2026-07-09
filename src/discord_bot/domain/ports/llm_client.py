@@ -12,6 +12,7 @@ class LlmCompletionRequest:
 
     prompt: str
     system: str | None = None
+    logical_caller: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

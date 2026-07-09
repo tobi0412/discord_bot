@@ -158,7 +158,11 @@ class A3AdminAgent:
             return field
 
         result = await self._llm_client.complete(
-            LlmCompletionRequest(prompt=message, system=_A3_CLASSIFICATION_SYSTEM)
+            LlmCompletionRequest(
+                prompt=message,
+                system=_A3_CLASSIFICATION_SYSTEM,
+                logical_caller="a3.admin_classification",
+            )
         )
         if isinstance(result, LlmCompletionUnavailable):
             return _AdminCategory.UNKNOWN

@@ -141,7 +141,11 @@ class A4FollowUpAgent:
             return _follow_up_body(opportunity)
         topic = opportunity.topic or "lo que estuviste trabajando"
         completion = await self._llm_client.complete(
-            LlmCompletionRequest(prompt=f"Tema consultado: {topic}", system=_DRAFT_SYSTEM)
+            LlmCompletionRequest(
+                prompt=f"Tema consultado: {topic}",
+                system=_DRAFT_SYSTEM,
+                logical_caller="a4.follow_up_draft",
+            )
         )
         if isinstance(completion, LlmCompletionUnavailable):
             return _follow_up_body(opportunity)

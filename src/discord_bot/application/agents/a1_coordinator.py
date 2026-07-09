@@ -159,7 +159,11 @@ class A1Coordinator:
 
     async def _llm_targets(self, message: str) -> set[ActiveSpecialist]:
         result = await self._llm_client.complete(
-            LlmCompletionRequest(prompt=message, system=_A1_LLM_SYSTEM),
+            LlmCompletionRequest(
+                prompt=message,
+                system=_A1_LLM_SYSTEM,
+                logical_caller="a1.route_targets",
+            ),
         )
         if isinstance(result, LlmCompletionUnavailable):
             return set()
@@ -200,7 +204,11 @@ class A1Coordinator:
             ensure_ascii=False,
         )
         result = await self._llm_client.complete(
-            LlmCompletionRequest(prompt=prompt, system=_A1_SUBJECT_CHOICE_SYSTEM),
+            LlmCompletionRequest(
+                prompt=prompt,
+                system=_A1_SUBJECT_CHOICE_SYSTEM,
+                logical_caller="a1.subject_choice",
+            ),
         )
         if isinstance(result, LlmCompletionUnavailable):
             return None

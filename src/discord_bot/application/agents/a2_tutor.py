@@ -92,6 +92,7 @@ class A2TutorAgent:
             LlmCompletionRequest(
                 prompt=self._build_prompt(message=message, materials=selected),
                 system=_TUTOR_SYSTEM + _MODE_INSTRUCTIONS.get(assistance_mode, ""),
+                logical_caller="a2.tutor_answer",
             )
         )
         if isinstance(completion, LlmCompletionUnavailable):

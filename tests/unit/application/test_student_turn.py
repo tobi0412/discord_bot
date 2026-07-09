@@ -40,6 +40,7 @@ from discord_bot.domain.models import (
     TurnContext,
     UserId,
 )
+from discord_bot.domain.ports.observability import TraceEventKind, TraceEventPhase
 from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
 from discord_bot.domain.ports.output_policy import BlockedReason
 from discord_bot.domain.ports.safety_classifier import (
@@ -54,6 +55,7 @@ from tests.fakes.llm_client import FakeLLMClient
 from tests.fakes.memory_store import FakeMemoryStore
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 from tests.fakes.safety_classifier import FakeSafetyClassifier
+from tests.fakes.trace_recorder import FakeTraceRecorder
 
 SUBJECT = SubjectId("algebra")
 USER = UserId("student-1")
@@ -143,6 +145,7 @@ async def _run_turn(
     safety: FakeSafetyClassifier | HybridSafetyClassifier,
     specialists: dict[ActiveSpecialist, FakeSpecialist] | None = None,
     crisis_escalation: FakeCrisisEscalation | None = None,
+    trace_recorder: FakeTraceRecorder | None = None,
 ) -> StudentTurnResult:
     return await student_turn(
         turn_context=_turn_context(message=message),
@@ -155,6 +158,7 @@ async def _run_turn(
         outbound_dispatcher=dispatcher,
         specialists=specialists if specialists is not None else _test_specialists(),
         crisis_escalation=crisis_escalation,
+        trace_recorder=trace_recorder,
     )
 
 
@@ -177,6 +181,54 @@ async def test_benign_new_conversation_routes_tutor_sub_task() -> None:
     assert result.publish_results == (PublishFragmentDelivered(),)
     assert len(dispatcher.publishes) == 1
     assert result.active_specialist == ActiveSpecialist.TUTOR
+
+
+async def test_student_turn_records_trace_tree_for_publishable_fragment() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup()
+    trace_recorder = FakeTraceRecorder()
+
+    result = await _run_turn(
+        "¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+        trace_recorder=trace_recorder,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    finished = [event for event in trace_recorder.events if event.phase == TraceEventPhase.FINISHED]
+    assert {event.kind for event in finished} >= {
+        TraceEventKind.STUDENT_TURN,
+        TraceEventKind.SAFETY,
+        TraceEventKind.ROUTING,
+        TraceEventKind.SPECIALIST,
+        TraceEventKind.OUTPUT_POLICY,
+        TraceEventKind.OUTBOUND_DISPATCH,
+    }
+    assert {event.trace_id for event in trace_recorder.events} == {
+        trace_recorder.events[0].trace_id
+    }
+    assert all("¿Me ayudás" not in str(event.attributes) for event in trace_recorder.events)
+
+
+async def test_trace_recorder_failure_does_not_block_publication() -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup()
+
+    result = await _run_turn(
+        "¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+        trace_recorder=FakeTraceRecorder(fail=True),
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert result.publish_results == (PublishFragmentDelivered(),)
+    assert len(dispatcher.publishes) == 1
 
 
 async def test_admin_question_runs_a3_through_policy_and_dispatcher() -> None:
