@@ -55,7 +55,16 @@ async def route_agent_turn(*, turn_context: TurnContext, a1: A1Coordinator) -> A
             task=SpecialistSubTask(target=specialist, message=turn_context.message),
         )
 
-    a1_result = await a1.route(message=turn_context.message)
+    return await route_via_a1(message=turn_context.message, a1=a1)
+
+
+async def route_via_a1(
+    *,
+    message: str,
+    a1: A1Coordinator,
+) -> AgentRoutingDecomposition | AgentRoutingBoundary:
+    """Route one message through full A1 classification, skipping the direct path."""
+    a1_result = await a1.route(message=message)
     if isinstance(a1_result, A1BoundaryReply):
         return AgentRoutingBoundary(reply=a1_result.reply)
     return AgentRoutingDecomposition(

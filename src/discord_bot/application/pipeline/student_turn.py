@@ -14,8 +14,10 @@ from discord_bot.application.agents.specialist import (
 from discord_bot.application.pipeline.agent_routing import (
     AgentRoutingBoundary,
     AgentRoutingDecomposition,
+    AgentRoutingDirect,
     AgentRoutingResult,
     route_agent_turn,
+    route_via_a1,
 )
 from discord_bot.application.publishing.publish_fragment import (
     PublishFragmentResult,
@@ -155,6 +157,27 @@ async def student_turn(
         assistance_mode=assistance_mode,
     )
 
+    current_specialist = stm.active_specialist
+    if (
+        isinstance(routing_result, AgentRoutingDirect)
+        and executions
+        and executions[0].reply.handoff_required
+    ):
+        # The direct shortcut proved wrong: re-route once through full A1.
+        current_specialist = None
+        rerouted = await route_via_a1(message=turn_context.message, a1=a1)
+        sub_tasks, proposed_specialist = _sub_tasks_from_routing(rerouted)
+        fragments, executions = await _fragments_from_routing(
+            rerouted,
+            subject_id=subject_id,
+            specialists=specialists or {},
+            assistance_mode=assistance_mode,
+        )
+        if executions and all(item.reply.handoff_required for item in executions):
+            fragments = (specialist_unavailable_reply(),)
+            executions = ()
+            proposed_specialist = None
+
     crisis_level = safety_result.crisis_level
     crisis_escalation_result: CrisisEscalationResult | None = None
     if crisis_level in CRISIS_ESCALATION_LEVELS:
@@ -191,7 +214,7 @@ async def student_turn(
 
     updated_specialist = _resolve_active_specialist(
         proposed_specialist=proposed_specialist,
-        current=stm.active_specialist,
+        current=current_specialist,
         executions=executions,
     )
     await memory_store.save_stm(
