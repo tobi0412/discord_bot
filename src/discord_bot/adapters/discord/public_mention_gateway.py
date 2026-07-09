@@ -90,6 +90,19 @@ class TeacherMaterialCommandHandler(Protocol):
         """Ingest teacher material and return a short operator-facing note."""
 
 
+class DmTransferHandler(Protocol):
+    """Application entry point for explicit DM-to-public fragment transfers."""
+
+    async def __call__(
+        self,
+        *,
+        fragment_text: str,
+        subject_id: SubjectId,
+        user_id: UserId,
+    ) -> str:
+        """Run the traced transfer and return the DM confirmation body."""
+
+
 class SubjectChoiceInterpreter(Protocol):
     """A1-assisted interpreter for DM subject choices."""
 
@@ -197,6 +210,7 @@ class StudentMessageGateway:
         subject_choice_interpreter: SubjectChoiceInterpreter | None = None,
         crisis_command_handler: CrisisThreadCommandHandler | None = None,
         teacher_material_command_handler: TeacherMaterialCommandHandler | None = None,
+        dm_transfer_handler: DmTransferHandler | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self._subject_router = subject_router
@@ -208,6 +222,7 @@ class StudentMessageGateway:
         self._subject_choice_interpreter = subject_choice_interpreter
         self._crisis_command_handler = crisis_command_handler
         self._teacher_material_command_handler = teacher_material_command_handler
+        self._dm_transfer_handler = dm_transfer_handler
         self._now = now or (lambda: datetime.now(UTC))
 
     async def handle_message(self, *, message: DiscordMessage, bot_user_id: str) -> bool:
@@ -432,6 +447,12 @@ class StudentMessageGateway:
                 )
             )
             if isinstance(resolution, Resolved):
+                if await self._maybe_handle_dm_transfer(
+                    user_id=user_id,
+                    subject_id=resolution.subject_id,
+                    sanitized_message=sanitized_message,
+                ):
+                    return True
                 await self._run_dm_turn(
                     message=message,
                     user_id=user_id,
@@ -558,6 +579,35 @@ class StudentMessageGateway:
                 user_id=user_id,
             )
         )
+
+    async def _maybe_handle_dm_transfer(
+        self,
+        *,
+        user_id: UserId,
+        subject_id: SubjectId,
+        sanitized_message: str,
+    ) -> bool:
+        if self._dm_transfer_handler is None:
+            return False
+        prefix, _, fragment = sanitized_message.partition(":")
+        if prefix.strip().lower() != "publicar":
+            return False
+        confirmation = await self._dm_transfer_handler(
+            fragment_text=fragment,
+            subject_id=subject_id,
+            user_id=user_id,
+        )
+        if self._outbound_dispatcher is not None:
+            await self._outbound_dispatcher.dispatch(
+                OutboundDispatchRequest(
+                    body=confirmation,
+                    assistance_mode=AssistanceMode.NORMAL,
+                    publish_target=PublishTarget.dm(),
+                    subject_id=subject_id,
+                    user_id=user_id,
+                )
+            )
+        return True
 
     async def _run_dm_turn(
         self,

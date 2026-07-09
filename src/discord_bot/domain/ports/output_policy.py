@@ -32,6 +32,7 @@ class OutputPolicyRequest:
     content_origin_visibility: OriginVisibility
     publish_target: PublishTarget
     crisis_level: CrisisLevel = CrisisLevel.NONE
+    traced_transfer: bool = False
 
 
 @dataclass(frozen=True, slots=True)

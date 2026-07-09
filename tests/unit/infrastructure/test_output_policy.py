@@ -205,3 +205,24 @@ async def test_distress_does_not_block_publish() -> None:
     result = await policy.evaluate(_request(crisis_level=CrisisLevel.DISTRESS))
 
     assert result == OutputPolicyApproved(assistance_mode=AssistanceMode.NORMAL)
+
+
+async def test_traced_transfer_allows_dm_origin_on_public_target() -> None:
+    policy = _policy()
+
+    blocked = await policy.evaluate(
+        _request(origin=OriginVisibility.DM, target=PUBLIC_TARGET),
+    )
+    approved = await policy.evaluate(
+        OutputPolicyRequest(
+            fragment=SpecialistReply(body="fragmento", handoff_required=False),
+            inbound_message="fragmento",
+            subject_id=SUBJECT,
+            content_origin_visibility=OriginVisibility.DM,
+            publish_target=PUBLIC_TARGET,
+            traced_transfer=True,
+        ),
+    )
+
+    assert blocked == OutputPolicyBlocked(reason=BlockedReason.PRIVACY)
+    assert approved == OutputPolicyApproved(assistance_mode=AssistanceMode.NORMAL)

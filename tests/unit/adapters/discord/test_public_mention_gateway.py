@@ -877,3 +877,63 @@ class FakeMention:
 class FakeRole:
     def __init__(self, role_id: str) -> None:
         self.id = role_id
+
+
+class RecordingDmTransferHandler:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    async def __call__(
+        self,
+        *,
+        fragment_text: str,
+        subject_id: SubjectId,
+        user_id: UserId,
+    ) -> str:
+        self.calls.append({"fragment": fragment_text, "subject_id": subject_id, "user_id": user_id})
+        return "confirmación de prueba"
+
+
+async def test_dm_publicar_command_routes_to_transfer_handler() -> None:
+    handler = RecordingTurnHandler()
+    transfer = RecordingDmTransferHandler()
+    gateway, dispatcher, _, _ = _dm_gateway(handler=handler, subjects=(SubjectId("algebra"),))
+    gateway._dm_transfer_handler = transfer  # noqa: SLF001 — wiring shortcut for the test
+    message = FakeMessage(
+        content="Publicar: armamos grupo de estudio el jueves",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert handler.calls == []
+    assert len(transfer.calls) == 1
+    assert transfer.calls[0]["fragment"] == " armamos grupo de estudio el jueves"
+    assert str(transfer.calls[0]["subject_id"]) == "algebra"
+    assert dispatcher.publishes[-1].body == "confirmación de prueba"
+
+
+async def test_dm_without_publicar_prefix_runs_normal_turn() -> None:
+    handler = RecordingTurnHandler()
+    transfer = RecordingDmTransferHandler()
+    gateway, _, _, _ = _dm_gateway(handler=handler, subjects=(SubjectId("algebra"),))
+    gateway._dm_transfer_handler = transfer  # noqa: SLF001
+    message = FakeMessage(
+        content="quiero publicar algo mañana en el blog",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert transfer.calls == []
+    assert len(handler.calls) == 1

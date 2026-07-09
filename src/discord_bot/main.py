@@ -55,13 +55,19 @@ from discord_bot.application.agents.specialist import SpecialistRegistry
 from discord_bot.application.feedback_digest import FeedbackDigestService
 from discord_bot.application.pipeline.student_turn import student_turn
 from discord_bot.application.pipeline.teacher_ingest import teacher_ingest
+from discord_bot.application.publishing.dm_transfer import (
+    dm_transfer_reply_body,
+    transfer_dm_fragment,
+)
 from discord_bot.domain.models import (
     ActiveSpecialist,
     ConfigUpdateConfirmationRequest,
     OriginVisibility,
+    SubjectId,
     TeacherIngestRequest,
     TeacherIngestResult,
     TurnContext,
+    UserId,
 )
 from discord_bot.domain.ports.assistance_mode_resolver import AssistanceModeResolver
 from discord_bot.domain.ports.config_store import ConfigStore
@@ -254,6 +260,11 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
         subject_choice_interpreter=a1,
         crisis_command_handler=crisis_escalation,
         teacher_material_command_handler=teacher_command_gateway,
+        dm_transfer_handler=_DmTransferHandler(
+            safety_classifier=safety_classifier,
+            output_policy=output_policy,
+            outbound_dispatcher=outbound_dispatcher,
+        ),
     )
     client.teacher_command_gateway = teacher_command_gateway
     client.follow_up_command_gateway = FollowUpCommandGateway(
@@ -268,6 +279,38 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
     client.slash_guild_ids_provider = _RegisteredGuildIdsProvider(subject_registry)
     client.scheduler_runner = scheduler.run_forever
     return client
+
+
+class _DmTransferHandler:
+    """Adapter-local callable running the traced DM-to-public transfer flow."""
+
+    def __init__(
+        self,
+        *,
+        safety_classifier: SafetyClassifier,
+        output_policy: OutputPolicy,
+        outbound_dispatcher: OutboundDispatcher,
+    ) -> None:
+        self._safety_classifier = safety_classifier
+        self._output_policy = output_policy
+        self._outbound_dispatcher = outbound_dispatcher
+
+    async def __call__(
+        self,
+        *,
+        fragment_text: str,
+        subject_id: SubjectId,
+        user_id: UserId,
+    ) -> str:
+        result = await transfer_dm_fragment(
+            fragment_text=fragment_text,
+            subject_id=subject_id,
+            user_id=user_id,
+            safety_classifier=self._safety_classifier,
+            output_policy=self._output_policy,
+            outbound_dispatcher=self._outbound_dispatcher,
+        )
+        return dm_transfer_reply_body(result)
 
 
 class _TeacherIngestHandler:

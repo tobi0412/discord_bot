@@ -99,6 +99,7 @@ class ConfigStoreOutputPolicy(OutputPolicy):
         if (
             request.content_origin_visibility == OriginVisibility.DM
             and request.publish_target.discord_surface == DiscordSurface.STUDENT_PUBLIC
+            and not request.traced_transfer
         ):
             return OutputPolicyBlocked(reason=BlockedReason.PRIVACY)
 
