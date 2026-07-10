@@ -754,6 +754,7 @@ class KbMaterialIngested:
     material: KbMaterial
     suggested_config_update: bool
     body: str
+    vector_indexed: bool | None = None
 
 
 TeacherIngestResult = (

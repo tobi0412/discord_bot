@@ -104,7 +104,7 @@ Hate or personal attacks are escalated to the configured authority and are not s
 
 ## Teacher Updates
 
-Content path: `/incorporar-material` or `@bot incorporar` validates teacher authority, versions material into KB, and may suggest `/actualizar-catedra` when the content looks administrative.
+Content path: `/incorporar-material` or `@bot incorporar` validates teacher authority, versions material into KB, indexes rebuildable chunks for semantic retrieval when the vector index is configured, and may suggest `/actualizar-catedra` when the content looks administrative. KB Store remains canonical for text and citations if indexing is unavailable.
 
 Config path: `/actualizar-catedra` validates teacher authority and registered surface, extracts candidate fields from normalized text, and creates a pending Config update draft only for fields with clear source fragments. Teacher confirmation is field-by-field, revalidates authority and subject, expires after 24 hours, preserves version history, and publishes only confirmed fields to Config Store for A3 and `OutputPolicy`. If the currently published field changed since draft creation, that field is not published and must be re-reviewed.
 

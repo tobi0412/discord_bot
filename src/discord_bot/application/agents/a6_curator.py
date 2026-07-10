@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+from discord_bot.application.kb_chunking import chunk_kb_material
 from discord_bot.domain.models import (
     ActiveEvaluable,
     AssistanceMode,
@@ -34,6 +35,8 @@ from discord_bot.domain.models import (
     TeacherIngestRequest,
     TeacherIngestResult,
     TeacherIngestUnavailable,
+    VectorIndexEntry,
+    VectorUpserted,
 )
 from discord_bot.domain.ports.config_store import ConfigStore
 from discord_bot.domain.ports.config_store_writer import (
@@ -41,12 +44,17 @@ from discord_bot.domain.ports.config_store_writer import (
     ConfigStoreWriter,
 )
 from discord_bot.domain.ports.config_update_draft_store import ConfigUpdateDraftStore
+from discord_bot.domain.ports.embedding_client import (
+    TextEmbeddingClient,
+    TextEmbeddingsCreated,
+)
 from discord_bot.domain.ports.kb_store import KbMaterialWritten, KbStore
 from discord_bot.domain.ports.llm_client import (
     LLMClient,
     LlmCompletionRequest,
     LlmCompletionUnavailable,
 )
+from discord_bot.domain.ports.vector_store import VectorStore
 
 DRAFT_TTL = timedelta(hours=24)
 
@@ -80,6 +88,8 @@ class A6KnowledgeCurator:
         draft_store: ConfigUpdateDraftStore,
         llm_client: LLMClient,
         kb_store: KbStore | None = None,
+        vector_store: VectorStore | None = None,
+        embedding_client: TextEmbeddingClient | None = None,
         now: Callable[[], datetime] | None = None,
         draft_id_factory: Callable[[], ConfigUpdateDraftId] | None = None,
     ) -> None:
@@ -88,6 +98,8 @@ class A6KnowledgeCurator:
         self._draft_store = draft_store
         self._llm_client = llm_client
         self._kb_store = kb_store
+        self._vector_store = vector_store
+        self._embedding_client = embedding_client
         self._now = now or (lambda: datetime.now(UTC))
         self._draft_id_factory = draft_id_factory or _default_draft_id
 
@@ -116,12 +128,51 @@ class A6KnowledgeCurator:
         if not isinstance(write, KbMaterialWritten):
             return TeacherIngestUnavailable(body=_KB_UNAVAILABLE_BODY)
 
+        vector_indexed = await self._index_material(write.material)
         suggested = _looks_administrative(content)
         return KbMaterialIngested(
             material=write.material,
             suggested_config_update=suggested,
-            body=_material_ingested_body(material=write.material, suggested=suggested),
+            body=_material_ingested_body(
+                material=write.material,
+                suggested=suggested,
+                vector_indexed=vector_indexed,
+            ),
+            vector_indexed=vector_indexed,
         )
+
+    async def _index_material(self, material: KbMaterial) -> bool | None:
+        if self._vector_store is None or self._embedding_client is None:
+            return None
+
+        chunks = chunk_kb_material(material)
+        if not chunks:
+            return False
+
+        embeddings = await self._embedding_client.embed_texts(
+            texts=tuple(chunk.content_text for chunk in chunks),
+            logical_caller="a6.kb_chunk_embedding",
+        )
+        if not isinstance(embeddings, TextEmbeddingsCreated):
+            return False
+        if len(embeddings.embeddings) != len(chunks):
+            return False
+
+        entries = tuple(
+            VectorIndexEntry(
+                chunk_id=chunk.chunk_id,
+                subject_id=chunk.subject_id,
+                material_id=chunk.material_id,
+                source_version=chunk.source_version,
+                embedding=embedding,
+            )
+            for chunk, embedding in zip(chunks, embeddings.embeddings, strict=True)
+        )
+        indexed = await self._vector_store.upsert_chunks(
+            subject_id=material.subject_id,
+            entries=entries,
+        )
+        return isinstance(indexed, VectorUpserted) and indexed.chunk_count == len(entries)
 
     async def propose_config_update(self, *, request: TeacherIngestRequest) -> TeacherIngestResult:
         rejection = _authorize(role=request.role, surface=request.surface)
@@ -376,13 +427,24 @@ def _looks_administrative(content: str) -> bool:
     return any(pattern.search(content) for pattern in _ADMINISTRATIVE_PATTERNS)
 
 
-def _material_ingested_body(*, material: KbMaterial, suggested: bool) -> str:
+def _material_ingested_body(
+    *,
+    material: KbMaterial,
+    suggested: bool,
+    vector_indexed: bool | None = None,
+) -> str:
     lines = [
         "Material incorporado a la base de conocimiento de la materia "
         f"(versión {material.source_version})."
     ]
     if material.source_label:
         lines.append(f"Fuente: {material.source_label}.")
+    if vector_indexed is True:
+        lines.append("Índice semántico actualizado.")
+    elif vector_indexed is False:
+        lines.append(
+            "El material quedó guardado en KB Store, pero no pude actualizar el índice semántico."
+        )
     if suggested:
         lines.append(
             "El contenido parece incluir información administrativa (fechas, reglas "

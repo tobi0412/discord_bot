@@ -13,6 +13,12 @@ from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.discord_membership import DiscordMembershipReader
 from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationStore
 from discord_bot.domain.ports.dm_subject_candidate_resolver import DmSubjectCandidateResolver
+from discord_bot.domain.ports.embedding_client import (
+    TextEmbeddingClient,
+    TextEmbeddingResult,
+    TextEmbeddingsCreated,
+    TextEmbeddingUnavailable,
+)
 from discord_bot.domain.ports.feedback_store import (
     FeedbackEntryStored,
     FeedbackStore,
@@ -132,6 +138,10 @@ __all__ = [
     "SubjectRegistrationWriter",
     "SubjectRouter",
     "SubjectRouterRequest",
+    "TextEmbeddingClient",
+    "TextEmbeddingResult",
+    "TextEmbeddingUnavailable",
+    "TextEmbeddingsCreated",
     "SpanId",
     "TraceAttributes",
     "TraceContext",

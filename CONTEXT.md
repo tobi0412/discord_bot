@@ -378,6 +378,10 @@ _Avoid_: second knowledge base
 One embedding record for a `kb_chunk`, carrying `chunk_id`, `subject_id`, `material_id`, `source_version`, and the embedding vector. It intentionally omits canonical text; KB Store remains the source of truth for the chunk body and citations.
 _Avoid_: vector document as canonical material, storing chunk text only in pgvector
 
+**text_embedding_client**:
+Port that creates embeddings for KB chunk text and A2 query text without exposing provider SDKs to application code. Implementations use model aliases such as `LITELLM_EMBEDDING_MODEL`; application code passes logical caller metadata, not provider-specific model IDs.
+_Avoid_: litellm embedding call in A6/A2, hard-coded embedding model
+
 **vector_search_hit**:
 Ranked `VectorStore` search result that points back to canonical KB data with `chunk_id`, `material_id`, `source_version`, `subject_id`, and score. A2 must hydrate text/citations from KB Store before answering.
 _Avoid_: answer source, generated citation, cross-subject hit
