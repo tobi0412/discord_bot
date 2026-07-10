@@ -125,8 +125,8 @@ Discord message-event adapter for live student messages, covering registered pub
 _Avoid_: separate public/DM gateway drift, agent-owned Discord writes, bypassing `SubjectRouter`, building DM turns without privacy metadata
 
 **runtime_deployment**:
-Single long-running process (bot + in-process `Scheduler`) in prod; Postgres and `VectorStore` backend as external services. Local/dev via Docker Compose (Postgres; optional vector DB when chosen).
-_Avoid_: split scheduler worker in v1, serverless gateway
+Single long-running process (bot + in-process `Scheduler`) in prod; Postgres is the primary external service and hosts the v1 `VectorStore` through pgvector. Local/dev via Docker Compose uses Postgres with the same extension when semantic retrieval is enabled.
+_Avoid_: split scheduler worker in v1, serverless gateway, separate vector DB in v1
 
 **Infrastructure**:
 Deterministic port implementations under `infrastructure/` — routing, safety, policy, scheduling. Not LLM agents.
@@ -363,7 +363,7 @@ Explicit student `publicar: <fragmento>` DM command publishing one quoted fragme
 _Avoid_: implicit transfers, paraphrased fragments, untraced publishes
 
 **VectorStore**:
-Port for semantic KB retrieval. Index only — embeddings keyed by `chunk_id` + `subject_id`; chunk text and citations remain in KB Store (Postgres). Backend TBD (Pinecone, Chroma, etc.).
+Port for semantic KB retrieval. Index only — embeddings keyed by `chunk_id` + `subject_id`; chunk text and citations remain in KB Store (Postgres). Backend for v1 is pgvector behind an adapter; Pinecone/Chroma are deferred until scale or operations justify a separate service.
 _Avoid_: pinecone client in application, vectors as source of truth for text
 
 **kb_chunk**:
@@ -371,7 +371,7 @@ Atomic retrievable unit with `chunk_id`, `subject_id`, `source_version`, and cit
 _Avoid_: document, page
 
 **vector_index**:
-The non-canonical embedding layer behind `VectorStore`. Swappable adapter; must not be the only copy of chunk text.
+The non-canonical embedding layer behind `VectorStore`. In v1 this is pgvector in Postgres, implemented as a swappable persistence adapter; it must not be the only copy of chunk text.
 _Avoid_: second knowledge base
 
 **Config Store**:
