@@ -374,6 +374,14 @@ _Avoid_: document, page
 The non-canonical embedding layer behind `VectorStore`. In v1 this is pgvector in Postgres, implemented as a swappable persistence adapter; it must not be the only copy of chunk text.
 _Avoid_: second knowledge base
 
+**vector_index_entry**:
+One embedding record for a `kb_chunk`, carrying `chunk_id`, `subject_id`, `material_id`, `source_version`, and the embedding vector. It intentionally omits canonical text; KB Store remains the source of truth for the chunk body and citations.
+_Avoid_: vector document as canonical material, storing chunk text only in pgvector
+
+**vector_search_hit**:
+Ranked `VectorStore` search result that points back to canonical KB data with `chunk_id`, `material_id`, `source_version`, `subject_id`, and score. A2 must hydrate text/citations from KB Store before answering.
+_Avoid_: answer source, generated citation, cross-subject hit
+
 **Config Store**:
 Official course dates, rules, modality, active evaluables. Written only by A6 config pipeline; read by A3, A4, `OutputPolicy`. Exposed via per-field reads keyed by `config_store_field`.
 _Avoid_: settings, admin config

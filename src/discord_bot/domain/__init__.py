@@ -67,6 +67,8 @@ from discord_bot.domain.models import (
     GuildProvisioningBlocked,
     GuildProvisioningResult,
     GuildSubjectInfrastructure,
+    KbChunk,
+    KbChunkId,
     KbMaterial,
     KbMaterialId,
     KbMaterialIngested,
@@ -93,6 +95,13 @@ from discord_bot.domain.models import (
     UnknownGuild,
     UserId,
     ValidatedCode,
+    VectorIndexEntry,
+    VectorSearchCompleted,
+    VectorSearchHit,
+    VectorSearchResult,
+    VectorStoreUnavailable,
+    VectorUpserted,
+    VectorUpsertResult,
 )
 
 __all__ = [
@@ -162,6 +171,8 @@ __all__ = [
     "GuildProvisioningResult",
     "GuildSubjectInfrastructure",
     "GuildId",
+    "KbChunk",
+    "KbChunkId",
     "KbMaterial",
     "KbMaterialId",
     "KbMaterialIngested",
@@ -188,4 +199,11 @@ __all__ = [
     "UnknownGuild",
     "UserId",
     "ValidatedCode",
+    "VectorIndexEntry",
+    "VectorSearchCompleted",
+    "VectorSearchHit",
+    "VectorSearchResult",
+    "VectorStoreUnavailable",
+    "VectorUpsertResult",
+    "VectorUpserted",
 ]

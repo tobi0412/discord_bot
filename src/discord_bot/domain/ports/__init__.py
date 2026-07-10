@@ -76,6 +76,7 @@ from discord_bot.domain.ports.safety_classifier import (
 )
 from discord_bot.domain.ports.subject_registry import SubjectRegistrationWriter, SubjectRegistry
 from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouterRequest
+from discord_bot.domain.ports.vector_store import VectorStore
 
 __all__ = [
     "AssistanceModeResolver",
@@ -140,4 +141,5 @@ __all__ = [
     "TraceId",
     "TraceOutcome",
     "TraceRecorder",
+    "VectorStore",
 ]
