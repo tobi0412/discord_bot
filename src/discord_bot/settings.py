@@ -17,6 +17,7 @@ class AppSettings(BaseSettings):
     discord_token: str
     database_url: str
     litellm_model_default: str
+    litellm_embedding_model: str = ""
     a3_human_referral: str = "Consultá el canal oficial de la cátedra."
     observability_enabled: bool = False
 
@@ -37,3 +38,14 @@ class DatabaseSettings(BaseSettings):
     )
 
     database_url: str = ""
+
+
+class KbIndexRebuildSettings(DatabaseSettings):
+    """Configuration for the KB vector index rebuild CLI.
+
+    Extends :class:`DatabaseSettings` with the embedding model alias; both
+    default to empty so the CLI can emit a friendly "not set" message
+    instead of a validation traceback.
+    """
+
+    litellm_embedding_model: str = ""

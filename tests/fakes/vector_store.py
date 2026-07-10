@@ -38,6 +38,17 @@ class FakeVectorStore:
             upserted += 1
         return VectorUpserted(chunk_count=upserted)
 
+    async def replace_subject_index(
+        self,
+        *,
+        subject_id: SubjectId,
+        entries: tuple[VectorIndexEntry, ...],
+    ) -> VectorUpsertResult:
+        if self._unavailable:
+            return VectorStoreUnavailable()
+        self._entries = {key: entry for key, entry in self._entries.items() if key[0] != subject_id}
+        return await self.upsert_chunks(subject_id=subject_id, entries=entries)
+
     async def search(
         self,
         *,

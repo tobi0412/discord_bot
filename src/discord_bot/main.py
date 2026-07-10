@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import argparse
+import asyncio
 import sys
 from datetime import timedelta
 
@@ -22,7 +24,8 @@ from discord_bot.adapters.discord import (
     TeacherCommandGateway,
     public_mention_intents,
 )
-from discord_bot.adapters.llm import LiteLLMClient
+from discord_bot.adapters.llm import LiteLLMClient, LiteLLMTextEmbeddingClient
+from discord_bot.adapters.persistence.pgvector_vector_store import PgVectorVectorStore
 from discord_bot.adapters.persistence.sqlalchemy_config_store import SqlAlchemyConfigStore
 from discord_bot.adapters.persistence.sqlalchemy_config_store_writer import (
     SqlAlchemyConfigStoreWriter,
@@ -58,6 +61,7 @@ from discord_bot.application.agents.a5_feedback import A5FeedbackAgent
 from discord_bot.application.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.application.agents.specialist import SpecialistRegistry
 from discord_bot.application.feedback_digest import FeedbackDigestService
+from discord_bot.application.kb_indexing import KbIndexRebuilt, KbVectorIndexRebuild
 from discord_bot.application.pipeline.student_turn import student_turn
 from discord_bot.application.pipeline.teacher_ingest import teacher_ingest
 from discord_bot.application.publishing.dm_transfer import (
@@ -81,6 +85,7 @@ from discord_bot.domain.models import (
 from discord_bot.domain.ports.assistance_mode_resolver import AssistanceModeResolver
 from discord_bot.domain.ports.config_store import ConfigStore
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
+from discord_bot.domain.ports.embedding_client import TextEmbeddingClient
 from discord_bot.domain.ports.llm_client import LLMClient
 from discord_bot.domain.ports.ltm_store import LtmStore
 from discord_bot.domain.ports.memory_store import MemoryStore
@@ -113,7 +118,7 @@ from discord_bot.infrastructure.trace_observability import (
     LoggingTraceRecorder,
     ObservedLLMClient,
 )
-from discord_bot.settings import AppSettings
+from discord_bot.settings import AppSettings, KbIndexRebuildSettings
 
 
 def load_settings() -> AppSettings:
@@ -188,11 +193,25 @@ def build_output_policy(*, config_store: ConfigStore) -> OutputPolicy:
     return ConfigStoreOutputPolicy(config_store)
 
 
-def build_a6_curator(*, session: Session, llm_client: LLMClient) -> A6KnowledgeCurator:
+def build_embedding_client(model_alias: str) -> TextEmbeddingClient | None:
+    """Construct the embedding client when semantic retrieval is enabled."""
+    if not model_alias:
+        return None
+    return LiteLLMTextEmbeddingClient(model_alias=model_alias)
+
+
+def build_a6_curator(
+    *,
+    session: Session,
+    llm_client: LLMClient,
+    embedding_client: TextEmbeddingClient | None = None,
+) -> A6KnowledgeCurator:
     """Construct the A6 curator over the SQL config stores.
 
     The teacher-facing Discord command surface registers against this curator
     (slash command gateway tracked separately); composition stays here.
+    Semantic indexing is enabled only when an embedding client is provided
+    (``LITELLM_EMBEDDING_MODEL`` set).
     """
     return A6KnowledgeCurator(
         config_store=SqlAlchemyConfigStore(session),
@@ -200,6 +219,8 @@ def build_a6_curator(*, session: Session, llm_client: LLMClient) -> A6KnowledgeC
         draft_store=SqlAlchemyConfigUpdateDraftStore(session),
         llm_client=llm_client,
         kb_store=SqlAlchemyKbStore(session),
+        vector_store=PgVectorVectorStore(session) if embedding_client is not None else None,
+        embedding_client=embedding_client,
     )
 
 
@@ -259,7 +280,11 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
     teacher_command_gateway = TeacherCommandGateway(
         subject_registry=subject_registry,
         ingest_handler=_TeacherIngestHandler(
-            build_a6_curator(session=session, llm_client=llm_client)
+            build_a6_curator(
+                session=session,
+                llm_client=llm_client,
+                embedding_client=build_embedding_client(resolved.litellm_embedding_model),
+            )
         ),
         outbound_dispatcher=outbound_dispatcher,
         feedback_digest_builder=feedback_digest_service,
@@ -471,6 +496,38 @@ class _StudentTurnHandler:
             ltm_store=self._ltm_store,
             trace_recorder=self._trace_recorder,
         )
+
+
+def rebuild_kb_index_main() -> None:
+    """Rebuild one subject's vector index from canonical KB Store contents."""
+    parser = argparse.ArgumentParser(
+        description="Recreate the pgvector KB index for one subject from KB Store."
+    )
+    parser.add_argument("--subject", required=True, help="subject_id to rebuild")
+    args = parser.parse_args()
+
+    settings = KbIndexRebuildSettings()
+    if settings.database_url.strip() == "":
+        print("DATABASE_URL is not set (see .env.example)", file=sys.stderr)
+        raise SystemExit(1)
+    embedding_client = build_embedding_client(settings.litellm_embedding_model.strip())
+    if embedding_client is None:
+        print("LITELLM_EMBEDDING_MODEL is not set (see .env.example)", file=sys.stderr)
+        raise SystemExit(1)
+
+    engine = create_engine(settings.database_url)
+    with Session(engine) as session:
+        rebuild = KbVectorIndexRebuild(
+            kb_store=SqlAlchemyKbStore(session),
+            vector_store=PgVectorVectorStore(session),
+            embedding_client=embedding_client,
+        )
+        result = asyncio.run(rebuild.rebuild_subject(subject_id=SubjectId(args.subject)))
+
+    if not isinstance(result, KbIndexRebuilt):
+        print(f"vector index rebuild failed for {args.subject}", file=sys.stderr)
+        raise SystemExit(1)
+    print(f"vector index rebuilt for {args.subject}: {result.chunk_count} chunks")
 
 
 def main() -> None:

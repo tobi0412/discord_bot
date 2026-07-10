@@ -1,6 +1,10 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    # pgvector extension is required by the VectorStore migrations (ADR-0003).
+    # Note: switching from postgres:16-alpine changes the libc collation; a
+    # pre-existing postgres_data volume needs `docker compose down -v` (dev
+    # data reset) or a manual REINDEX after the image change.
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: user
       POSTGRES_PASSWORD: password

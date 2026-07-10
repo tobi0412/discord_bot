@@ -378,6 +378,10 @@ _Avoid_: second knowledge base
 One embedding record for a `kb_chunk`, carrying `chunk_id`, `subject_id`, `material_id`, `source_version`, and the embedding vector. It intentionally omits canonical text; KB Store remains the source of truth for the chunk body and citations.
 _Avoid_: vector document as canonical material, storing chunk text only in pgvector
 
+**kb_vector_index_rebuild**:
+Application service (exposed as the `discord-bot-rebuild-kb-index` CLI) that recreates one subject's `vector_index` from canonical KB Store contents: list materials, chunk, embed, and atomically replace that subject's entries. A failed rebuild leaves the existing index untouched; other subjects are never affected.
+_Avoid_: manual vector SQL fixes, vector index as source of truth, cross-subject rebuilds
+
 **text_embedding_client**:
 Port that creates embeddings for KB chunk text and A2 query text without exposing provider SDKs to application code. Implementations use model aliases such as `LITELLM_EMBEDDING_MODEL`; application code passes logical caller metadata, not provider-specific model IDs.
 _Avoid_: litellm embedding call in A6/A2, hard-coded embedding model

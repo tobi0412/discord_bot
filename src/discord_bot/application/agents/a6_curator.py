@@ -8,7 +8,7 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from discord_bot.application.kb_chunking import chunk_kb_material
+from discord_bot.application.kb_indexing import embed_material_chunks
 from discord_bot.domain.models import (
     ActiveEvaluable,
     AssistanceMode,
@@ -35,7 +35,6 @@ from discord_bot.domain.models import (
     TeacherIngestRequest,
     TeacherIngestResult,
     TeacherIngestUnavailable,
-    VectorIndexEntry,
     VectorUpserted,
 )
 from discord_bot.domain.ports.config_store import ConfigStore
@@ -44,10 +43,7 @@ from discord_bot.domain.ports.config_store_writer import (
     ConfigStoreWriter,
 )
 from discord_bot.domain.ports.config_update_draft_store import ConfigUpdateDraftStore
-from discord_bot.domain.ports.embedding_client import (
-    TextEmbeddingClient,
-    TextEmbeddingsCreated,
-)
+from discord_bot.domain.ports.embedding_client import TextEmbeddingClient
 from discord_bot.domain.ports.kb_store import KbMaterialWritten, KbStore
 from discord_bot.domain.ports.llm_client import (
     LLMClient,
@@ -145,29 +141,14 @@ class A6KnowledgeCurator:
         if self._vector_store is None or self._embedding_client is None:
             return None
 
-        chunks = chunk_kb_material(material)
-        if not chunks:
-            return False
-
-        embeddings = await self._embedding_client.embed_texts(
-            texts=tuple(chunk.content_text for chunk in chunks),
+        entries = await embed_material_chunks(
+            (material,),
+            embedding_client=self._embedding_client,
             logical_caller="a6.kb_chunk_embedding",
         )
-        if not isinstance(embeddings, TextEmbeddingsCreated):
-            return False
-        if len(embeddings.embeddings) != len(chunks):
+        if not entries:
             return False
 
-        entries = tuple(
-            VectorIndexEntry(
-                chunk_id=chunk.chunk_id,
-                subject_id=chunk.subject_id,
-                material_id=chunk.material_id,
-                source_version=chunk.source_version,
-                embedding=embedding,
-            )
-            for chunk, embedding in zip(chunks, embeddings.embeddings, strict=True)
-        )
         indexed = await self._vector_store.upsert_chunks(
             subject_id=material.subject_id,
             entries=entries,

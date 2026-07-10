@@ -138,9 +138,36 @@ async def test_fake_vector_store_can_report_unavailable() -> None:
         entries=(_entry(chunk_id=KbChunkId("chunk-1"), subject_id=ALGEBRA, embedding=(1.0, 0.0)),),
     )
     search = await store.search(subject_id=ALGEBRA, embedding=(1.0, 0.0), limit=5)
+    replace = await store.replace_subject_index(subject_id=ALGEBRA, entries=())
 
     assert write == VectorStoreUnavailable()
     assert search == VectorStoreUnavailable()
+    assert replace == VectorStoreUnavailable()
+
+
+async def test_fake_vector_store_replace_drops_stale_subject_entries_only() -> None:
+    store = FakeVectorStore()
+    await store.upsert_chunks(
+        subject_id=ALGEBRA,
+        entries=(_entry(chunk_id=KbChunkId("stale"), subject_id=ALGEBRA, embedding=(1.0, 0.0)),),
+    )
+    await store.upsert_chunks(
+        subject_id=CALCULUS,
+        entries=(_entry(chunk_id=KbChunkId("other"), subject_id=CALCULUS, embedding=(1.0, 0.0)),),
+    )
+
+    replaced = await store.replace_subject_index(
+        subject_id=ALGEBRA,
+        entries=(_entry(chunk_id=KbChunkId("fresh"), subject_id=ALGEBRA, embedding=(0.5, 0.0)),),
+    )
+    algebra_search = await store.search(subject_id=ALGEBRA, embedding=(1.0, 0.0), limit=5)
+    calculus_search = await store.search(subject_id=CALCULUS, embedding=(1.0, 0.0), limit=5)
+
+    assert replaced == VectorUpserted(chunk_count=1)
+    assert isinstance(algebra_search, VectorSearchCompleted)
+    assert tuple(hit.chunk_id for hit in algebra_search.hits) == (KbChunkId("fresh"),)
+    assert isinstance(calculus_search, VectorSearchCompleted)
+    assert tuple(hit.chunk_id for hit in calculus_search.hits) == (KbChunkId("other"),)
 
 
 def _entry(
