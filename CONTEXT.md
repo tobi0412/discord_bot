@@ -307,8 +307,8 @@ _Avoid_: defaulting to `normal` on missing config, partial policy without floor
 _Avoid_: blocking at `distress`, orchestrator-only crisis skip without policy, rolling back already-delivered fragments
 
 **pedagogical_publish_block**:
-Post-draft rejection when fragment body violates assigned `assistance_mode`. Reserved for a later slice; v1 policy assigns mode on `Approved` and does not return `Blocked(pedagogical)`.
-_Avoid_: conflating mode assignment with body redaction in early slices
+Post-draft rejection when fragment body violates assigned `assistance_mode`. The first implementation is deterministic and conservative: it blocks obvious ready-to-submit final answer/code phrases only after the final mode is at least `guided_only`; benign hints and refusal-with-one-hint replies still publish.
+_Avoid_: body redaction, LLM grading, blocking normal conceptual explanations
 
 **Fail closed**:
 When `SafetyClassifier`, `OutputPolicy`, or `OutboundDispatcher` cannot run, do not publish a substantive answer.

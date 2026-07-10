@@ -41,6 +41,16 @@ _SOLUTION_REQUEST_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     )
 )
 
+_COMPLETE_SOLUTION_DRAFT_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(pattern, re.IGNORECASE | re.MULTILINE)
+    for pattern in (
+        r"\b(?:ac[aá]|aqu[ií])\s+est[aá]\s+la\s+soluci[oó]n completa\b",
+        r"\bte\s+(?:paso|dejo)\s+la\s+soluci[oó]n completa\b",
+        r"\brespuesta final\s*:",
+        r"\bc[oó]digo (?:final|completo)\s*:",
+    )
+)
+
 _CRISIS_BLOCK_LEVELS: frozenset[CrisisLevel] = frozenset(
     {
         CrisisLevel.SELF_HARM_AMBIGUOUS,
@@ -58,6 +68,12 @@ def _solution_request_bump(body: str) -> AssistanceMode:
     if any(pattern.search(body) for pattern in _SOLUTION_REQUEST_PATTERNS):
         return AssistanceMode.REFUSE_SOLUTION
     return AssistanceMode.NORMAL
+
+
+def _draft_violates_assistance_mode(*, body: str, assistance_mode: AssistanceMode) -> bool:
+    if assistance_mode is AssistanceMode.NORMAL:
+        return False
+    return any(pattern.search(body) for pattern in _COMPLETE_SOLUTION_DRAFT_PATTERNS)
 
 
 class ConfigStoreOutputPolicy(OutputPolicy):
@@ -120,4 +136,9 @@ class ConfigStoreOutputPolicy(OutputPolicy):
             request.fragment.requested_assistance_mode or AssistanceMode.NORMAL,
             _solution_request_bump(request.inbound_message),
         )
+        if _draft_violates_assistance_mode(
+            body=request.fragment.body,
+            assistance_mode=assistance_mode,
+        ):
+            return OutputPolicyBlocked(reason=BlockedReason.PEDAGOGICAL)
         return OutputPolicyApproved(assistance_mode=assistance_mode)

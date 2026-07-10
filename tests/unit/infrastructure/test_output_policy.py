@@ -153,6 +153,52 @@ async def test_solution_request_bump_ignores_specialist_draft_body() -> None:
     assert result == OutputPolicyApproved(assistance_mode=AssistanceMode.NORMAL)
 
 
+async def test_guided_mode_blocks_obvious_complete_solution_draft() -> None:
+    policy = _policy(
+        evaluables=(
+            ActiveEvaluable(label="TP1", assistance_mode_floor=AssistanceMode.GUIDED_ONLY),
+        ),
+    )
+
+    result = await policy.evaluate(
+        _request(
+            body="Acá está la solución completa: derivá, igualá a cero y entregá x=2.",
+            inbound_message="¿Cómo encaro el TP?",
+        )
+    )
+
+    assert result == OutputPolicyBlocked(reason=BlockedReason.PEDAGOGICAL)
+
+
+async def test_refuse_solution_mode_blocks_final_code_draft() -> None:
+    policy = _policy()
+
+    result = await policy.evaluate(
+        _request(
+            body="Código final:\n```python\nprint('entrega lista')\n```",
+            requested_mode=AssistanceMode.REFUSE_SOLUTION,
+        )
+    )
+
+    assert result == OutputPolicyBlocked(reason=BlockedReason.PEDAGOGICAL)
+
+
+async def test_guided_mode_allows_hints_and_refusal_with_one_hint() -> None:
+    policy = _policy(
+        evaluables=(
+            ActiveEvaluable(label="TP1", assistance_mode_floor=AssistanceMode.GUIDED_ONLY),
+        ),
+    )
+
+    hint = await policy.evaluate(_request(body="Pista: identificá primero la condición de borde."))
+    refusal = await policy.evaluate(
+        _request(body="No puedo darte la solución completa. Una pista: revisá el caso base.")
+    )
+
+    assert hint == OutputPolicyApproved(assistance_mode=AssistanceMode.GUIDED_ONLY)
+    assert refusal == OutputPolicyApproved(assistance_mode=AssistanceMode.GUIDED_ONLY)
+
+
 async def test_dm_origin_blocked_on_public_surface() -> None:
     policy = _policy()
 

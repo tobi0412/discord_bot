@@ -13,6 +13,7 @@ from discord_bot.application.publishing.publish_fragment import (
     publish_fragment,
 )
 from discord_bot.domain.models import (
+    ActiveEvaluable,
     AssistanceMode,
     ConfigStoreField,
     DiscordSurface,
@@ -22,6 +23,7 @@ from discord_bot.domain.models import (
     SubjectId,
     UserId,
 )
+from discord_bot.domain.ports.observability import TraceEventKind, TraceEventPhase, TraceOutcome
 from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
 from discord_bot.domain.ports.output_policy import (
     BlockedReason,
@@ -33,6 +35,7 @@ from discord_bot.domain.ports.output_policy import (
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from tests.fakes.config_store import FakeConfigStore
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
+from tests.fakes.trace_recorder import FakeTraceRecorder
 
 SUBJECT = SubjectId("algebra")
 USER = UserId("student-1")
@@ -40,12 +43,15 @@ SOURCE_VERSION = SourceVersion("v1")
 PUBLIC_TARGET = PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC)
 
 
-def _setup() -> tuple[ConfigStoreOutputPolicy, FakeOutboundDispatcher]:
+def _setup(
+    *,
+    evaluables: tuple[ActiveEvaluable, ...] = (),
+) -> tuple[ConfigStoreOutputPolicy, FakeOutboundDispatcher]:
     store = FakeConfigStore()
     store.seed_field(
         subject_id=SUBJECT,
         field=ConfigStoreField.ACTIVE_EVALUABLES,
-        value=(),
+        value=evaluables,
         source_version=SOURCE_VERSION,
     )
     return ConfigStoreOutputPolicy(store), FakeOutboundDispatcher()
@@ -88,6 +94,59 @@ async def test_privacy_block_does_not_dispatch() -> None:
     )
 
     assert result == PublishFragmentPolicyBlocked(reason=BlockedReason.PRIVACY.value)
+    assert dispatcher.publishes == []
+
+
+async def test_pedagogical_block_does_not_dispatch() -> None:
+    policy, dispatcher = _setup(
+        evaluables=(ActiveEvaluable(label="TP1", assistance_mode_floor=AssistanceMode.GUIDED_ONLY),)
+    )
+    fragment = SpecialistReply(
+        body="Respuesta final: entregá x = 2.",
+        handoff_required=False,
+    )
+
+    result = await publish_fragment(
+        fragment=fragment,
+        inbound_message="¿Me das una pista?",
+        subject_id=SUBJECT,
+        user_id=USER,
+        content_origin_visibility=OriginVisibility.PUBLIC,
+        publish_target=PUBLIC_TARGET,
+        output_policy=policy,
+        outbound_dispatcher=dispatcher,
+    )
+
+    assert result == PublishFragmentPolicyBlocked(reason=BlockedReason.PEDAGOGICAL.value)
+    assert dispatcher.publishes == []
+
+
+async def test_pedagogical_block_records_blocked_policy_trace_without_body() -> None:
+    policy, dispatcher = _setup(
+        evaluables=(ActiveEvaluable(label="TP1", assistance_mode_floor=AssistanceMode.GUIDED_ONLY),)
+    )
+    trace_recorder = FakeTraceRecorder()
+
+    result = await publish_fragment(
+        fragment=SpecialistReply(body="Respuesta final: entregá x = 2.", handoff_required=False),
+        inbound_message="¿Me das una pista?",
+        subject_id=SUBJECT,
+        user_id=USER,
+        content_origin_visibility=OriginVisibility.PUBLIC,
+        publish_target=PUBLIC_TARGET,
+        output_policy=policy,
+        outbound_dispatcher=dispatcher,
+        trace_recorder=trace_recorder,
+    )
+
+    finished = [
+        event
+        for event in trace_recorder.events
+        if event.phase == TraceEventPhase.FINISHED and event.kind == TraceEventKind.OUTPUT_POLICY
+    ]
+    assert result == PublishFragmentPolicyBlocked(reason=BlockedReason.PEDAGOGICAL.value)
+    assert finished[0].outcome == TraceOutcome.BLOCKED
+    assert "Respuesta final" not in str(finished[0].attributes)
     assert dispatcher.publishes == []
 
 
