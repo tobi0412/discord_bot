@@ -212,6 +212,8 @@ Minimum runtime variables:
 | `OPENAI_API_KEY` | OpenAI dashboard API key, if using an OpenAI-backed model |
 | `A3_HUMAN_REFERRAL` | Local text the admin agent uses for human referral |
 | `OBSERVABILITY_ENABLED` | Optional `true`/`false`; when true, emits metadata-only agent trace logs |
+| `OBSERVABILITY_RECORDER` | Optional `logging`/`jsonl`; defaults to `logging` when observability is enabled |
+| `OBSERVABILITY_TRACE_PATH` | Optional local JSONL path for queryable traces; defaults to `agent-traces.jsonl` |
 
 `DISCORD_GUILD_ID` in `.env.example` is a local note for humans and future integration
 tests; runtime subject routing comes from the `subject_registry` database row.
@@ -226,10 +228,25 @@ If you choose another LiteLLM provider, set `LITELLM_MODEL_DEFAULT` to that prov
 model alias and add the provider API key expected by LiteLLM instead of `OPENAI_API_KEY`.
 
 Agent observability is disabled by default. Set `OBSERVABILITY_ENABLED=true` to emit
-metadata-only trace logs for student turns, safety/routing, specialist execution,
+metadata-only trace events for student turns, safety/routing, specialist execution,
 OutputPolicy, outbound dispatch, and LLM calls. Prompt and completion text are not
-logged; trace metadata includes IDs, logical caller, model alias, latency, outcomes,
-and character counts.
+logged; trace metadata includes IDs, parent span IDs, logical caller, model alias,
+latency, outcomes, subject/user identifiers when already available, and character
+counts.
+
+By default, `OBSERVABILITY_RECORDER=logging` writes structured log lines. For local
+LangSmith-style inspection without direct LangSmith prompt capture, use:
+
+```env
+OBSERVABILITY_ENABLED=true
+OBSERVABILITY_RECORDER=jsonl
+OBSERVABILITY_TRACE_PATH=agent-traces.jsonl
+```
+
+The JSONL recorder stores one metadata-only event per line and can be read by
+`JsonlTraceReader` to inspect a trace as a span tree by `trace_id`. It does not
+store raw prompts, completions, DM content, submitted code, or full transcripts by
+default.
 
 ### 4. Build, start, and provision one subject
 

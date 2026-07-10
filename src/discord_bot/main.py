@@ -115,6 +115,7 @@ from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
 from discord_bot.infrastructure.scheduler import PeriodicAgentScheduler
 from discord_bot.infrastructure.trace_observability import (
+    JsonlTraceRecorder,
     LoggingTraceRecorder,
     ObservedLLMClient,
 )
@@ -142,6 +143,8 @@ def build_trace_recorder(settings: AppSettings | None = None) -> TraceRecorder:
     resolved = settings or load_settings()
     if not resolved.observability_enabled:
         return NoopTraceRecorder()
+    if resolved.observability_recorder == "jsonl":
+        return JsonlTraceRecorder(resolved.observability_trace_path)
     return LoggingTraceRecorder()
 
 

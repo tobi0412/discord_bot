@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +22,8 @@ class AppSettings(BaseSettings):
     litellm_embedding_model: str = ""
     a3_human_referral: str = "Consultá el canal oficial de la cátedra."
     observability_enabled: bool = False
+    observability_recorder: Literal["logging", "jsonl"] = "logging"
+    observability_trace_path: str = "agent-traces.jsonl"
 
 
 class DatabaseSettings(BaseSettings):

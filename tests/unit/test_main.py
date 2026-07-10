@@ -72,6 +72,21 @@ def test_build_trace_recorder_uses_logging_when_enabled() -> None:
     assert trace_recorder.__class__.__name__ == "LoggingTraceRecorder"
 
 
+def test_build_trace_recorder_uses_jsonl_when_configured(tmp_path) -> None:
+    trace_recorder = build_trace_recorder(
+        AppSettings(
+            discord_token="discord-token",
+            database_url="sqlite:///:memory:",
+            litellm_model_default="openai/gpt-4o-mini",
+            observability_enabled=True,
+            observability_recorder="jsonl",
+            observability_trace_path=str(tmp_path / "agent-traces.jsonl"),
+        )
+    )
+
+    assert trace_recorder.__class__.__name__ == "JsonlTraceRecorder"
+
+
 def test_build_outbound_dispatcher_uses_discord_adapter() -> None:
     dispatcher = build_outbound_dispatcher(
         discord_client=_FakeDiscordClient(),

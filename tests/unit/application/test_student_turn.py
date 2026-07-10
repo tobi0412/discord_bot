@@ -40,7 +40,7 @@ from discord_bot.domain.models import (
     TurnContext,
     UserId,
 )
-from discord_bot.domain.ports.observability import TraceEventKind, TraceEventPhase
+from discord_bot.domain.ports.observability import TraceEventKind, TraceEventPhase, TraceRecorder
 from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
 from discord_bot.domain.ports.output_policy import BlockedReason
 from discord_bot.domain.ports.safety_classifier import (
@@ -49,6 +49,11 @@ from discord_bot.domain.ports.safety_classifier import (
 )
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
+from discord_bot.infrastructure.trace_observability import (
+    JsonlTraceReader,
+    JsonlTraceRecorder,
+    QueryableTraceSpan,
+)
 from tests.fakes.config_store import FakeConfigStore
 from tests.fakes.crisis_escalation import FakeCrisisEscalation
 from tests.fakes.llm_client import FakeLLMClient
@@ -145,7 +150,7 @@ async def _run_turn(
     safety: FakeSafetyClassifier | HybridSafetyClassifier,
     specialists: dict[ActiveSpecialist, FakeSpecialist] | None = None,
     crisis_escalation: FakeCrisisEscalation | None = None,
-    trace_recorder: FakeTraceRecorder | None = None,
+    trace_recorder: TraceRecorder | None = None,
 ) -> StudentTurnResult:
     return await student_turn(
         turn_context=_turn_context(message=message),
@@ -213,6 +218,42 @@ async def test_student_turn_records_trace_tree_for_publishable_fragment() -> Non
     assert all("¿Me ayudás" not in str(event.attributes) for event in trace_recorder.events)
 
 
+async def test_student_turn_jsonl_trace_can_be_inspected_as_span_tree(tmp_path) -> None:
+    memory_store, policy, dispatcher, a1, safety = _setup()
+    trace_path = tmp_path / "agent-traces.jsonl"
+    sensitive_message = (
+        "¿Me ayudás con este ejercicio? ```python\nsecret_api_key = 'abc'\n``` transcript privado"
+    )
+
+    result = await _run_turn(
+        sensitive_message,
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+        trace_recorder=JsonlTraceRecorder(trace_path),
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    reader = JsonlTraceReader(trace_path)
+    tree = reader.span_tree(reader.trace_ids()[0])
+    names = _trace_span_names(tree)
+
+    assert names >= {
+        "student_turn",
+        "safety_monitor",
+        "agent_routing",
+        "specialist.a2",
+        "output_policy.evaluate",
+        "outbound_dispatcher.dispatch",
+    }
+    raw_trace = trace_path.read_text(encoding="utf-8")
+    assert "¿Me ayudás" not in raw_trace
+    assert "secret_api_key" not in raw_trace
+    assert "transcript privado" not in raw_trace
+
+
 async def test_trace_recorder_failure_does_not_block_publication() -> None:
     memory_store, policy, dispatcher, a1, safety = _setup()
 
@@ -229,6 +270,14 @@ async def test_trace_recorder_failure_does_not_block_publication() -> None:
     assert isinstance(result, StudentTurnCompleted)
     assert result.publish_results == (PublishFragmentDelivered(),)
     assert len(dispatcher.publishes) == 1
+
+
+def _trace_span_names(spans: tuple[QueryableTraceSpan, ...]) -> set[str]:
+    names: set[str] = set()
+    for span in spans:
+        names.add(span.name)
+        names.update(_trace_span_names(span.children))
+    return names
 
 
 async def test_admin_question_runs_a3_through_policy_and_dispatcher() -> None:
