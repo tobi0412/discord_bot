@@ -386,6 +386,10 @@ _Avoid_: manual vector SQL fixes, vector index as source of truth, cross-subject
 Port that creates embeddings for KB chunk text and A2 query text without exposing provider SDKs to application code. Implementations use model aliases such as `LITELLM_EMBEDDING_MODEL`; application code passes logical caller metadata, not provider-specific model IDs.
 _Avoid_: litellm embedding call in A6/A2, hard-coded embedding model
 
+**a2_query_embedding**:
+Embedding of the student's current pedagogical question used only to search `VectorStore` for same-subject KB chunks. It is operational retrieval data, not memory, feedback, or a source of course truth.
+_Avoid_: storing query embeddings as student memory, using query embedding as citation source
+
 **vector_search_hit**:
 Ranked `VectorStore` search result that points back to canonical KB data with `chunk_id`, `material_id`, `source_version`, `subject_id`, and score. A2 must hydrate text/citations from KB Store before answering.
 _Avoid_: answer source, generated citation, cross-subject hit

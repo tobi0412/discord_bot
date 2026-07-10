@@ -9,6 +9,11 @@ from discord_bot.domain.models import (
     KbMaterial,
     SpecialistReply,
     SubjectId,
+    VectorSearchCompleted,
+)
+from discord_bot.domain.ports.embedding_client import (
+    TextEmbeddingClient,
+    TextEmbeddingsCreated,
 )
 from discord_bot.domain.ports.kb_store import KbStore
 from discord_bot.domain.ports.llm_client import (
@@ -16,6 +21,7 @@ from discord_bot.domain.ports.llm_client import (
     LlmCompletionRequest,
     LlmCompletionUnavailable,
 )
+from discord_bot.domain.ports.vector_store import VectorStore
 
 DEFAULT_MAX_MATERIALS = 5
 DEFAULT_MAX_CHARS_PER_MATERIAL = 1500
@@ -29,6 +35,10 @@ NO_MATERIAL_BODY = (
 
 UNAVAILABLE_BODY = (
     "No puedo preparar una explicación en este momento. Volvé a intentarlo en unos minutos."
+)
+
+RETRIEVAL_UNAVAILABLE_BODY = (
+    "No puedo recuperar material de la cátedra en este momento. Volvé a intentarlo en unos minutos."
 )
 
 _TUTOR_SYSTEM = (
@@ -68,11 +78,15 @@ class A2TutorAgent:
         *,
         kb_store: KbStore,
         llm_client: LLMClient,
+        vector_store: VectorStore | None = None,
+        embedding_client: TextEmbeddingClient | None = None,
         max_materials: int = DEFAULT_MAX_MATERIALS,
         max_chars_per_material: int = DEFAULT_MAX_CHARS_PER_MATERIAL,
     ) -> None:
         self._kb_store = kb_store
         self._llm_client = llm_client
+        self._vector_store = vector_store
+        self._embedding_client = embedding_client
         self._max_materials = max_materials
         self._max_chars_per_material = max_chars_per_material
 
@@ -83,8 +97,9 @@ class A2TutorAgent:
         message: str,
         assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
     ) -> SpecialistReply:
-        materials = await self._kb_store.list_materials(subject_id=subject_id)
-        selected = materials[: self._max_materials]
+        selected = await self._retrieve_materials(subject_id=subject_id, message=message)
+        if selected is None:
+            return SpecialistReply(body=RETRIEVAL_UNAVAILABLE_BODY, handoff_required=False)
         if not selected:
             return SpecialistReply(body=NO_MATERIAL_BODY, handoff_required=False)
 
@@ -120,6 +135,55 @@ class A2TutorAgent:
         return (
             f"Extractos de la base de conocimiento:\n{joined}\n\nMensaje del estudiante:\n{message}"
         )
+
+    async def _retrieve_materials(
+        self,
+        *,
+        subject_id: SubjectId,
+        message: str,
+    ) -> tuple[KbMaterial, ...] | None:
+        if self._vector_store is None or self._embedding_client is None:
+            return None
+
+        query_embedding = await self._embedding_client.embed_texts(
+            texts=(message,),
+            logical_caller="a2.kb_query_embedding",
+        )
+        if not isinstance(query_embedding, TextEmbeddingsCreated):
+            return None
+        if len(query_embedding.embeddings) != 1:
+            return None
+
+        search = await self._vector_store.search(
+            subject_id=subject_id,
+            embedding=query_embedding.embeddings[0],
+            limit=self._max_materials,
+        )
+        if not isinstance(search, VectorSearchCompleted):
+            return None
+        if not search.hits:
+            return ()
+
+        materials = await self._kb_store.list_materials(subject_id=subject_id)
+        canonical = {
+            (material.material_id, material.source_version): material for material in materials
+        }
+        selected: list[KbMaterial] = []
+        seen = set()
+        for hit in search.hits:
+            if hit.subject_id != subject_id:
+                continue
+            key = (hit.material_id, hit.source_version)
+            if key in seen:
+                continue
+            material = canonical.get(key)
+            if material is None:
+                continue
+            selected.append(material)
+            seen.add(key)
+            if len(selected) >= self._max_materials:
+                break
+        return tuple(selected)
 
 
 def _parse_completion(

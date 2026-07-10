@@ -229,6 +229,7 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
     resolved = settings or load_settings()
     trace_recorder = build_trace_recorder(resolved)
     llm_client = build_llm_client(resolved, trace_recorder=trace_recorder)
+    embedding_client = build_embedding_client(resolved.litellm_embedding_model)
     engine = create_engine(resolved.database_url)
     session = Session(engine)
 
@@ -264,6 +265,8 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
         ActiveSpecialist.TUTOR: A2TutorAgent(
             kb_store=SqlAlchemyKbStore(session),
             llm_client=llm_client,
+            vector_store=PgVectorVectorStore(session) if embedding_client is not None else None,
+            embedding_client=embedding_client,
         ),
         ActiveSpecialist.ADMIN: A3AdminAgent(
             config_store=config_store,
@@ -283,7 +286,7 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
             build_a6_curator(
                 session=session,
                 llm_client=llm_client,
-                embedding_client=build_embedding_client(resolved.litellm_embedding_model),
+                embedding_client=embedding_client,
             )
         ),
         outbound_dispatcher=outbound_dispatcher,
