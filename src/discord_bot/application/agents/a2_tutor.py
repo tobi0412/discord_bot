@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from discord_bot.application.agent_prompt import AgentPrompt
 from discord_bot.domain.models import (
     AssistanceMode,
     KbMaterial,
@@ -18,7 +19,6 @@ from discord_bot.domain.ports.embedding_client import (
 from discord_bot.domain.ports.kb_store import KbStore
 from discord_bot.domain.ports.llm_client import (
     LLMClient,
-    LlmCompletionRequest,
     LlmCompletionUnavailable,
 )
 from discord_bot.domain.ports.vector_store import VectorStore
@@ -41,13 +41,24 @@ RETRIEVAL_UNAVAILABLE_BODY = (
     "No puedo recuperar material de la cátedra en este momento. Volvé a intentarlo en unos minutos."
 )
 
-_TUTOR_SYSTEM = (
+_TUTOR_ROLE_PERSONA = (
     "Sos el tutor pedagógico de una materia universitaria. Respondé SOLO con la "
     "información de los extractos de la base de conocimiento provistos; no "
-    "inventes fuentes ni contenido de la cátedra. Explicá conceptos, interpretá "
+    "inventes fuentes ni contenido de la cátedra. "
+)
+
+_TUTOR_INSTRUCTION = (
+    "Explicá conceptos, interpretá "
     "consignas sin oficializarlas, orientá sobre código y generá quizzes o "
-    "checklists formativos. Nunca des una solución completa lista para entregar, "
-    "nunca corrijas oficialmente ni asignes notas. "
+    "checklists formativos. "
+)
+
+_TUTOR_GUARDRAILS: tuple[str, ...] = (
+    "Nunca des una solución completa lista para entregar, "
+    "nunca corrijas oficialmente ni asignes notas. ",
+)
+
+_TUTOR_OUTPUT_FORMAT = (
     'Respondé JSON: {"handoff": bool, "body": str, "used": [int], "topic": str|null}. '
     "handoff=true si el mensaje es administrativo (fechas, reglas, modalidad), "
     "feedback de la cursada, fuera del alcance de la materia o una situación de "
@@ -104,11 +115,11 @@ class A2TutorAgent:
             return SpecialistReply(body=NO_MATERIAL_BODY, handoff_required=False)
 
         completion = await self._llm_client.complete(
-            LlmCompletionRequest(
-                prompt=self._build_prompt(message=message, materials=selected),
-                system=_TUTOR_SYSTEM + _MODE_INSTRUCTIONS.get(assistance_mode, ""),
-                logical_caller="a2.tutor_answer",
-            )
+            self._build_prompt(
+                message=message,
+                materials=selected,
+                assistance_mode=assistance_mode,
+            ).to_llm_request(logical_caller="a2.tutor_answer")
         )
         if isinstance(completion, LlmCompletionUnavailable):
             return SpecialistReply(body=UNAVAILABLE_BODY, handoff_required=False)
@@ -126,14 +137,25 @@ class A2TutorAgent:
             proposed_memory_topic=topic,
         )
 
-    def _build_prompt(self, *, message: str, materials: tuple[KbMaterial, ...]) -> str:
+    def _build_prompt(
+        self,
+        *,
+        message: str,
+        materials: tuple[KbMaterial, ...],
+        assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+    ) -> AgentPrompt:
         sections = []
         for index, material in enumerate(materials, start=1):
             excerpt = material.content_text[: self._max_chars_per_material]
             sections.append(f"[{index}] ({_material_label(material)})\n{excerpt}")
         joined = "\n\n".join(sections)
-        return (
-            f"Extractos de la base de conocimiento:\n{joined}\n\nMensaje del estudiante:\n{message}"
+        return AgentPrompt(
+            role_persona=_TUTOR_ROLE_PERSONA,
+            instruction=_TUTOR_INSTRUCTION,
+            constraints=_TUTOR_GUARDRAILS,
+            output_format=_TUTOR_OUTPUT_FORMAT + _MODE_INSTRUCTIONS.get(assistance_mode, ""),
+            context=(f"Extractos de la base de conocimiento:\n{joined}",),
+            user_input=f"Mensaje del estudiante:\n{message}",
         )
 
     async def _retrieve_materials(

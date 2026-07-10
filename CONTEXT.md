@@ -136,6 +136,10 @@ _Avoid_: utils, helpers
 A concrete class in `application/agents/`. Produces decisions or drafts; never writes to Discord or stores directly.
 _Avoid_: port, service (in prose — "agent" or "A1" etc. is fine)
 
+**agent_prompt**:
+Application-level assembly object for LLM-backed agent calls. It names the prompt areas the team uses in design discussions — role/persona, context, instruction, constraints/guardrails, output format, examples, and user input — before serializing them into the `LLMClient` request. It is not teacher-configurable course content, not a domain port, and must not capture raw prompt/completion text in trace metadata.
+_Avoid_: prompt template as product truth, LangChain prompt object in application, storing student input in static instructions
+
 **specialist_agent_contract**:
 Application-only protocol for executing specialist sub-tasks (`A2`, `A3`, `A5`) from the pipeline. It is not a domain port because logical agents are internal application classes, not external dependencies.
 _Avoid_: domain agent port, external specialist adapter, agent repository

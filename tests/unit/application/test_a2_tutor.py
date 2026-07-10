@@ -133,9 +133,14 @@ async def test_theory_answer_grounds_in_semantic_hits_and_cites_used_material() 
     assert "apunte-continuidad.md" in reply.body
     assert "versión kb-v1" in reply.body
     assert "material kb-2" not in reply.body
-    prompt = llm.requests[0].prompt
-    assert "¿Qué es continuidad?" in prompt
-    assert "límite coincide con su valor" in prompt
+    request = llm.requests[0]
+    assert request.logical_caller == "a2.tutor_answer"
+    assert "¿Qué es continuidad?" in request.prompt
+    assert "límite coincide con su valor" in request.prompt
+    assert request.system is not None
+    assert "Nunca des una solución completa" in request.system
+    assert "Respondé JSON" in request.system
+    assert "¿Qué es continuidad?" not in request.system
 
 
 async def test_context_follows_vector_relevance_order_not_recency() -> None:
