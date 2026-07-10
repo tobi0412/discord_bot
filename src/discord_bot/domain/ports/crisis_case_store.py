@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Protocol
 
 from discord_bot.domain.models import (
     CrisisCase,
+    CrisisCaseClosureAudit,
     CrisisCaseId,
     CrisisPackage,
     CrisisThreadRef,
@@ -48,3 +50,21 @@ class CrisisCaseStore(Protocol):
         audit: CrisisTranscriptAccessAudit,
     ) -> None:
         """Record crisis-purpose transcript access without storing transcript content."""
+
+    async def close_active_case(
+        self,
+        *,
+        case_id: CrisisCaseId,
+        closed_by_user_id: UserId,
+        closed_at: datetime,
+        safety_hold_until: datetime,
+    ) -> CrisisCaseClosureAudit | None:
+        """Close an active case and record restricted closure audit metadata."""
+
+    async def safety_hold_until(
+        self,
+        *,
+        user_id: UserId,
+        subject_id: SubjectId,
+    ) -> datetime | None:
+        """Return the latest safety hold deadline for a student in a subject."""

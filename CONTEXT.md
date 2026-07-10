@@ -479,8 +479,16 @@ Restricted audit record for a `crisis_transcript_expansion_request`, capturing w
 _Avoid_: duplicated transcript archive, unaudited crisis history access
 
 **crisis_thread_text_command**:
-Teacher text command posted inside an active `teacher_crisis_thread` to request crisis-only actions. In v1, `@bot ampliar-historial-dm` requests full same-subject DM history expansion; it is scoped to the thread's `Crisis case`, not a general Discord command surface, and does not fetch public-channel interactions.
+Teacher text command posted inside an active `teacher_crisis_thread` to request crisis-only actions. In v1, `@bot ampliar-historial-dm` requests full same-subject DM history expansion and `@bot cerrar-caso` closes the active crisis case; both are scoped to the thread's `Crisis case`, not a general Discord command surface, and do not fetch or publish public-channel interactions.
 _Avoid_: global slash command, public history command, out-of-thread transcript request, historial command outside crisis thread
+
+**crisis_case_closure_audit**:
+Restricted audit metadata recorded when a teacher or assistant closes an active `Crisis case` from its `teacher_crisis_thread`: case id, requester, close time, and `safety_hold_until`. It does not store transcript content and is not learning memory, feedback, or analytics data.
+_Avoid_: ordinary memory event, digest event, unaudited manual active flag change
+
+**safety_hold_until**:
+Post-crisis follow-up pause deadline keyed by `user_id + subject_id`. A4 checks it after confirming there is no active `Crisis case`; follow-up resumes only after the deadline has passed and all other A4 eligibility gates still pass.
+_Avoid_: permanent opt-out, public reminder cooldown, active case replacement
 
 **crisis_thread_creation_result**:
 Result from the Discord crisis thread adapter when a teacher crisis thread is created, carrying the new `crisis_thread_ref` back to `CrisisEscalationProtocol`. The protocol persists the reference on the `Crisis case`; the adapter does not write crisis case state.

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from discord_bot.domain.models import (
+    CrisisCaseClosed,
     CrisisCaseId,
     CrisisDmHistoryFetchFailed,
     CrisisDmHistoryFetchUnavailable,
@@ -32,8 +35,12 @@ from discord_bot.domain.ports.crisis_dm_history_reader import CrisisDmHistoryRea
 from discord_bot.domain.ports.crisis_thread_gateway import CrisisThreadGateway
 
 EXPAND_DM_HISTORY_COMMAND = "@bot ampliar-historial-dm"
+CLOSE_CASE_COMMAND = "@bot cerrar-caso"
+DEFAULT_SAFETY_HOLD_AFTER_CLOSE = timedelta(days=7)
 
 __all__ = [
+    "CLOSE_CASE_COMMAND",
+    "DEFAULT_SAFETY_HOLD_AFTER_CLOSE",
     "EXPAND_DM_HISTORY_COMMAND",
     "CrisisEscalationCompleted",
     "CrisisEscalationFailed",
@@ -96,12 +103,28 @@ class CrisisEscalationProtocol:
         self,
         request: CrisisThreadCommandRequest,
     ) -> CrisisThreadCommandResult:
-        if request.body.strip().lower() != EXPAND_DM_HISTORY_COMMAND:
+        command = request.body.strip().lower()
+        if command not in (EXPAND_DM_HISTORY_COMMAND, CLOSE_CASE_COMMAND):
             return CrisisThreadCommandIgnored(reason="unsupported_crisis_thread_command")
 
         case = await self._case_store.find_active_case_by_thread_ref(request.thread_ref)
         if case is None:
             return CrisisThreadCommandIgnored(reason="inactive_crisis_thread")
+
+        if command == CLOSE_CASE_COMMAND:
+            safety_hold_until = request.requested_at + DEFAULT_SAFETY_HOLD_AFTER_CLOSE
+            closed = await self._case_store.close_active_case(
+                case_id=case.case_id,
+                closed_by_user_id=request.requester_user_id,
+                closed_at=request.requested_at,
+                safety_hold_until=safety_hold_until,
+            )
+            if closed is None:
+                return CrisisThreadCommandIgnored(reason="inactive_crisis_thread")
+            return CrisisCaseClosed(
+                case_id=closed.case_id,
+                safety_hold_until=closed.safety_hold_until,
+            )
 
         if self._dm_history_reader is None:
             await self._audit(

@@ -122,7 +122,13 @@ class A4FollowUpAgent:
             user_id=opportunity.user_id,
             subject_id=opportunity.subject_id,
         )
-        return active_case is None
+        if active_case is not None:
+            return False
+        safety_hold_until = await self._crisis_case_store.safety_hold_until(
+            user_id=opportunity.user_id,
+            subject_id=opportunity.subject_id,
+        )
+        return safety_hold_until is None or safety_hold_until <= now
 
     async def _send_follow_up(self, *, opportunity: FollowUpOpportunity) -> bool:
         result = await self._outbound_dispatcher.dispatch(

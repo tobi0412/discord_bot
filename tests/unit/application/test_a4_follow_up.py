@@ -145,6 +145,38 @@ async def test_active_crisis_case_suppresses_follow_up() -> None:
     assert dispatcher.publishes == []
 
 
+async def test_active_safety_hold_suppresses_follow_up_after_case_closure() -> None:
+    crisis_store = FakeCrisisCaseStore()
+    crisis_store.seed_safety_hold(
+        user_id=STUDENT,
+        subject_id=SUBJECT,
+        safety_hold_until=NOW + timedelta(days=1),
+    )
+    agent, store, dispatcher = _agent(opportunities=(_opportunity(),), crisis_store=crisis_store)
+    await _opt_in(store)
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 0
+    assert dispatcher.publishes == []
+
+
+async def test_expired_safety_hold_allows_follow_up_after_case_closure() -> None:
+    crisis_store = FakeCrisisCaseStore()
+    crisis_store.seed_safety_hold(
+        user_id=STUDENT,
+        subject_id=SUBJECT,
+        safety_hold_until=NOW - timedelta(minutes=1),
+    )
+    agent, store, dispatcher = _agent(opportunities=(_opportunity(),), crisis_store=crisis_store)
+    await _opt_in(store)
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 1
+    assert len(dispatcher.publishes) == 1
+
+
 async def test_recent_contact_respects_frequency_limit() -> None:
     agent, store, dispatcher = _agent(opportunities=(_opportunity(),))
     await _opt_in(store)

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from discord_bot.domain.models import (
     CrisisCase,
+    CrisisCaseClosed,
+    CrisisCaseClosureAudit,
     CrisisCaseId,
     CrisisDmHistoryFetched,
     CrisisDmHistoryMessage,
@@ -38,6 +40,7 @@ class FakeCrisisCaseStore:
         self.active_case = active_case
         self.saved_thread_refs: list[tuple[CrisisCaseId, CrisisThreadRef]] = []
         self.audits: list[CrisisTranscriptAccessAudit] = []
+        self.closure_audits: list[CrisisCaseClosureAudit] = []
 
     async def find_active_case(
         self,
@@ -85,6 +88,37 @@ class FakeCrisisCaseStore:
         audit: CrisisTranscriptAccessAudit,
     ) -> None:
         self.audits.append(audit)
+
+    async def close_active_case(
+        self,
+        *,
+        case_id: CrisisCaseId,
+        closed_by_user_id: UserId,
+        closed_at: datetime,
+        safety_hold_until: datetime,
+    ) -> CrisisCaseClosureAudit | None:
+        if self.active_case is None or self.active_case.case_id != case_id:
+            return None
+        audit = CrisisCaseClosureAudit(
+            case_id=case_id,
+            closed_by_user_id=closed_by_user_id,
+            closed_at=closed_at,
+            safety_hold_until=safety_hold_until,
+        )
+        self.closure_audits.append(audit)
+        self.active_case = None
+        return audit
+
+    async def safety_hold_until(
+        self,
+        *,
+        user_id: UserId,
+        subject_id: SubjectId,
+    ) -> datetime | None:
+        for audit in reversed(self.closure_audits):
+            if user_id == USER and subject_id == SUBJECT:
+                return audit.safety_hold_until
+        return None
 
 
 class FakeCrisisThreadGateway:
@@ -288,6 +322,43 @@ async def test_thread_command_empty_dm_history_is_published_and_audited() -> Non
             requested_at=NOW,
             outcome="published",
             message_count=0,
+        ),
+    ]
+
+
+async def test_thread_command_closes_active_case_and_records_hold_audit() -> None:
+    existing = CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+    store = FakeCrisisCaseStore(active_case=existing)
+    gateway = FakeCrisisThreadGateway()
+    protocol = CrisisEscalationProtocol(case_store=store, thread_gateway=gateway)
+
+    result = await protocol.handle_thread_text_command(
+        CrisisThreadCommandRequest(
+            thread_ref=THREAD_REF,
+            requester_user_id=UserId("teacher-1"),
+            body="@bot cerrar-caso",
+            requested_at=NOW,
+        ),
+    )
+
+    assert result == CrisisCaseClosed(
+        case_id=CASE_ID,
+        safety_hold_until=NOW + timedelta(days=7),
+    )
+    assert store.active_case is None
+    assert store.closure_audits == [
+        CrisisCaseClosureAudit(
+            case_id=CASE_ID,
+            closed_by_user_id=UserId("teacher-1"),
+            closed_at=NOW,
+            safety_hold_until=NOW + timedelta(days=7),
         ),
     ]
 

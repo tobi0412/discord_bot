@@ -102,6 +102,9 @@ class CrisisCaseRow(Base):
     opened_at: Mapped[str] = mapped_column()
     thread_ref: Mapped[str | None] = mapped_column(nullable=True)
     active: Mapped[bool] = mapped_column(default=True)
+    closed_by_user_id: Mapped[str | None] = mapped_column(nullable=True)
+    closed_at: Mapped[str | None] = mapped_column(nullable=True)
+    safety_hold_until: Mapped[str | None] = mapped_column(nullable=True)
 
 
 class KbMaterialRow(Base):

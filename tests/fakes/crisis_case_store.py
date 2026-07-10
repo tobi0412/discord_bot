@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from discord_bot.domain.models import (
     CrisisCase,
+    CrisisCaseClosureAudit,
     CrisisCaseId,
     CrisisPackage,
     CrisisThreadRef,
@@ -18,11 +21,22 @@ class FakeCrisisCaseStore:
 
     def __init__(self) -> None:
         self._cases: dict[tuple[UserId, SubjectId], CrisisCase] = {}
+        self._safety_holds: dict[tuple[UserId, SubjectId], datetime] = {}
         self.audits: list[CrisisTranscriptAccessAudit] = []
+        self.closure_audits: list[CrisisCaseClosureAudit] = []
         self._counter = 0
 
     def seed_active_case(self, case: CrisisCase) -> None:
         self._cases[(case.user_id, case.subject_id)] = case
+
+    def seed_safety_hold(
+        self,
+        *,
+        user_id: UserId,
+        subject_id: SubjectId,
+        safety_hold_until: datetime,
+    ) -> None:
+        self._safety_holds[(user_id, subject_id)] = safety_hold_until
 
     async def find_active_case(
         self,
@@ -68,3 +82,34 @@ class FakeCrisisCaseStore:
         audit: CrisisTranscriptAccessAudit,
     ) -> None:
         self.audits.append(audit)
+
+    async def close_active_case(
+        self,
+        *,
+        case_id: CrisisCaseId,
+        closed_by_user_id: UserId,
+        closed_at: datetime,
+        safety_hold_until: datetime,
+    ) -> CrisisCaseClosureAudit | None:
+        for key, case in tuple(self._cases.items()):
+            if case.case_id != case_id:
+                continue
+            del self._cases[key]
+            self._safety_holds[(case.user_id, case.subject_id)] = safety_hold_until
+            audit = CrisisCaseClosureAudit(
+                case_id=case_id,
+                closed_by_user_id=closed_by_user_id,
+                closed_at=closed_at,
+                safety_hold_until=safety_hold_until,
+            )
+            self.closure_audits.append(audit)
+            return audit
+        return None
+
+    async def safety_hold_until(
+        self,
+        *,
+        user_id: UserId,
+        subject_id: SubjectId,
+    ) -> datetime | None:
+        return self._safety_holds.get((user_id, subject_id))

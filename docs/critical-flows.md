@@ -132,8 +132,9 @@ Flow:
 6. The initial crisis package includes user, subject, origin, timestamps, level, trigger message, bot response, and the current student-bot session transcript.
 7. The bot sends a brief non-diagnostic support message telling the student to contact a trusted person and institution/emergency resources. Faculty-wide defaults apply; per-subject overrides may refine well-being contacts at course onboarding.
 8. Teachers may request full same-subject DM history from the active crisis thread with `@bot ampliar-historial-dm`. The bot fetches the bot-student DM history on demand from Discord, posts the result back into the same thread as messages or a text attachment, and records a crisis-purpose access audit without storing a duplicate transcript archive.
-9. Teachers escalate to psychology, student well-being, or the institutional procedure.
-10. A4 follow-up is paused while the case is `open`, `acknowledged`, or `escalated_to_psychology`.
+9. Teachers may close the active case from the same crisis thread with `@bot cerrar-caso`. The close is audited and stamps `safety_hold_until`; A4 remains paused until that hold expires.
+10. Teachers escalate to psychology, student well-being, or the institutional procedure.
+11. A4 follow-up is paused while the case is `open`, `acknowledged`, or `escalated_to_psychology`.
 
 Crisis data is not ordinary memory, not feedback, not digest material, and not used for academic evaluation.
 

@@ -231,10 +231,28 @@ class CrisisTranscriptAccessAudit:
 
 
 @dataclass(frozen=True, slots=True)
+class CrisisCaseClosureAudit:
+    """Restricted audit record for a teacher closing a crisis case."""
+
+    case_id: CrisisCaseId
+    closed_by_user_id: UserId
+    closed_at: datetime
+    safety_hold_until: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class CrisisThreadCommandIgnored:
     """Thread command was not a valid active crisis-thread command."""
 
     reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class CrisisCaseClosed:
+    """Active crisis case was closed and post-closure safety hold was stamped."""
+
+    case_id: CrisisCaseId
+    safety_hold_until: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,6 +269,7 @@ class CrisisTranscriptExpansionUnavailable:
 
 CrisisThreadCommandResult = (
     CrisisThreadCommandIgnored
+    | CrisisCaseClosed
     | CrisisTranscriptExpansionPublished
     | CrisisTranscriptExpansionFailed
     | CrisisTranscriptExpansionUnavailable

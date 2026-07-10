@@ -16,6 +16,7 @@ from discord_bot.adapters.persistence.models import (
 )
 from discord_bot.domain.models import (
     CrisisCase,
+    CrisisCaseClosureAudit,
     CrisisCaseId,
     CrisisLevel,
     CrisisPackage,
@@ -163,6 +164,78 @@ class SqlAlchemyCrisisCaseStore(CrisisCaseStore):
             )
         )
         self._session.commit()
+
+    async def close_active_case(
+        self,
+        *,
+        case_id: CrisisCaseId,
+        closed_by_user_id: UserId,
+        closed_at: datetime,
+        safety_hold_until: datetime,
+    ) -> CrisisCaseClosureAudit | None:
+        async with self._lock:
+            return await asyncio.to_thread(
+                self._close_active_case_sync,
+                case_id=case_id,
+                closed_by_user_id=closed_by_user_id,
+                closed_at=closed_at,
+                safety_hold_until=safety_hold_until,
+            )
+
+    def _close_active_case_sync(
+        self,
+        *,
+        case_id: CrisisCaseId,
+        closed_by_user_id: UserId,
+        closed_at: datetime,
+        safety_hold_until: datetime,
+    ) -> CrisisCaseClosureAudit | None:
+        row = self._session.get(CrisisCaseRow, str(case_id))
+        if row is None or not row.active:
+            return None
+        row.active = False
+        row.closed_by_user_id = str(closed_by_user_id)
+        row.closed_at = closed_at.isoformat()
+        row.safety_hold_until = safety_hold_until.isoformat()
+        self._session.commit()
+        return CrisisCaseClosureAudit(
+            case_id=case_id,
+            closed_by_user_id=closed_by_user_id,
+            closed_at=closed_at,
+            safety_hold_until=safety_hold_until,
+        )
+
+    async def safety_hold_until(
+        self,
+        *,
+        user_id: UserId,
+        subject_id: SubjectId,
+    ) -> datetime | None:
+        async with self._lock:
+            return await asyncio.to_thread(
+                self._safety_hold_until_sync,
+                user_id=user_id,
+                subject_id=subject_id,
+            )
+
+    def _safety_hold_until_sync(
+        self,
+        *,
+        user_id: UserId,
+        subject_id: SubjectId,
+    ) -> datetime | None:
+        row = self._session.scalar(
+            select(CrisisCaseRow)
+            .where(
+                CrisisCaseRow.user_id == str(user_id),
+                CrisisCaseRow.subject_id == str(subject_id),
+                CrisisCaseRow.safety_hold_until.is_not(None),
+            )
+            .order_by(CrisisCaseRow.safety_hold_until.desc())
+        )
+        if row is None or row.safety_hold_until is None:
+            return None
+        return datetime.fromisoformat(row.safety_hold_until)
 
 
 def _row_to_case(row: CrisisCaseRow) -> CrisisCase:
