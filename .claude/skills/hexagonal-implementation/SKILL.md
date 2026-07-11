@@ -11,6 +11,14 @@ Read [`AGENTS.md`](AGENTS.md) required-read order when the slice touches product
 
 For test philosophy and tracer-bullet pacing, run `/tdd` alongside this skill.
 
+> **⚠️ ADR-0004 in progress — LangGraph adoption.** The repo is migrating orchestration, persistence, observability, and tool-calling onto LangGraph ([ADR-0004](docs/adr/0004-langgraph-and-tool-calling.md); planned on the [wayfinding map #110](https://github.com/lgonzalezrouco/discord_bot/issues/110)). For **orchestration / graph-layer** work the rules below change:
+>
+> - `application/` becomes **`graph/`**, which **may** import `langgraph`/`langchain` (ADR-0001 rule #2 is repealed for those libraries). The "no SDK imports in `application/`" rule does **not** apply to `graph/`.
+> - **Do not hide LangGraph behind a port** (an orchestration or LLM port). ADR-0004 rejects that explicitly — the graph *is* the deliverable, not something to abstract away.
+> - `LLMClient`, `MemoryStore`, `TraceRecorder`, and the Config-Update-Draft port are being **retired** in favor of LangGraph primitives (`init_chat_model`/`bind_tools`, checkpointer + store, LangSmith, `interrupt`/`resume`). Don't extend them for new orchestration work.
+>
+> **What still holds, unchanged:** the **thin domain core** stays hexagonal — `SafetyClassifier`, `OutputPolicy`, subject/privacy isolation, and the crisis protocol remain pure, port-backed, and SDK-free — and **every invariant in §8 is preserved** (ADR-0004 §5). Follow this skill as written for the domain core and for any slice on pre-migration code; for `graph/`-layer work, defer to ADR-0004. (The full rewrite of this skill lands with map ticket #111.)
+
 ## 1. Name the slice
 
 Pick one deliverable that crosses layers and can be demonstrated with tests — e.g. one store port + persistence adapter, one pipeline step, one agent flow with fakes.

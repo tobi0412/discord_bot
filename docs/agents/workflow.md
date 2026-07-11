@@ -63,11 +63,15 @@ Do not implement against `needs-triage` or `needs-info`. The **agent brief** (no
 
 ## Large work
 
-Multi-slice epics:
+Multi-slice epics. Pick by how clear the path is:
 
-1. `/to-prd` — one PRD issue
-2. `/to-issues` — slice the PRD into issues
-3. `/slice` per issue — normal pipeline for each slice
+- **Path unclear / spans many sessions** — `/wayfinder` first. It charts the work
+  as a map of investigation tickets and resolves them one at a time until the route
+  is clear, then feeds into the steps below.
+- **Well understood** — skip straight to:
+  1. `/to-spec` — one spec issue (the document some call a PRD)
+  2. `/to-tickets` — break the spec into tracer-bullet tickets
+- Then `/slice` per ticket — normal pipeline for each slice.
 
 ## Review and simplify
 

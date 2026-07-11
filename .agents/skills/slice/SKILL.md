@@ -13,6 +13,8 @@ Human guide: [`docs/agents/workflow.md`](../../../docs/agents/workflow.md). Issu
 
 If tracker or label vocabulary is missing, tell the user to run `/setup-matt-pocock-skills` once and stop.
 
+> **⚠️ ADR-0004 (LangGraph) in progress.** Orchestration, persistence, observability, and tool-calling are moving onto LangGraph in a new `graph/` layer ([ADR-0004](../../../docs/adr/0004-langgraph-and-tool-calling.md); [wayfinding map #110](https://github.com/lgonzalezrouco/discord_bot/issues/110)). For `graph/`-layer slices, ADR-0001 rule #2 is repealed for `langgraph`/`langchain` and LangGraph must **not** be hidden behind a port — see the banner in `/hexagonal-implementation`. The hexagonal build path below is unchanged for the thin domain core and pre-migration slices.
+
 ## Mandatory build path
 
 For every slice that will be implemented, follow this order — **do not skip to `/hexagonal-implementation`** until the prior steps are done (maintainer override requires a stated reason; re-run step 2 after override):
@@ -46,7 +48,7 @@ When listing slice candidates, **only show actionable issues**. When the user na
 Stop after listing. Tell the user:
 
 1. `/grill-with-docs` — review the codebase against `docs/` and identify what is still missing for the project to be done
-2. `/to-issues` — create a new set of issues from that gap analysis
+2. `/to-tickets` — create a new set of tickets from that gap analysis
 
 Do not route to shape, plan, or implement until at least one actionable issue exists.
 
@@ -84,7 +86,7 @@ Name **one** next skill. User-invoked skills fire only when the human types them
 
 | Phase | Next skill | Done when |
 | ----- | ---------- | --------- |
-| backlog-empty | `/grill-with-docs` then `/to-issues` | New actionable issues exist on the tracker |
+| backlog-empty | `/grill-with-docs` then `/to-tickets` | New actionable issues exist on the tracker |
 | blocked | `/slice <open-blocker#>` or pick from actionable list | User selects an actionable issue, or maintainer override with reason |
 | triage | `/triage` on this issue | One category + one state label; agent brief posted if `ready-for-agent` ([`AGENT-BRIEF.md`](../triage/AGENT-BRIEF.md)) |
 | shape | `/grill-with-docs` | Open questions resolved; terms aligned with `CONTEXT.md` / `docs/`; brief updated if needed; glossary gaps captured |
@@ -107,7 +109,7 @@ Before routing to implement, the plan in chat should cover:
 
 **Completion:** user explicitly confirms the plan (or revises it); agent does not start coding until then.
 
-**Large work** (multi-slice epic): `/to-prd` then `/to-issues` before triaging individual slices — see [workflow.md](../../../docs/agents/workflow.md#large-work).
+**Large work** (multi-slice epic): if the path is unclear or spans many sessions, `/wayfinder` first; once the work is understood, `/to-spec` then `/to-tickets` before triaging individual slices — see [workflow.md](../../../docs/agents/workflow.md#large-work).
 
 **Session boundary** (switching human or chat): `/handoff` before closing.
 

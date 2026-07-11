@@ -1,8 +1,14 @@
 # ADR-0001: Hexagonal source layout
 
-**Status:** Accepted  
+**Status:** Accepted (dependency rule #2 amended by [ADR-0004](0004-langgraph-and-tool-calling.md))  
 **Date:** 2026-06-29  
 **Deciders:** Team
+
+> **Amended by [ADR-0004](0004-langgraph-and-tool-calling.md) (2026-07-11).**
+> Dependency rule #2 is relaxed to allow `langgraph`/`langchain` in the
+> orchestration layer (renamed `application/` → `graph/`). The invariants below —
+> subject isolation, sole-writer `OutboundDispatcher`, fail-closed safety/policy —
+> still hold and are preserved as explicit graph nodes and a thin `domain/` core.
 
 ## Context
 

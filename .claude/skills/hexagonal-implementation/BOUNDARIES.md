@@ -23,6 +23,8 @@ In `domain/` and `application/`, zero imports of:
 - `discord_bot.adapters`
 - `discord_bot.infrastructure`
 
+> **ADR-0004 exception:** once `application/` becomes `graph/`, the `graph/` layer **may** import `langgraph`/`langchain` (rule #2 repealed for those libs only). `litellm` moves behind the university's LiteLLM proxy — the graph reaches it via `ChatOpenAI`/`init_chat_model`, never a direct `litellm` import. The retained **domain core** stays clean of all SDKs; scope the scan below to it, not to `graph/`.
+
 Quick scan:
 
 ```bash
