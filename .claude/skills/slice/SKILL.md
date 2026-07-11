@@ -13,7 +13,7 @@ Human guide: [`docs/agents/workflow.md`](../../../docs/agents/workflow.md). Issu
 
 If tracker or label vocabulary is missing, tell the user to run `/setup-matt-pocock-skills` once and stop.
 
-> **⚠️ ADR-0004 (LangGraph) in progress.** Orchestration, persistence, observability, and tool-calling are moving onto LangGraph in a new `graph/` layer ([ADR-0004](../../../docs/adr/0004-langgraph-and-tool-calling.md); [wayfinding map #110](https://github.com/lgonzalezrouco/discord_bot/issues/110)). For `graph/`-layer slices, ADR-0001 rule #2 is repealed for `langgraph`/`langchain` and LangGraph must **not** be hidden behind a port — see the banner in `/hexagonal-implementation`. The hexagonal build path below is unchanged for the thin domain core and pre-migration slices.
+> **Layer model (ADR-0004).** Six layers: `domain` (pure rules + ports), `application` (SDK-free port-orchestrating use-cases), `infrastructure` (framework-free deterministic rules), **`graph`** (the LangGraph StateGraph — nodes/subgraphs, tools, state, checkpointer/store wiring), `adapters`, `main`. Every slice is one of two **flavors** — a *core* slice (framework-free, port-first, fakes) or a *graph* slice (LangGraph-native, `InMemorySaver` + fake chat model). LangGraph lives only in `graph/` and must **not** be hidden behind a port. Full build rules and the dependency table live in `/hexagonal-implementation`.
 
 ## Mandatory build path
 
@@ -100,10 +100,10 @@ Name **one** next skill. User-invoked skills fire only when the human types them
 
 Before routing to implement, the plan in chat should cover:
 
-1. **Slice sentence** — one testable flow across layers (same bar as hexagonal-implementation step 1).
-2. **Ports and types** — what goes in `domain/ports/` and `domain/models.py`.
-3. **Layers** — which of `application/`, `adapters/`, `infrastructure/`, `main` are in scope.
-4. **Tests** — behavior tests, fakes, fixtures; integration excluded unless requested.
+1. **Slice sentence + flavor** — one testable flow across layers, and whether it is a *core* slice, a *graph* slice, or both (same bar as hexagonal-implementation step 1).
+2. **Contract** — for a core slice: ports in `domain/ports/` + types in `domain/models.py`. For a graph slice: the graph-state contribution (`TypedDict` fields + reducers) and any tool schema — **no port wrapping LangGraph**.
+3. **Layers** — which of `domain/`, `application/`, `infrastructure/`, `graph/`, `adapters/`, `main` are in scope.
+4. **Tests** — core: behavior tests with port fakes; graph: `InMemorySaver` + fake chat model. Real Postgres/LangSmith behind the `integration` marker unless requested.
 5. **Success criteria** — observable checks that prove the slice is done (tie to issue acceptance criteria, ship gate, and any invariants touched).
 6. **Out of scope** — explicit deferrals so the slice stays vertical.
 

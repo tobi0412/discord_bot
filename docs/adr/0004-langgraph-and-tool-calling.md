@@ -1,9 +1,18 @@
 # ADR-0004: LangGraph as the orchestration backbone, with native tool-calling for all agents
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-07-11
 **Deciders:** Team
 **Amends:** [ADR-0001](0001-hexagonal-layout.md) dependency rule #2; [ADR-0000](0000-team-sync.md) LLM integration
+
+> This ADR consolidates the design decisions charted on wayfinder map
+> [#110](https://github.com/lgonzalezrouco/discord_bot/issues/110) — issues
+> [#111](https://github.com/lgonzalezrouco/discord_bot/issues/111)–[#117](https://github.com/lgonzalezrouco/discord_bot/issues/117),
+> [#120](https://github.com/lgonzalezrouco/discord_bot/issues/120), and
+> [#122](https://github.com/lgonzalezrouco/discord_bot/issues/122). Each §6 step
+> is an independently-shippable migration slice; the linked tickets hold the full
+> per-step detail. This ADR is the **spec** — execution is a downstream `/slice`
+> per step, not part of this decision.
 
 ## Context
 
@@ -33,34 +42,45 @@ _whether_ to adopt it, but _how much hand-rolled infrastructure it lets us delet
 
 ## Where every agent stands today
 
-| Agent              | LLM call                          | Today's shape                                                                                                                         | Failure mode                                                          | Tool-calling opportunity                                                                                             |
-| ------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| **A1** Coordinator | `route_targets`, `subject_choice` | `json.loads` of `{"targets":[…]}` / `{"subject_id":…}` (`a1_coordinator.py:160,186`)                                                  | malformed JSON → silent `set()` / `None`; classification lost         | forced `route_to_specialists(targets[])` + `choose_subject(subject_id)` with an **enum of the real candidate ids**   |
-| **A2** Tutor       | `tutor_answer`                    | always one vector search _then_ `{"handoff","body","used","topic"}` (`a2_tutor.py:111,211`)                                           | prose around JSON → whole completion treated as body                  | `search_kb(query,k)` tool → **model decides whether/how many times to retrieve** (multi-hop); structured final reply |
-| **A3** Admin       | `admin_classification`            | `json.loads` → **one** category, then a deterministic single-field read (`a3_admin.py:155`)                                           | mixed admin question ("parcial _y_ modalidad") collapses to one field | `get_config_field(field)` tool → model reads **several** fields and composes one grounded answer                     |
-| **A4** Follow-up   | `follow_up_draft`                 | plain prose, no JSON (`a4_follow_up.py:145`)                                                                                          | falls back to template — already safe                                 | **low value**; stays a plain node                                                                                    |
-| **A5** Feedback    | `feedback_classification`         | `json.loads` of `{"axis","hostile"}` (`a5_feedback.py:111`)                                                                           | malformed → `(None, False)`, feedback silently mis-binned             | forced `classify_feedback(axis, hostile)` with enum axis                                                             |
-| **A6** Curator     | `config_update_extraction`        | heaviest hand-validation in the repo: `_parse_extraction` → `_parse_extraction_item` → `_parse_field_value` (`a6_curator.py:309‑370`) | any shape drift → `()` → "no confirmable fields"                      | `propose_config_fields(fields[])` with a typed schema; the verbatim-`source_fragment` check stays in domain code     |
+| Agent              | LLM call                          | Today's shape                                                                                                                         | Failure mode                                                          | Resolved tool-calling design (#113)                                                                                             |
+| ------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| **A1** Coordinator | `route_targets`, `subject_choice` | `json.loads` of `{"targets":[…]}` / `{"subject_id":…}` (`a1_coordinator.py:160,186`)                                                  | malformed JSON → silent `set()` / `None`; classification lost         | forced structured output `route_to_specialists(targets[])` (empty = boundary) + `choose_subject(subject_id)` with a per-DM enum of the real candidate ids |
+| **A2** Tutor       | `tutor_answer`                    | always one vector search _then_ `{"handoff","body","used","topic"}` (`a2_tutor.py:111,211`)                                           | prose around JSON → whole completion treated as body                  | executed `search_kb(query)` — **single-shot**, model-formulated query, `k` fixed at 5 → forced `tutor_answer(...)` (multi-hop deferred, out of scope) |
+| **A3** Admin       | `admin_classification`            | `json.loads` → **one** category, then a deterministic single-field read (`a3_admin.py:155`)                                           | mixed admin question ("parcial _y_ modalidad") collapses to one field | executed `get_config_field(field)` read-loop (**multi-field**) + `defer_admin(reason)`; deterministic provenance kept |
+| **A4** Follow-up   | `follow_up_draft`                 | plain prose, no JSON (`a4_follow_up.py:145`)                                                                                          | falls back to template — already safe                                 | **no tool**; stays a plain scheduled component (prose, fails closed to a template)                                 |
+| **A5** Feedback    | `feedback_classification`         | `json.loads` of `{"axis","hostile"}` (`a5_feedback.py:111`)                                                                           | malformed → `(None, False)`, feedback silently mis-binned             | forced `classify_feedback(axis, hostile)` with enum axis + explicit `not_feedback` member                          |
+| **A6** Curator     | `config_update_extraction`        | heaviest hand-validation in the repo: `_parse_extraction` → `_parse_extraction_item` → `_parse_field_value` (`a6_curator.py:309‑370`) | any shape drift → `()` → "no confirmable fields"                      | forced `propose_config_fields(fields[])` — `field`-discriminated union; verbatim `source_fragment` check stays in domain |
 
 The through-line: the manual-JSON pattern is duplicated five times, each with its
 own silent-failure default. Native tool-calling replaces all five with one uniform,
-schema-validated path — and for A2, A3, and A6 it also unlocks a capability the
-fixed pattern cannot express (adaptive retrieval, multi-field admin answers, typed
-extraction). Under this ADR, that path is LangGraph's `ToolNode`/`bind_tools`, not a
-bespoke loop.
+schema-validated path — and for A3 and A6 it also unlocks a capability the fixed
+pattern cannot express (multi-field admin answers, typed extraction). A2 gains a
+**model-formulated retrieval query** but deliberately stays **single-shot**; adaptive
+multi-hop retrieval is out of scope for this behavior-preserving migration. Under
+this ADR, that path is LangGraph's `ToolNode`/`bind_tools`, not a bespoke loop.
+
+**Two tool mechanisms (#113).** *Executed* read-tools (`search_kb`, `get_config_field`)
+run against a real domain port via `ToolNode`; *forced structured-output* tools
+(`route_to_specialists`, `choose_subject`, `classify_feedback`, `propose_config_fields`,
+`tutor_answer`) are single forced calls whose arguments the node reads directly and
+never executes. Every tool is read/classify/propose only — none writes to Discord or
+Config. Abstention is a first-class value everywhere (A5 `not_feedback`, A1 empty
+`targets`, A6 empty `fields`, A3 `defer_admin`), removing the JSON-parse-failure
+defaults the migration exists to kill. Enums are sourced from `domain/models.py`;
+A1's `choose_subject` enum is built per-DM from the Runtime-supplied candidate set.
 
 ## What LangGraph gives out of the box (verified against current docs)
 
 | Capability                      | LangGraph primitive                                                                                                                                    | Hand-rolled code it replaces here                                               |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| Graph + typed state             | `StateGraph`, `TypedDict` state, `Annotated[…, operator.add]` reducers, `MessagesState`                                                                | `route_agent_turn`, `agent_routing.py`, the `asyncio.gather` fan-out            |
+| Graph + typed state             | `StateGraph`, `TypedDict` state, `Annotated[…, reducer]` channels, `Send` fan-out                                                                       | `route_agent_turn`, `agent_routing.py`, the `asyncio.gather` fan-out            |
 | Session / short-term memory     | Checkpointer (`PostgresSaver` / `AsyncPostgresSaver`), thread-scoped by `thread_id`; time-travel, fault tolerance                                      | `MemoryStore` STM persistence (`active_specialist`, `last_turn_at`, confidence) |
-| Long-term / cross-thread memory | Store (`PostgresStore`) — namespaced `put`/`search`, optional semantic search                                                                          | LTM + preferences persistence                                                   |
+| Long-term / cross-thread memory | Store (`PostgresStore`) — namespaced `put`/`search`, TTL support, optional semantic search                                                             | `SqlAlchemyLtmStore` + `ltm_facts` + `LtmStore` port                            |
 | Durable human-in-the-loop       | `interrupt()` + `Command(resume=…)`; pause/resume survives process restarts via the checkpointer; approve / edit / reject                              | Config Update Draft Store + A6's 24h field-by-field confirm flow                |
-| Tool calling                    | `model.bind_tools([…])`, prebuilt `ToolNode` (parallel exec, error handling, state injection), `create_react_agent`, conditional edges on `tool_calls` | the five `json.loads` blobs above; no bespoke tool loop needed                  |
-| Streaming                       | `stream_mode="messages"` (token-by-token), state updates, `custom` (any non-LangChain LLM)                                                             | _(new capability)_                                                              |
-| Observability                   | LangSmith tracing — env-configured, near-zero code                                                                                                     | JSONL `TraceRecorder` (#103) + observability port and fakes                     |
-| Model init                      | `init_chat_model("provider:model")`                                                                                                                    | `LLMClient` port + `adapters/llm/litellm_client.py` (see §4)                    |
+| Tool calling                    | `model.bind_tools([…])`, prebuilt `ToolNode` (parallel exec, error handling, state injection), conditional edges on `tool_calls`                        | the five `json.loads` blobs above; no bespoke tool loop needed                  |
+| Streaming                       | `stream_mode="messages"` (token-by-token), state updates                                                                                                | _(new capability — out of scope, see below)_                                    |
+| Observability                   | LangSmith tracing — env-configured, auto-instrumented, zero code                                                                                        | JSONL `TraceRecorder` (#103) + observability port and fakes                     |
+| Model init                      | `init_chat_model("provider:model")` / `ChatOpenAI`                                                                                                      | `LLMClient` port + `adapters/llm/litellm_client.py` (see §4)                    |
 
 The overlap is near one-to-one. Running both stacks side by side would _add_
 complexity; the point of adopting LangGraph is to **delete the duplicates**.
@@ -74,26 +94,90 @@ LangGraph does not cover.
 
 ### 1. LangGraph owns orchestration, persistence, tools, and (via LangSmith) tracing
 
-- **Orchestration.** The turn becomes a `StateGraph`: A1 is a supervisor node with
-  conditional edges to A2/A3/A5 worker nodes; the mixed-intent fan-out is parallel
-  edges, not `asyncio.gather`. `application/pipeline/` collapses into the graph
-  definition.
-- **Tools.** Each agent's tools from the table above become `bind_tools` + `ToolNode`
-  - conditional edges — one uniform, schema-validated path replacing all five
-    hand-parsed blobs. A2's adaptive multi-hop retrieval, A3's multi-field admin
-    answers, and A6's typed extraction fall out for free. **A4 stays a plain node**
-    (prose, already fails closed to a template).
-- **Session state.** A checkpointer (`PostgresSaver`) holds thread-scoped state,
-  keyed `thread_id = f"{user_id}:{subject_id}:{session}"`. The 30-minute inactivity
-  **session-close policy stays our logic** — we decide when a new `thread_id`
-  starts; LangGraph only persists the state.
-- **Long-term memory.** A `PostgresStore` holds LTM and preferences, namespaced
-  `(subject_id, user_id)`.
-- **A6 confirmation.** The `/actualizar-catedra` draft → 24h → field-by-field
-  confirm → publish flow becomes `interrupt()` / `Command(resume=…)` on a
-  checkpointed graph. The Config Update Draft Store retires.
-- **Observability.** LangSmith replaces the JSONL recorder. `NoopTraceRecorder`
-  stays for tests / disabled tracing.
+**Three top-level graphs / components, sharing one checkpointer + store (#112).**
+
+- **`turn_graph`** — the **student request→response path only**. Nodes and edges:
+  `begin_turn` (scrub per-turn channels, leave STM channels) → `safety_node` ∥
+  `a1_router` (parallel superstep, replacing `asyncio.gather`) → `gate` (join;
+  reads `safety_available`) → `assistance_mode` → `Send` fan-out to the `a2`/`a3`/`a5`
+  worker subgraphs → `worker_join` → a **guarded one-time reroute** (the direct-shortcut
+  handoff) → `crisis_escalation` (always runs, no-ops unless crisis) → `policy`
+  (`OutputPolicy` over the candidates) → **`dispatch` (the SOLE Discord writer)** →
+  `update_session_state` (writes durable STM channels) → `END`. `TurnState` is a
+  plain `TypedDict` with **durable STM channels** exempt from the `begin_turn` scrub
+  vs **per-turn scratch** reset each message; the `executions` channel uses a
+  reset-aware reducer. Agent subgraphs return *candidate* replies only — no
+  agent-graph has a path to Discord, strengthening the sole-writer invariant.
+- **A4 follow-up** — a **plain async scheduled component** in `graph/agents/a4/`
+  (linear, stateless-per-cycle, no branch/interrupt/tool-calling), **not** a
+  `StateGraph`. It drafts via `ChatOpenAI` directly (the `LLMClient` port retires for
+  A4) with the template fallback as its fail-closed path; its pure eligibility
+  predicates live in an SDK-free submodule alongside it (#120).
+- **A6 curator** — its own top-level **`StateGraph`** built on `interrupt()`/`Command(resume=…)`
+  (the confirm loop, below).
+
+**Tools.** Each agent's tools become `bind_tools` + `ToolNode` + conditional edges —
+one uniform, schema-validated path replacing all five hand-parsed blobs (see the
+per-agent table and the two-mechanism note above). A3's multi-field admin answers and
+A6's typed extraction fall out for free; A2 stays single-shot. **A4 uses no tool.**
+
+**Session state (STM).** A `PostgresSaver` checkpointer holds thread-scoped state,
+keyed `thread_id = f"{user_id}:{subject_id}:{session_start_ts}"` (the session token is
+the session-start timestamp — unique, monotonic, trace-readable, no counter read). The
+**30-minute inactivity session-close policy stays our logic**: because
+`last_turn_at` would live *inside* the checkpoint keyed by the very `thread_id` we are
+trying to compute, an **out-of-band session pointer** in the Store —
+`("session", user_id, subject_id) → {session_token, last_turn_at, active_intent}`,
+**no TTL** — is read *before* invoke by a pure `SessionResolver` (reuse within 30 min,
+else close). Thread selection, close-fact write, `delete_thread`, and pointer update
+run in a **`main/` wrapper** around `graph.invoke`, **not** a graph node (#114).
+
+**Long-term memory (LTM).** A `PostgresStore` holds LTM, namespaced
+`(subject_id, user_id)` (subject-first so A4 can prefix-search a subject), key
+`session_closed_at`, value `{topic, session_closed_at, origin_visibility}` — topic
+only, never raw content (#106). A4's follow-up scan is
+`store.search((subject_id,), filter={"session_closed_at": {"$gte": cutoff_iso}})`.
+
+**DM subject binding.** A user-keyed Store entry `("dm_binding", user_id) → {subject_id}`
+written with `ttl=30` (min) `+ refresh_on_read=True` — self-expiring, replacing the
+open-STM scan and isolating the student's explicit DM choice from incidental activity.
+
+**Retention sweep (#122).** Durable persistence means a student who never returns
+leaves a checkpoint + pointer the lazy pre-turn close never reaches — and, because A4
+now reads LTM close-facts, no close-fact means no follow-up. A dedicated
+`RetentionSweepRunner` (port in `domain/ports/`, concrete wired by `main/`) runs as an
+**A4 sibling** on the existing **hourly** scheduler, tick order **sweep → A4 → digest**.
+It applies the *identical* 30-min `SessionResolver` predicate to every session pointer
+(`store.search(("session",))`) via a **shared `close_session` unit** used by both the
+pre-turn wrapper and the sweep, ordered **fact → `delete_thread` → pointer** (pointer
+deleted last = retry marker), topic-conditional, idempotent by `session_closed_at`. It
+also force-expires `a6cfg:*` threads past their 24h deadline (below).
+
+**A6 confirmation.** The `/actualizar-catedra` draft → 24h → field-by-field confirm →
+publish flow becomes a **confirm loop** on `interrupt()`/`Command(resume=…)`: the
+paused checkpoint *is* the draft, per-field `status ∈ {pending, confirmed, stale}`, the
+node re-enters `interrupt()` with the still-`pending` fields until none remain or the
+guard fires. `thread_id = f"a6cfg:{subject_id}:{draft_id}"`; `draft_id` is minted at
+the composition root before invoke. The **24h is our deterministic staleness check**
+(`PostgresSaver` has no TTL knob): `created_at` stamped from the `Runtime` clock, a
+resume-guard checks `now − created_at > 24h` each iteration → silent terminal, **no
+refresh** on partial confirm. Lifecycle runs in the `main/` wrapper (`delete_thread` on
+`completed`/`expired`/`no_fields`; re-pause on partial confirm and on
+`ConfigStoreWriteUnavailable`). A minimal Store **draft-index**
+`("a6_draft", subject_id, draft_id) → {created_at}` (written at creation, deleted on
+every terminal) lets the sweep enumerate threads without cracking the checkpoint
+schema. The Config Update Draft Store retires (#117).
+
+**Observability.** LangSmith replaces the JSONL recorder as an **env-driven,
+auto-instrumented** backend — LangGraph nodes and `init_chat_model` calls emit runs
+automatically; **no injected port, no `.record()` calls**. Posture is **metadata-only
+globally** (`LANGSMITH_HIDE_INPUTS=true` + `LANGSMITH_HIDE_OUTPUTS=true`): no
+prompt/completion/node-state content egresses for anyone, so DM and crisis need no
+carve-out and the egress invariant holds by construction. The whole hand-rolled trace
+stack is deleted — `JsonlTraceRecorder`/`JsonlTraceReader`/`LoggingTraceRecorder`, the
+`TraceRecorder` port + `TraceEvent`/`observe_async`/`trace_span` + `ObservedLLMClient`,
+**and `NoopTraceRecorder`**. **"Disabled tracing" is `LANGSMITH_TRACING=false`, not a
+class** (#115).
 
 ### 2. A thin domain core still owns the invariants (do NOT hand these to the graph)
 
@@ -101,80 +185,197 @@ LangGraph does not cover.
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `SafetyClassifier` logic                            | Fail-closed crisis classification is a domain rule. Runs _as a graph node_ but the classification stays pure and unit-tested.                          |
 | `OutputPolicy`                                      | Privacy / DM-origin blocking / `assistance_mode` / pedagogical limits — deterministic and safety-critical. A node calls it; it is not the model's job. |
-| `OutboundDispatcher` (adapter)                      | Sole Discord writer. The graph publishes **only** through a terminal dispatch node.                                                                    |
+| `OutboundDispatcher` (adapter)                      | Sole Discord writer. The graph publishes **only** through the terminal `dispatch` node.                                                                |
 | `SubjectRouter`, `AuthRoleCheck`, subject isolation | `subject_id` resolution and partitioning is a hard invariant, injected via `Runtime[Context]` — never supplied by the model.                           |
 | `CrisisEscalationProtocol`, `CrisisCaseStore`       | Crisis is separate from tutoring, with restricted audit.                                                                                               |
 | Discord adapter (`discord.py`)                      | LangGraph does no Discord I/O.                                                                                                                         |
 | KB Store + pgvector index (A2 retrieval)            | [ADR-0003](0003-vectorstore-pgvector.md) is unaffected: canonical text + vector index stay adapter concerns.                                           |
 
-### 3. Layout after the change
+The core stays enforceable **by folder, not by vigilance**: `domain/`, `application/`,
+and `infrastructure/` are all structurally forbidden from importing `langgraph`/`langchain`
+(§3's dependency table). `graph/` reaches domain rules through injected `domain` ports,
+never a direct `infrastructure/` import — the model does the I/O, the pure rule makes the
+decision.
+
+### 3. Layout after the change — six folders (#111)
+
+`graph/` is a **new** layer carved out of `application/`. `application/` and
+`infrastructure/` are **retained and stay SDK-free** — this supersedes the abbreviated
+four-folder sketch this ADR originally carried.
 
 ```text
 src/discord_bot/
-  domain/            # invariants only: safety rules, output policy, subject/privacy
-                     #   isolation, crisis protocol, value objects. NO orchestration.
-  graph/             # the LangGraph StateGraph: nodes (A1–A6), edges, state schema,
-                     #   tool definitions, checkpointer + store wiring. (was application/)
-  adapters/          # discord.py I/O, OutboundDispatcher, KB/pgvector, crisis store
-  main/              # composition root: build the graph, inject Runtime[Context]
+  domain/           # ports (contracts) + models/value objects + PURE port-free rules
+  application/      # SDK-free use-cases that orchestrate domain ports
+  infrastructure/   # framework-free deterministic rule implementations
+  graph/            # the LangGraph StateGraph — nodes/subgraphs (A1-A6), edges, state
+                    #   schema, tools, checkpointer/store wiring. MAY import langgraph/
+                    #   langchain. Per-agent subgraphs under ONE parent turn-graph.
+  adapters/         # discord I/O + OutboundDispatcher, persistence (sqlalchemy/pgvector)
+  main/             # composition root: build checkpointer/store, compile graph, inject Runtime[Context]
 ```
 
-`application/` (which the old rule #2 protected) is replaced by `graph/`, which
-_does_ import `langgraph`/`langchain` by design.
+Dependency order inward: `main → graph → {application, infrastructure} → domain`;
+`adapters → domain`; `main → adapters`.
 
-### 4. Model layer — the one real trade-off
+| Layer            | May import                                                                              | Must NOT import                                                                                     |
+| ---------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `domain/`        | stdlib                                                                                  | any SDK; `application`, `infrastructure`, `graph`, `adapters`                                        |
+| `application/`   | `domain`, stdlib                                                                        | any SDK incl. `langgraph`/`langchain`; `graph`, `infrastructure`, `adapters`                        |
+| `infrastructure/`| `domain`, stdlib                                                                        | any SDK incl. `langgraph`/`langchain`; `application`, `graph`, `adapters`                            |
+| `graph/` (new)   | `langgraph`, `langchain` (+ `langchain_openai`), `domain`, `application`, stdlib        | `adapters`; direct `discord`/`sqlalchemy`/`litellm`; concrete checkpointer/store construction (→ `main`) |
+| `adapters/`      | `domain`, I/O SDKs (`discord`, `sqlalchemy`, pgvector, embeddings), stdlib              | `application`, `infrastructure`, `graph`                                                             |
+| `main/`          | all layers                                                                              | —                                                                                                   |
 
-Idiomatic LangGraph tool-calling wants a LangChain chat model (`bind_tools`,
-`ToolNode`). Our LiteLLM adapter existed for provider-swap via alias
-([ADR-0000](0000-team-sync.md)).
+Module moves (#111): `agent_prompt.py`, `kb_chunking.py`, and `specialist_unavailable_reply()`
+→ `domain/`; `feedback_digest.py`, `kb_indexing.py`, `subject_provisioning.py` →
+`application/`; `agents/a1–a6` → `graph/agents/`; `pipeline/` and `publishing/`
+orchestration → `turn_graph` nodes; `pipeline/agent_routing.py` and `observability.py`
+are **deleted**. Preserved-invariant rules: only the terminal `dispatch` node publishes,
+via the `OutboundDispatcher` port; concrete `PostgresSaver`/`PostgresStore` are built in
+`main/` and passed to `.compile(...)`, keeping the postgres driver out of `graph/`.
 
-- **Recommended:** `init_chat_model(...)` with the model id read from the existing
-  `LITELLM_MODEL_DEFAULT` / `LITELLM_MODEL_REVIEW` env aliases. Keeps "model via env
-  alias" and gains native tool-calling. Minor format adaptation: LiteLLM's
-  `openai/gpt-4o-mini` becomes `init_chat_model`'s `provider:model` form (or the
-  `model_provider=` arg).
-- **Fallback:** `ChatLiteLLM` to keep LiteLLM's broader provider routing behind a
-  LangChain interface — verify its tool-calling support before committing.
+### 4. Model layer — resolved
 
-This is the single place ADR-0000's LiteLLM choice is relaxed, and the primary open
-risk to confirm during migration step 1.
+Idiomatic LangGraph tool-calling wants a LangChain chat model (`bind_tools`, `ToolNode`).
+The university already runs a **deployed LiteLLM proxy**, so the model layer is settled
+with **no spike and no proxy stand-up**:
+
+- Use **`init_chat_model("openai:<model>")` / `ChatOpenAI`** pointed at the deployed
+  LiteLLM proxy via `base_url` + the LiteLLM key from settings. Model ids come from the
+  existing `LITELLM_MODEL_DEFAULT` / `LITELLM_MODEL_REVIEW` env aliases; **no hard-coded
+  model names and no direct `litellm` import** in `graph/`.
+- **Tool-calling through this path was proven in a prior course exam** — it is not an
+  open risk. Provider-swap stays a **proxy-config** concern (the OpenAI-compatible
+  interface is stable), so ADR-0000's "model via alias" property is preserved while we
+  gain native tool-calling.
+
+This is the single place ADR-0000's LiteLLM choice is relaxed, and it is a settled
+trade-off, not a migration risk.
 
 ### 5. Invariants preserved — explicitly
 
-- **No agent writes to Discord.** Publishing flows only through the terminal
-  `OutboundDispatcher` node. Tools are read/classify only — none writes to Discord or
-  Config, so a hallucinated tool call cannot bypass `OutputPolicy` or the teacher
-  confirmation step.
-- **Fail closed.** Failure of the safety, policy, or dispatch node routes to a
-  terminal "no substantive publish" state; crisis support still publishes on the
-  safety branch. LangGraph's retry/error behavior must **not** bypass this — nodes
-  catch and route to the fail-closed terminal rather than raising through the graph.
-- **Subject isolation.** `subject_id` / `user_id` come from `Runtime[Context]`,
-  injected by the composition root from the resolved turn context; the Store
-  namespace is `(subject_id, user_id)`; the model never supplies either. Read-tools
-  (`search_kb`, `get_config_field`) take only model-chosen args like `query`/`field`.
-- **DM-origin privacy.** The `OutputPolicy` node blocks DM-origin content in public
-  output; Store entries keep `origin_visibility`.
-- **Crisis priority.** Safety runs as a parallel branch/node that can force the
-  fail-closed terminal and trigger escalation independently of agent nodes.
+- **No agent writes to Discord or Config.** Publishing flows only through the terminal
+  `dispatch` node (`OutboundDispatcher`). Every tool is read/classify/propose only, so a
+  hallucinated tool call cannot bypass `OutputPolicy` or the teacher confirmation step.
+- **Fail closed (#116).** **No node on the turn path raises to express failure.** Each
+  safety-critical node calls its pure domain component (which returns a result union
+  including an `*Unavailable` variant), writes a plain state flag, and **conditional
+  edges — never exceptions** — route to a single `fail_closed` terminal. A global
+  `set_node_defaults(error_handler=…)` **backstop** catches any *unforeseen* crash and
+  routes to that same terminal. **No `RetryPolicy`** sits on the safety/policy/dispatch
+  nodes (LangGraph retry re-runs a node from the top and would double-publish); the only
+  retry is the bounded, per-send retry already inside `RetryingOutboundDispatcher`. Two
+  fail-closed kinds: *unforeseen crash* / *safety-unavailable* is **hard** (→ `fail_closed`,
+  **no STM save** — don't trust the state); policy/dispatch *expected* unavailability is
+  **soft** (the turn completes through `update_session_state`, **STM is saved**, nothing
+  substantive publishes). Fail-closed is **silent** — no error/apology fallback (a
+  graceful message is a new capability, out of scope).
+- **Subject isolation.** `subject_id` / `user_id` come from `Runtime[Context]`, injected
+  by the composition root; they are never checkpointed and never model-supplied. The
+  Store namespace is `(subject_id, user_id)`, the checkpointer `thread_id` embeds both,
+  and read-tools take only model-chosen args (`query`/`field`). A6's resume-guard
+  re-asserts subject-match in-graph as the concrete enforcement.
+- **DM-origin privacy.** The `policy` node blocks DM-origin content in public output;
+  Store entries carry `origin_visibility`; LangSmith's metadata-only posture (§1) means
+  no content egresses at all.
+- **Crisis priority (#116).** Crisis-support is a **policy-bypassing dispatch write**
+  attempted first and independently; `crisis_escalation` runs in its own node,
+  independent of worker outcomes and of the support publish. The substantive tutoring
+  answer is suppressed by `OutputPolicy` with `crisis_level` in scope. *(Wording
+  correction: crisis forces **suppression of the substantive tutoring answer while still
+  publishing crisis-support** — not "forces the terminal".)*
+- **A6 stale-check TOCTOU — accepted carry-over (#117).** The per-field
+  `observed_source_version` stale-check stays a **best-effort read-then-write** (as
+  today; the publish path does not re-check at write time). The small TOCTOU window is an
+  **accepted carry-over**, not silently fixed inside a behavior-preserving move. A CAS /
+  conditional-publish hardening is recorded as out of scope.
 
 ### 6. Migration order (each step behavior-preserving and independently shippable)
 
-1. Add `langgraph`, `langgraph-checkpoint-postgres`, `langsmith` deps; wire LangSmith
-   env tracing; set up `PostgresSaver` / `PostgresStore`. Decide §4.
-2. Repeal ADR-0001 rule #2 for `langgraph`/`langchain` (this ADR); rename
-   `application/` → `graph/`.
-3. Move A1 routing + fan-out into a `StateGraph` (supervisor + worker nodes); delete
-   `route_agent_turn`, `agent_routing.py`, the `asyncio.gather` fork.
-4. Replace per-agent JSON parsing with `bind_tools` / `ToolNode`, in the order
-   A5/A1 (pure classification) → A3/A6 (`get_config_field` / typed extraction) → A2
-   (multi-hop `search_kb`, the only real behavior change). A4 stays a plain node.
-5. Move STM → checkpointer, LTM → Store; retire `MemoryStore` persistence adapters
-   (keep visibility/retention _policy_ as domain logic).
-6. Rebuild A6's confirm flow on `interrupt()` / `Command(resume)`; retire the Config
-   Update Draft Store.
-7. Swap the JSONL `TraceRecorder` for LangSmith; keep `NoopTraceRecorder` for tests.
-8. Migrate the safety / policy / dispatch nodes **last** and review them hardest.
+Each step is a downstream `/slice`; its acceptance criteria are drawn from the linked
+ticket, which holds the full detail.
+
+1. **Dependencies, persistence, and model layer.** Add `langgraph`,
+   `langgraph-checkpoint-postgres`, `langchain`, `langchain-openai`, `langsmith`. Build
+   `PostgresSaver`/`PostgresStore` in `main/` and pass them to `.compile(...)`
+   (`InMemorySaver`/`InMemoryStore` in tests). Wire the model layer per §4
+   (`init_chat_model`/`ChatOpenAI` → deployed LiteLLM proxy; ids from
+   `LITELLM_MODEL_DEFAULT`/`LITELLM_MODEL_REVIEW`; no direct `litellm` import). Add the
+   LangSmith env surface; ship `LANGSMITH_HIDE_INPUTS/OUTPUTS=true` and
+   `LANGSMITH_TRACING=false` (local/CI) in `.env.example`.
+2. **Repeal rule #2; introduce the six-folder layout (#111).** Repeal ADR-0001 rule #2
+   for `langgraph`/`langchain` (this ADR). Carve `graph/` out of `application/`; keep
+   `application/` and `infrastructure/` SDK-free (not a bare rename). Enforce the amended
+   dependency table with import-boundary checks (inner layers reject `langgraph`/`langchain`;
+   `graph/` still rejects `discord`/`sqlalchemy`/`litellm`/`adapters`). Apply the module
+   moves; delete `agent_routing.py` and `observability.py`.
+3. **`turn_graph` StateGraph (#112).** Model the student turn as the `StateGraph` above
+   (student-path only; A4/A6 separate). `TurnState` plain `TypedDict` with the
+   durable-vs-per-turn channel split and the `executions` reset-aware reducer; isolation
+   keys + ports in `Runtime[Context]`. Delete `route_agent_turn`, `agent_routing.py`, the
+   `asyncio.gather` fork; compile with a checkpointer. **Behavior-preserving:**
+   safety-unavailable hard-stops before workers and before STM save; the one-time
+   direct-shortcut reroute is preserved; workers return candidate replies only.
+4. **Native tool-calling + A4 relocation (#113, #120).** Replace the five `json.loads`
+   blobs with `bind_tools`/`ToolNode` (order A5/A1 → A3/A6 → A2, the last being A2's only
+   real behavior change). Two mechanisms (executed vs forced structured-output); all
+   read/classify/propose only; `subject_id`/`user_id` from `Runtime`; abstention explicit
+   everywhere; enums from `domain/models.py`. Accepted deltas: A3 multi-field reads
+   (single-field regex dropped) with deterministic provenance; A2 model-formulated query
+   but **single-shot** (`k=5`, graph-enforced `search_kb → tutor_answer`). A4 becomes a
+   plain scheduled component in `graph/agents/a4/` drafting via `ChatOpenAI`, its
+   scheduler a driving adapter in `adapters/` behind `FollowUpCycleRunner`/`DigestBuilder`
+   ports promoted to `domain/ports/`; A4's constants and no-checkpointer stance unchanged.
+5. **STM → checkpointer, LTM → Store, retention sweep (#114, #122).** STM →
+   `PostgresSaver` (`thread_id = user:subject:session_start_ts`); 30-min close stays our
+   logic via the pure `SessionResolver` + no-TTL session pointer read by the `main/`
+   wrapper; DM binding → Store `("dm_binding", user_id)` with `ttl=30m + refresh_on_read`;
+   LTM → `PostgresStore` ns `(subject_id, user_id)`, key `session_closed_at`, value
+   `{topic, session_closed_at, origin_visibility}`. Retire the `MemoryStore` port +
+   `InProcessMemoryStore`, `SqlAlchemyLtmStore` + `LtmFactRow` + `LtmStore` port + fake,
+   and the open-STM scan; keep close/retention/visibility/isolation **policy** as domain
+   logic. Add the hourly `RetentionSweepRunner` (A4 sibling, global, tick order
+   sweep→A4→digest) with the shared `close_session` unit (order
+   fact→`delete_thread`→pointer, topic-conditional, idempotent, no deletes if the
+   fact-write fails).
+6. **A6 confirm flow on `interrupt()`/`Command(resume)` (#117, #122).** Confirm loop with
+   per-field `status`, `thread_id = a6cfg:{subject_id}:{draft_id}` (`draft_id` minted
+   pre-invoke), the 24h staleness guard from the `Runtime` clock (no refresh on partial
+   confirm), lifecycle in the `main/` wrapper (`delete_thread` on
+   completed/expired/no_fields; re-pause on partial confirm and `ConfigStoreWriteUnavailable`),
+   two-layer re-auth on resume (auth/subject mismatch re-pauses non-destructively; only
+   expiry deletes), `created_by` audit-only, the best-effort stale-check (TOCTOU accepted),
+   and the Store **draft-index** `("a6_draft", subject_id, draft_id)`. Retire the
+   `ConfigUpdateDraftStore` port + SQL/fake + its two tables + migration `0004`; keep the
+   Config Store, its writer, and `propose_config_fields`.
+7. **LangSmith observability (#115).** Env-driven auto-instrumentation; metadata-only
+   globally (`HIDE_INPUTS/OUTPUTS=true`); crisis **not** excluded. Delete the whole
+   hand-rolled trace stack incl. `NoopTraceRecorder`; "disabled tracing" =
+   `LANGSMITH_TRACING=false`. Attach only a minimal scalar safety-metadata set
+   (`origin_visibility`/`assistance_mode`/`outcome`/`crisis_level`); never place raw
+   content in run metadata/tags/error (discipline, no scrubber). Replace the
+   `OBSERVABILITY_*` env trio; the privacy test becomes config-level (assert the
+   hide-flags are wired). Cloud LangSmith, personal key, default endpoint.
+8. **Safety / policy / dispatch fail-closed nodes — last, reviewed hardest (#116).**
+   Implement the §5 routing rule: no node raises; result-type discipline + conditional
+   edges to a single `fail_closed` terminal; global `error_handler` backstop; no
+   `RetryPolicy` on these nodes; crisis matches today; two fail-closed kinds (hard = no
+   STM save, soft = STM saved); silent. Tests: Layer-1 pure `classify`/`evaluate`
+   decisions + Layer-2 `InMemorySaver` with injected **raising** fakes proving
+   `fail_closed` is reached with **zero** dispatch calls and the correct STM-save
+   behavior, plus the crisis matrix.
+
+### 7. Testing strategy — standing note (every step's acceptance criteria honor this)
+
+- The **safety-critical core** — `SafetyClassifier`, `OutputPolicy`, fail-closed dispatch
+  routing, subject isolation, DM-origin privacy — stays **pure/deterministic** unit-tested
+  with **no LangGraph machinery**. Graph nodes do the I/O and hand raw output to those
+  pure rules.
+- Other nodes and the `main/` wrappers test with **`InMemorySaver` (+ `InMemoryStore`)
+  and a fake chat model** — still no live services.
+- Real Postgres and real LangSmith stay behind the **`integration`** marker; tests run
+  with `LANGSMITH_TRACING=false`, so zero content egresses by construction.
 
 ## Considered alternatives
 
@@ -184,11 +385,11 @@ risk to confirm during migration step 1.
 - **Adopt LangGraph but keep the hand-rolled persistence/observability.** Rejected:
   pays the dependency cost without the simplification payoff.
 - **Keep hand-rolled JSON parsing everywhere.** Rejected: five duplicated
-  silent-failure defaults, and it cannot express adaptive retrieval, multi-field
-  admin answers, or typed extraction.
-- **One provider's function-calling API in the adapter.** Rejected: violates
-  ADR-0000's provider-via-alias rule; LangChain/LiteLLM normalizes tools across
-  providers.
+  silent-failure defaults, and it cannot express multi-field admin answers or typed
+  extraction.
+- **`ChatLiteLLM` instead of the OpenAI-compatible proxy path.** Rejected: the deployed
+  LiteLLM proxy already exposes an OpenAI-compatible endpoint and tool-calling is proven
+  through it (§4), so `ChatOpenAI`/`init_chat_model` is the simpler, verified route.
 - **A tool-per-agent for Discord writes / config writes.** Rejected outright: would
   let a model bypass `OutboundDispatcher`, `OutputPolicy`, and the teacher
   confirmation step — a direct invariant violation.
@@ -201,32 +402,73 @@ risk to confirm during migration step 1.
 **Positive**
 
 - One orchestration/persistence/observability stack instead of two; a large net
-  deletion of custom infrastructure, ports, and fakes.
+  deletion of custom infrastructure — the `MemoryStore`/`LtmStore` stack, the
+  `TraceRecorder` stack (incl. `NoopTraceRecorder`), the `ConfigUpdateDraftStore` stack
+  and its tables, and the `agent_routing.py`/`asyncio.gather`/`observability.py`
+  machinery all retire.
 - The graded artifacts — a real LangGraph graph and LangSmith traces — fall out of
   the architecture instead of being bolted on.
-- One uniform, schema-validated tool path replaces five hand-parsed ones; A2 gains
-  free multi-hop retrieval, A3 answers mixed admin questions, A6's heaviest parser
-  shrinks to a typed schema.
-- Durable `interrupt`/`resume` replaces the fragile 24h draft store; streaming
-  becomes available.
+- One uniform, schema-validated tool path replaces five hand-parsed ones; A3 answers
+  mixed admin questions, A6's heaviest parser shrinks to a typed schema, A2 gains a
+  model-formulated query (still single-shot).
+- Durable `interrupt`/`resume` replaces the fragile 24h draft store.
 
 **Negative / trade-offs**
 
-- `graph/` (formerly `application/`) now depends on `langgraph`/`langchain`
-  (ADR-0001 rule #2 repealed for these libraries).
-- Testability shifts from pure fakes toward `InMemorySaver` + node-level tests; the
-  no-live-services unit-test guarantee weakens at the graph edge.
-- Provider-agnosticism weakens (§4).
+- `graph/` now depends on `langgraph`/`langchain` (ADR-0001 rule #2 repealed for these
+  libraries); `application/` and `infrastructure/` stay SDK-free.
+- Testability shifts from pure fakes toward `InMemorySaver` + node-level tests at the
+  graph edge; the safety-critical core stays pure per §7.
+- Provider-agnosticism narrows to what the LiteLLM proxy exposes (§4) — an accepted,
+  settled trade-off, not an open risk.
 - A heavy dependency now sits on the safety-critical turn path. Mitigated by keeping
   safety / policy / dispatch as explicit, hard-reviewed nodes and by the fail-closed
-  routing rule in §5 — the team must understand LangGraph's execution and retry
-  semantics well enough to guarantee it.
+  routing rule in §5 (no node raises; no `RetryPolicy`; global backstop).
+- New durable-persistence consequences the retention sweep must own: orphaned
+  checkpoints / stale pointers for students who never return, and never-resumed A6
+  drafts (§1 sweep, step 5/6).
+
+## Out of scope
+
+Recorded here so the destination stays fixed; each may return as its own future effort.
+
+- **Streaming** (`stream_mode="messages"`) — a new capability, not behavior-preserving.
+- **A2 adaptive multi-hop retrieval** — a behavior change beyond the destination; A2
+  ports to the tool path but stays single-shot.
+- **`RecursiveCharacterTextSplitter` + overlap for KB chunking** — a retrieval-quality
+  upgrade orthogonal to the LangGraph move (ADR-0003 indexing path), needing a reindex +
+  retrieval eval; it would also push chunking out of the SDK-free core.
+- **Graceful fail-closed fallback message** — a user-facing "try again" line; a new
+  capability (today fail-closed is silent) whose wording and crisis-safety are their own
+  question (#116).
+- **CAS / conditional-publish hardening for A6 config writes** — closing the accepted
+  stale-check TOCTOU window; a data-integrity hardening beyond the destination and
+  negligible for low-concurrency teacher writes (#117).
+- **Row-data migration** — **moot: no production data.** All DBs are local and
+  disposable, so cutover recreates schema fresh (drop the retired MemoryStore/LTM +
+  Config-Update-Draft tables; the new `PostgresSaver`/`PostgresStore` start empty; A6
+  drafts drain; LTM facts are not back-filled).
+- **Re-litigating "adopt LangGraph"** — settled by this ADR.
+- **Executing the refactor** — this ADR is the spec; implementation is the downstream
+  `/slice` per §6 step.
+
+## Handoff — spec → implementation
+
+This ADR being Accepted is the destination of wayfinder map #110; the map creates **no
+implementation tickets**. To build it: run `/to-tickets` over §6 to create the eight
+behavior-preserving migration slices, then build each with `/hexagonal-implementation`
+(graph flavor), step 8 reviewed hardest. Feature issues
+[#104](https://github.com/lgonzalezrouco/discord_bot/issues/104) /
+[#105](https://github.com/lgonzalezrouco/discord_bot/issues/105) /
+[#106](https://github.com/lgonzalezrouco/discord_bot/issues/106) are sequenced after the
+migration and build on the new `graph/` layer.
 
 ## References
 
 - [`0000-team-sync.md`](0000-team-sync.md) — LiteLLM + provider aliases (amended §4)
-- [`0001-hexagonal-layout.md`](0001-hexagonal-layout.md) — dependency rule #2 (amended)
+- [`0001-hexagonal-layout.md`](0001-hexagonal-layout.md) — dependency rule #2 (repealed for `langgraph`/`langchain`)
 - [`0002-async-first-ports.md`](0002-async-first-ports.md) — async holds; LangGraph is async-native
 - [`0003-vectorstore-pgvector.md`](0003-vectorstore-pgvector.md) — KB retrieval unaffected
 - [`docs/agents.md`](../agents.md), [`docs/critical-flows.md`](../critical-flows.md), [`docs/README.md`](../README.md)
-- LangGraph docs: persistence, interrupts, streaming, `add-memory` (checkpointer + store)
+- Wayfinder map [#110](https://github.com/lgonzalezrouco/discord_bot/issues/110) and child tickets #111–#117, #120, #122 — the folded decisions
+- LangGraph docs: persistence (checkpointer + store), interrupts, `Send` fan-out, tool calling, LangSmith tracing
