@@ -19,7 +19,10 @@ class AppSettings(BaseSettings):
     discord_token: str
     database_url: str
     litellm_model_default: str
+    litellm_model_review: str = ""
     litellm_embedding_model: str = ""
+    litellm_base_url: str = ""
+    litellm_api_key: str = ""
     a3_human_referral: str = "Consultá el canal oficial de la cátedra."
     observability_enabled: bool = False
     observability_recorder: Literal["logging", "jsonl"] = "logging"

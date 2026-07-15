@@ -5,8 +5,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from contextlib import AbstractAsyncContextManager
 from datetime import timedelta
+from typing import Literal
 
+from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.store.postgres.aio import AsyncPostgresStore
 from pydantic import ValidationError
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -201,6 +206,83 @@ def build_embedding_client(model_alias: str) -> TextEmbeddingClient | None:
     if not model_alias:
         return None
     return LiteLLMTextEmbeddingClient(model_alias=model_alias)
+
+
+def psycopg_dsn_from_database_url(database_url: str) -> str:
+    """Derive a plain psycopg DSN from a SQLAlchemy ``DATABASE_URL``.
+
+    LangGraph's Postgres saver/store take a psycopg connection string, not the
+    SQLAlchemy dialect form (``postgresql+psycopg://``). Strip the ``+driver``
+    suffix from the scheme while preserving credentials, host, path, and query.
+    """
+    scheme, separator, rest = database_url.partition("://")
+    if not separator:
+        return database_url
+    base_scheme = scheme.split("+", 1)[0]
+    return f"{base_scheme}://{rest}"
+
+
+def build_chat_model(
+    role: Literal["default", "review"] = "default",
+    *,
+    settings: AppSettings | None = None,
+) -> ChatOpenAI:
+    """Build a LangChain chat model pointed at the deployed LiteLLM proxy.
+
+    Fails closed: raises when the proxy ``base_url``/``api_key`` are unset rather
+    than silently defaulting to the public OpenAI endpoint. Model ids come from
+    the ``LITELLM_MODEL_DEFAULT`` / ``LITELLM_MODEL_REVIEW`` aliases (review falls
+    back to default when unset) — never hard-coded, no direct ``litellm`` import.
+    """
+    resolved = settings or load_settings()
+    if not resolved.litellm_base_url:
+        raise RuntimeError("LITELLM_BASE_URL is not set (see .env.example)")
+    if not resolved.litellm_api_key:
+        raise RuntimeError("LITELLM_API_KEY is not set (see .env.example)")
+    model_id = (
+        resolved.litellm_model_review
+        if role == "review" and resolved.litellm_model_review
+        else resolved.litellm_model_default
+    )
+    return ChatOpenAI(
+        model=model_id,
+        base_url=resolved.litellm_base_url,
+        api_key=resolved.litellm_api_key,
+    )
+
+
+def build_checkpointer(
+    settings: AppSettings | None = None,
+) -> AbstractAsyncContextManager[AsyncPostgresSaver]:
+    """Return the (unopened) async Postgres checkpointer context manager.
+
+    Construction only — the connection opens on ``__aenter__``; the live turn
+    lifecycle is the session wrapper's job (#128). Callers/tests own the
+    ``async with``.
+    """
+    resolved = settings or load_settings()
+    return AsyncPostgresSaver.from_conn_string(psycopg_dsn_from_database_url(resolved.database_url))
+
+
+def build_store(
+    settings: AppSettings | None = None,
+) -> AbstractAsyncContextManager[AsyncPostgresStore]:
+    """Return the (unopened) async Postgres store context manager."""
+    resolved = settings or load_settings()
+    return AsyncPostgresStore.from_conn_string(psycopg_dsn_from_database_url(resolved.database_url))
+
+
+async def setup_langgraph_schema(database_url: str) -> None:
+    """Create LangGraph's checkpoint + store tables (idempotent).
+
+    Driven from the migrate entrypoint; needs only ``DATABASE_URL`` (not the full
+    runtime settings). Alembic stays authoritative for the domain tables.
+    """
+    dsn = psycopg_dsn_from_database_url(database_url)
+    async with AsyncPostgresSaver.from_conn_string(dsn) as saver:
+        await saver.setup()
+    async with AsyncPostgresStore.from_conn_string(dsn) as store:
+        await store.setup()
 
 
 def build_a6_curator(
@@ -534,6 +616,20 @@ def rebuild_kb_index_main() -> None:
         print(f"vector index rebuild failed for {args.subject}", file=sys.stderr)
         raise SystemExit(1)
     print(f"vector index rebuilt for {args.subject}: {result.chunk_count} chunks")
+
+
+def migrate_main() -> None:
+    """Apply Alembic domain migrations, then create LangGraph's checkpoint/store schema.
+
+    Domain tables stay Alembic-owned (in ``adapters/persistence``); LangGraph owns
+    its own checkpoint/store tables via ``.setup()``, driven from here so the
+    langgraph dependency stays out of the persistence adapter (ADR-0004 §3).
+    Needs only ``DATABASE_URL`` — not the full runtime settings.
+    """
+    from discord_bot.adapters.persistence import migrations
+
+    migrations.main()  # Alembic domain tables; exits 1 if DATABASE_URL is unset.
+    asyncio.run(setup_langgraph_schema(migrations.database_url_from_env()))
 
 
 def main() -> None:
