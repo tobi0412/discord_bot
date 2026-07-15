@@ -1,1 +1,1 @@
-"""Use cases and agent orchestration (application services)."""
+"""SDK-free use-cases that orchestrate domain ports (application services)."""

@@ -16,7 +16,6 @@ from discord_bot.adapters.discord.public_mention_gateway import (
     WRONG_SURFACE_REPLY,
     PublicMentionGateway,
 )
-from discord_bot.application.agents.a1_coordinator import A1Coordinator
 from discord_bot.application.subject_provisioning import SubjectProvisioningService
 from discord_bot.domain.models import (
     DiscordChannelId,
@@ -35,6 +34,7 @@ from discord_bot.domain.models import (
     UserId,
 )
 from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
+from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.infrastructure.dm_subject_candidate_resolver import (
     RegistryBackedDmSubjectCandidateResolver,
 )

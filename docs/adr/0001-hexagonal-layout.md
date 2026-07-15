@@ -5,10 +5,12 @@
 **Deciders:** Team
 
 > **Amended by [ADR-0004](0004-langgraph-and-tool-calling.md) (2026-07-11).**
-> Dependency rule #2 is relaxed to allow `langgraph`/`langchain` in the
-> orchestration layer (renamed `application/` → `graph/`). The invariants below —
-> subject isolation, sole-writer `OutboundDispatcher`, fail-closed safety/policy —
-> still hold and are preserved as explicit graph nodes and a thin `domain/` core.
+> Dependency rule #2 is relaxed to allow `langgraph`/`langchain` in a **new
+> `graph/` orchestration layer carved out of `application/`** (six folders total;
+> `application/` and `infrastructure/` are retained and stay SDK-free). See
+> ADR-0004 §3 for the current dependency table. The invariants below — subject
+> isolation, sole-writer `OutboundDispatcher`, fail-closed safety/policy — still
+> hold and are preserved as explicit graph nodes and a thin `domain/` core.
 
 ## Context
 

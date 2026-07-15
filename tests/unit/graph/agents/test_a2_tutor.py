@@ -4,12 +4,6 @@ from __future__ import annotations
 
 import json
 
-from discord_bot.application.agents.a2_tutor import (
-    NO_MATERIAL_BODY,
-    RETRIEVAL_UNAVAILABLE_BODY,
-    UNAVAILABLE_BODY,
-    A2TutorAgent,
-)
 from discord_bot.domain.models import (
     AssistanceMode,
     KbChunkId,
@@ -27,6 +21,12 @@ from discord_bot.domain.ports.llm_client import (
     LlmCompletionResult,
 )
 from discord_bot.domain.ports.vector_store import VectorStore
+from discord_bot.graph.agents.a2_tutor import (
+    NO_MATERIAL_BODY,
+    RETRIEVAL_UNAVAILABLE_BODY,
+    UNAVAILABLE_BODY,
+    A2TutorAgent,
+)
 from tests.fakes.embedding_client import FakeTextEmbeddingClient
 from tests.fakes.kb_store import FakeKbStore
 from tests.fakes.llm_client import FakeLLMClient

@@ -10,7 +10,7 @@ Before implementing features, read in this order:
 2. [`docs/architecture.md`](docs/architecture.md) — system boundaries, stores, infrastructure
 3. [`docs/agents.md`](docs/agents.md) — A1–A6 contracts
 4. [`docs/critical-flows.md`](docs/critical-flows.md) — turn lifecycle, safety, privacy, follow-up
-5. [`docs/adr/0001-hexagonal-layout.md`](docs/adr/0001-hexagonal-layout.md) — folder layout and dependency rules
+5. [`docs/adr/0001-hexagonal-layout.md`](docs/adr/0001-hexagonal-layout.md) + [`docs/adr/0004-langgraph-and-tool-calling.md`](docs/adr/0004-langgraph-and-tool-calling.md) — folder layout and dependency rules (ADR-0004 supersedes ADR-0001 rule #2: six folders; `graph/` may import LangGraph)
 6. [`CONTEXT.md`](CONTEXT.md) — implementation vocabulary for code, tests, and issues (not product behavior)
 
 Stack defaults: [`docs/adr/0000-team-sync.md`](docs/adr/0000-team-sync.md).
@@ -30,21 +30,23 @@ Short list — full definitions live in [`docs/README.md`](docs/README.md):
 
 ## Code conventions
 
-Follow the hexagonal layout in ADR-0001:
+Follow the six-folder layout in [ADR-0004 §3](docs/adr/0004-langgraph-and-tool-calling.md) (which supersedes ADR-0001 rule #2). Dependency order inward: `main → graph → {application, infrastructure} → domain`; `adapters → domain`; `main → adapters`.
 
-| Layer                     | May import | Must not import                                                         |
-| ------------------------- | ---------- | ----------------------------------------------------------------------- |
-| `domain`                  | stdlib     | `application`, `adapters`, `infrastructure`                             |
-| `application`             | `domain`   | `adapters`, `infrastructure`, SDKs (`discord`, `sqlalchemy`, `litellm`) |
-| `adapters`                | `domain`   | `application`                                                           |
-| `infrastructure`          | `domain`   | `application`                                                           |
-| `main` (composition root) | all layers | —                                                                       |
+| Layer                     | May import                                                      | Must not import                                                              |
+| ------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `domain`                  | stdlib                                                          | any SDK; `application`, `infrastructure`, `graph`, `adapters`               |
+| `application`             | `domain`, stdlib                                               | any SDK incl. `langgraph`/`langchain`; `graph`, `infrastructure`, `adapters` |
+| `infrastructure`          | `domain`, stdlib                                               | any SDK incl. `langgraph`/`langchain`; `application`, `graph`, `adapters`   |
+| `graph`                   | `langgraph`, `langchain(_openai)`, `domain`, `application`, stdlib | `adapters`; direct `discord`/`sqlalchemy`/`litellm`; concrete checkpointer/store construction (→ `main`) |
+| `adapters`                | `domain`, I/O SDKs (`discord`, `sqlalchemy`, pgvector)         | `application`, `infrastructure`, `graph`                                    |
+| `main` (composition root) | all layers                                                     | —                                                                           |
 
 Additional rules:
 
-- All external dependencies used by `application` are **ports** in `domain/ports/`; `adapters/` and `infrastructure/` implement them.
-- Agents (A1–A6) are concrete classes in `application/agents/` — not ports in `domain`.
-- LiteLLM model names come from `LITELLM_MODEL_DEFAULT` / `LITELLM_MODEL_REVIEW` env aliases — never hard-coded in agent logic.
+- These boundaries are enforced by **import-linter** (`uv run lint-imports`, in the pre-commit gate + CI) — protected by folder, not vigilance.
+- External dependencies used by `application`/`infrastructure` are **ports** in `domain/ports/`; `adapters/` and `infrastructure/` implement them. `graph/` may import `langgraph`/`langchain` directly.
+- Agents (A1–A6) are concrete classes in `graph/agents/` — not ports in `domain`.
+- LiteLLM model names come from `LITELLM_MODEL_DEFAULT` / `LITELLM_MODEL_REVIEW` env aliases (via the LangGraph model layer at the proxy) — never hard-coded in agent logic.
 - Prefer vertical slices (one testable flow across layers) over splitting purely by agent or layer.
 
 ## Tooling commands

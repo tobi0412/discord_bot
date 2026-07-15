@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from discord_bot.application.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.domain.models import (
     ConfigUpdateConfirmationRequest,
     TeacherCommand,
@@ -11,6 +10,7 @@ from discord_bot.domain.models import (
     TeacherIngestRequest,
     TeacherIngestResult,
 )
+from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
 
 
 async def teacher_ingest(

@@ -1,6 +1,6 @@
 """Publishing orchestration."""
 
-from discord_bot.application.publishing.publish_fragment import (
+from discord_bot.graph.publishing.publish_fragment import (
     PublishFragmentDelivered,
     PublishFragmentDeliveryFailed,
     PublishFragmentDispatchUnavailable,

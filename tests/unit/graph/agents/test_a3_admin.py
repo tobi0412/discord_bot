@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from discord_bot.application.agents.a3_admin import A3AdminAgent
 from discord_bot.domain.models import (
     ActiveEvaluable,
     AssistanceMode,
@@ -10,6 +9,7 @@ from discord_bot.domain.models import (
     SourceVersion,
     SubjectId,
 )
+from discord_bot.graph.agents.a3_admin import A3AdminAgent
 from tests.fakes.config_store import FakeConfigStore
 from tests.fakes.llm_client import FakeLLMClient
 

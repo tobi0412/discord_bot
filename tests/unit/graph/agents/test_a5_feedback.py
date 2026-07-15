@@ -5,14 +5,14 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 
-from discord_bot.application.agents.a5_feedback import (
+from discord_bot.application.feedback_digest import FeedbackDigestService
+from discord_bot.domain.models import CrisisLevel, FeedbackAxis, SubjectId
+from discord_bot.graph.agents.a5_feedback import (
     FEEDBACK_STORED_BODY,
     FEEDBACK_UNAVAILABLE_BODY,
     HOSTILE_FEEDBACK_BODY,
     A5FeedbackAgent,
 )
-from discord_bot.application.feedback_digest import FeedbackDigestService
-from discord_bot.domain.models import CrisisLevel, FeedbackAxis, SubjectId
 from tests.fakes.feedback_store import FakeFeedbackStore
 from tests.fakes.llm_client import FakeLLMClient
 from tests.fakes.safety_classifier import FakeSafetyClassifier

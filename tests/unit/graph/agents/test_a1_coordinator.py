@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from discord_bot.application.agents.a1_coordinator import A1Coordinator
 from discord_bot.domain.models import GuildId, SubjectDisplayName, SubjectId
+from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from tests.fakes.llm_client import FakeLLMClient
 from tests.fakes.subject_registry import make_subject_registration
 

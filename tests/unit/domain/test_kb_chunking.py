@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from discord_bot.application.kb_chunking import chunk_kb_material
+from discord_bot.domain.kb_chunking import chunk_kb_material
 from discord_bot.domain.models import (
     KbChunkId,
     KbMaterial,

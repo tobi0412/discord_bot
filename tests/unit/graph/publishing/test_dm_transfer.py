@@ -2,14 +2,6 @@
 
 from __future__ import annotations
 
-from discord_bot.application.publishing.dm_transfer import (
-    DmTransferBlocked,
-    DmTransferEmptyFragment,
-    DmTransferPublished,
-    DmTransferUnavailable,
-    dm_transfer_reply_body,
-    transfer_dm_fragment,
-)
 from discord_bot.domain.models import (
     ConfigStoreField,
     CrisisLevel,
@@ -17,6 +9,14 @@ from discord_bot.domain.models import (
     SourceVersion,
     SubjectId,
     UserId,
+)
+from discord_bot.graph.publishing.dm_transfer import (
+    DmTransferBlocked,
+    DmTransferEmptyFragment,
+    DmTransferPublished,
+    DmTransferUnavailable,
+    dm_transfer_reply_body,
+    transfer_dm_fragment,
 )
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from tests.fakes.config_store import FakeConfigStore

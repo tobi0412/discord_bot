@@ -6,22 +6,6 @@ import asyncio
 from datetime import UTC, datetime
 from unittest.mock import patch
 
-from discord_bot.application.agents.a1_coordinator import A1Coordinator
-from discord_bot.application.agents.a3_admin import A3AdminAgent
-from discord_bot.application.agents.specialist import specialist_unavailable_reply
-from discord_bot.application.pipeline import student_turn as student_turn_module
-from discord_bot.application.pipeline.agent_routing import AgentRoutingResult, route_agent_turn
-from discord_bot.application.pipeline.student_turn import (
-    CRISIS_SUPPORT_BODY,
-    StudentTurnCompleted,
-    StudentTurnResult,
-    StudentTurnSafetyUnavailable,
-    student_turn,
-)
-from discord_bot.application.publishing.publish_fragment import (
-    PublishFragmentDelivered,
-    PublishFragmentPolicyBlocked,
-)
 from discord_bot.domain.models import (
     ActiveSpecialist,
     AssistanceMode,
@@ -46,6 +30,22 @@ from discord_bot.domain.ports.output_policy import BlockedReason
 from discord_bot.domain.ports.safety_classifier import (
     SafetyClassificationResult,
     SafetyClassificationUnavailable,
+)
+from discord_bot.domain.specialist_reply import specialist_unavailable_reply
+from discord_bot.graph.agents.a1_coordinator import A1Coordinator
+from discord_bot.graph.agents.a3_admin import A3AdminAgent
+from discord_bot.graph.pipeline import student_turn as student_turn_module
+from discord_bot.graph.pipeline.agent_routing import AgentRoutingResult, route_agent_turn
+from discord_bot.graph.pipeline.student_turn import (
+    CRISIS_SUPPORT_BODY,
+    StudentTurnCompleted,
+    StudentTurnResult,
+    StudentTurnSafetyUnavailable,
+    student_turn,
+)
+from discord_bot.graph.publishing.publish_fragment import (
+    PublishFragmentDelivered,
+    PublishFragmentPolicyBlocked,
 )
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier

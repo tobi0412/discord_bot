@@ -129,23 +129,27 @@ Single long-running process (bot + in-process `Scheduler`) in prod; Postgres is 
 _Avoid_: split scheduler worker in v1, serverless gateway, separate vector DB in v1
 
 **Infrastructure**:
-Deterministic port implementations under `infrastructure/` — routing, safety, policy, scheduling. Not LLM agents.
+Deterministic port implementations under `infrastructure/` — routing, safety, policy, scheduling. Framework-free (no `langgraph`/`langchain`). Not LLM agents.
 _Avoid_: utils, helpers
 
+**Graph (layer)**:
+The `graph/` layer (ADR-0004 §3) — the LangGraph orchestration home for the agents (`graph/agents/`) and turn orchestration (`graph/pipeline/`, `graph/publishing/`). The only layer that may import `langgraph`/`langchain`; reaches deterministic rules through injected `domain` ports and never constructs the concrete checkpointer/store (that is `main`'s job).
+_Avoid_: putting SDK-free use-cases here, importing `adapters`, building the Postgres saver/store in `graph/`
+
 **Logical agent (A1–A6)**:
-A concrete class in `application/agents/`. Produces decisions or drafts; never writes to Discord or stores directly.
+A concrete class in `graph/agents/`. Produces decisions or drafts; never writes to Discord or stores directly.
 _Avoid_: port, service (in prose — "agent" or "A1" etc. is fine)
 
 **agent_prompt**:
-Application-level assembly object for LLM-backed agent calls. It names the prompt areas the team uses in design discussions — role/persona, context, instruction, constraints/guardrails, output format, examples, and user input — before serializing them into the `LLMClient` request. It is not teacher-configurable course content, not a domain port, and must not capture raw prompt/completion text in trace metadata.
+Domain-level assembly object for LLM-backed agent calls (a pure port-free rule in `domain/`). It names the prompt areas the team uses in design discussions — role/persona, context, instruction, constraints/guardrails, output format, examples, and user input — before serializing them into the `LLMClient` request. It is not teacher-configurable course content, not a domain port, and must not capture raw prompt/completion text in trace metadata.
 _Avoid_: prompt template as product truth, LangChain prompt object in application, storing student input in static instructions
 
 **specialist_agent_contract**:
-Application-only protocol for executing specialist sub-tasks (`A2`, `A3`, `A5`) from the pipeline. It is not a domain port because logical agents are internal application classes, not external dependencies.
+Graph-layer protocol (`graph/agents/`) for executing specialist sub-tasks (`A2`, `A3`, `A5`) from the pipeline. It is not a domain port because logical agents are internal graph-layer classes, not external dependencies.
 _Avoid_: domain agent port, external specialist adapter, agent repository
 
 **specialist_unavailable_reply**:
-Safe publishable fallback when A1 routes to a specialist that is not registered in the application specialist registry. It does not pretend to be a specialist answer and still passes through `OutputPolicy` and `OutboundDispatcher`.
+Safe publishable fallback when A1 routes to a specialist that is not registered in the specialist registry (the reply constructor lives in `domain/`). It does not pretend to be a specialist answer and still passes through `OutputPolicy` and `OutboundDispatcher`.
 _Avoid_: stub reply, fake specialist output, silent missing agent
 
 **out_of_scope_handoff**:
@@ -153,7 +157,7 @@ Specialist result for a routed task that does not belong to that specialist. In 
 _Avoid_: keep previous specialist, sticky wrong-agent routing
 
 **Pipeline**:
-Turn orchestration in `application/pipeline/`. One module per major flow — not one per agent.
+Turn orchestration in `graph/pipeline/`. One module per major flow — not one per agent.
 _Avoid_: handler, controller, use case
 
 **trace_recorder**:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from discord_bot.application.agent_prompt import AgentPrompt
+from discord_bot.domain.agent_prompt import AgentPrompt
 from discord_bot.domain.models import (
     AssistanceMode,
     KbMaterial,

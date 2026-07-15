@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from discord_bot.application.agents.a1_coordinator import (
-    A1BoundaryReply,
-    A1Coordinator,
-)
 from discord_bot.domain.models import (
     ActiveSpecialist,
     SpecialistReply,
     SpecialistSubTask,
     TurnContext,
+)
+from discord_bot.graph.agents.a1_coordinator import (
+    A1BoundaryReply,
+    A1Coordinator,
 )
 
 

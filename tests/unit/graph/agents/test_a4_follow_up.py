@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, time, timedelta
 
-from discord_bot.application.agents.a4_follow_up import A4FollowUpAgent
 from discord_bot.domain.models import (
     CrisisCase,
     CrisisCaseId,
@@ -18,6 +17,7 @@ from discord_bot.domain.models import (
     SubjectRegistration,
     UserId,
 )
+from discord_bot.graph.agents.a4_follow_up import A4FollowUpAgent
 from tests.fakes.crisis_case_store import FakeCrisisCaseStore
 from tests.fakes.follow_up import FakeFollowUpOpportunitySource, FakeFollowUpStore
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher

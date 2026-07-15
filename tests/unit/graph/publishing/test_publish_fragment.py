@@ -4,14 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-from discord_bot.application.publishing.publish_fragment import (
-    PublishFragmentDelivered,
-    PublishFragmentDispatchUnavailable,
-    PublishFragmentPolicyBlocked,
-    PublishFragmentPolicyUnavailable,
-    PublishFragmentSkipped,
-    publish_fragment,
-)
 from discord_bot.domain.models import (
     ActiveEvaluable,
     AssistanceMode,
@@ -31,6 +23,14 @@ from discord_bot.domain.ports.output_policy import (
     OutputPolicyApproved,
     OutputPolicyRequest,
     OutputPolicyResult,
+)
+from discord_bot.graph.publishing.publish_fragment import (
+    PublishFragmentDelivered,
+    PublishFragmentDispatchUnavailable,
+    PublishFragmentPolicyBlocked,
+    PublishFragmentPolicyUnavailable,
+    PublishFragmentSkipped,
+    publish_fragment,
 )
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from tests.fakes.config_store import FakeConfigStore

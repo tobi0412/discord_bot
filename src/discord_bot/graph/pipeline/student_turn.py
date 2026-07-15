@@ -6,26 +6,9 @@ import asyncio
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
-from discord_bot.application.agents.a1_coordinator import A1Coordinator
-from discord_bot.application.agents.specialist import (
-    SpecialistRegistry,
-    specialist_unavailable_reply,
-)
 from discord_bot.application.observability import (
     observe_async,
     trace_recorder_or_noop,
-)
-from discord_bot.application.pipeline.agent_routing import (
-    AgentRoutingBoundary,
-    AgentRoutingDecomposition,
-    AgentRoutingDirect,
-    AgentRoutingResult,
-    route_agent_turn,
-    route_via_a1,
-)
-from discord_bot.application.publishing.publish_fragment import (
-    PublishFragmentResult,
-    publish_fragment,
 )
 from discord_bot.domain.models import (
     ActiveSpecialist,
@@ -56,6 +39,21 @@ from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import (
     SafetyClassificationUnavailable,
     SafetyClassifier,
+)
+from discord_bot.domain.specialist_reply import specialist_unavailable_reply
+from discord_bot.graph.agents.a1_coordinator import A1Coordinator
+from discord_bot.graph.agents.specialist import SpecialistRegistry
+from discord_bot.graph.pipeline.agent_routing import (
+    AgentRoutingBoundary,
+    AgentRoutingDecomposition,
+    AgentRoutingDirect,
+    AgentRoutingResult,
+    route_agent_turn,
+    route_via_a1,
+)
+from discord_bot.graph.publishing.publish_fragment import (
+    PublishFragmentResult,
+    publish_fragment,
 )
 
 CRISIS_ESCALATION_LEVELS: frozenset[CrisisLevel] = frozenset(

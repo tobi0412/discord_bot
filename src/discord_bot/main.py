@@ -58,21 +58,8 @@ from discord_bot.adapters.persistence.sqlalchemy_ltm_store import SqlAlchemyLtmS
 from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
     SqlAlchemySubjectRegistry,
 )
-from discord_bot.application.agents.a1_coordinator import A1Coordinator
-from discord_bot.application.agents.a2_tutor import A2TutorAgent
-from discord_bot.application.agents.a3_admin import A3AdminAgent
-from discord_bot.application.agents.a4_follow_up import A4FollowUpAgent
-from discord_bot.application.agents.a5_feedback import A5FeedbackAgent
-from discord_bot.application.agents.a6_curator import A6KnowledgeCurator
-from discord_bot.application.agents.specialist import SpecialistRegistry
 from discord_bot.application.feedback_digest import FeedbackDigestService
 from discord_bot.application.kb_indexing import KbIndexRebuilt, KbVectorIndexRebuild
-from discord_bot.application.pipeline.student_turn import student_turn
-from discord_bot.application.pipeline.teacher_ingest import teacher_ingest
-from discord_bot.application.publishing.dm_transfer import (
-    dm_transfer_reply_body,
-    transfer_dm_fragment,
-)
 from discord_bot.application.subject_provisioning import SubjectProvisioningService
 from discord_bot.domain.models import (
     ActiveSpecialist,
@@ -103,6 +90,19 @@ from discord_bot.domain.ports.outbound_dispatcher import (
 from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
+from discord_bot.graph.agents.a1_coordinator import A1Coordinator
+from discord_bot.graph.agents.a2_tutor import A2TutorAgent
+from discord_bot.graph.agents.a3_admin import A3AdminAgent
+from discord_bot.graph.agents.a4_follow_up import A4FollowUpAgent
+from discord_bot.graph.agents.a5_feedback import A5FeedbackAgent
+from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
+from discord_bot.graph.agents.specialist import SpecialistRegistry
+from discord_bot.graph.pipeline.student_turn import student_turn
+from discord_bot.graph.pipeline.teacher_ingest import teacher_ingest
+from discord_bot.graph.publishing.dm_transfer import (
+    dm_transfer_reply_body,
+    transfer_dm_fragment,
+)
 from discord_bot.infrastructure.crisis_escalation_protocol import CrisisEscalationProtocol
 from discord_bot.infrastructure.dm_subject_candidate_resolver import (
     RegistryBackedDmSubjectCandidateResolver,

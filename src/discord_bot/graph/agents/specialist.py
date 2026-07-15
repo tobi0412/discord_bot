@@ -1,4 +1,4 @@
-"""Application-only contract for specialist agents."""
+"""Specialist agent contract and registry consumed by the turn graph."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from discord_bot.domain.models import (
 
 
 class SpecialistAgent(Protocol):
-    """Execute one specialist sub-task inside the application layer."""
+    """Execute one specialist sub-task."""
 
     async def handle(
         self,
@@ -27,14 +27,3 @@ class SpecialistAgent(Protocol):
 
 
 SpecialistRegistry = Mapping[ActiveSpecialist, SpecialistAgent]
-
-
-def specialist_unavailable_reply() -> SpecialistReply:
-    """Safe fallback when a routed specialist is not registered."""
-    return SpecialistReply(
-        body=(
-            "No puedo atender esa parte de la consulta en este momento. "
-            "Consultá a tu docente o intentá reformularla."
-        ),
-        handoff_required=False,
-    )

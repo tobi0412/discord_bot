@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from discord_bot.application.agents.a6_curator import A6KnowledgeCurator
-from discord_bot.application.pipeline.teacher_ingest import teacher_ingest
 from discord_bot.domain.models import (
     DiscordSurface,
     KbMaterialIngested,
@@ -19,6 +17,8 @@ from discord_bot.domain.models import (
     UserId,
     VectorSearchCompleted,
 )
+from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
+from discord_bot.graph.pipeline.teacher_ingest import teacher_ingest
 from tests.fakes.config_store import FakeConfigStore
 from tests.fakes.config_store_writer import FakeConfigStoreWriter
 from tests.fakes.config_update_draft_store import FakeConfigUpdateDraftStore

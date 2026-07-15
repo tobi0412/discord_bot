@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from discord_bot.application.agent_prompt import AgentPrompt
+from discord_bot.domain.agent_prompt import AgentPrompt
 
 
 def test_agent_prompt_keeps_static_instructions_separate_from_user_input() -> None:

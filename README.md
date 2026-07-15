@@ -140,7 +140,7 @@ Small vertical-slice PRs; call out changes to safety, privacy, routing, or Disco
 
 ## Layout
 
-Hexagonal layout under `src/discord_bot/` (`domain`, `application`, `adapters`, `infrastructure`). Rules: [`docs/adr/0001-hexagonal-layout.md`](docs/adr/0001-hexagonal-layout.md). Stack: [`docs/adr/0000-team-sync.md`](docs/adr/0000-team-sync.md).
+Six-folder layout under `src/discord_bot/` (`domain`, `application`, `infrastructure`, `graph`, `adapters`, `main`). Rules: [`docs/adr/0004-langgraph-and-tool-calling.md`](docs/adr/0004-langgraph-and-tool-calling.md) §3 (supersedes [`docs/adr/0001-hexagonal-layout.md`](docs/adr/0001-hexagonal-layout.md) rule #2); enforced by `uv run lint-imports`. Stack: [`docs/adr/0000-team-sync.md`](docs/adr/0000-team-sync.md).
 
 ## Links
 

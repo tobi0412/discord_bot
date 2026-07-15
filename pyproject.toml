@@ -30,6 +30,7 @@ discord-bot-rebuild-kb-index = "discord_bot.main:rebuild_kb_index_main"
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.13",
     "mypy>=2.1.0",
     "pre-commit>=4.6.0",
     "pytest>=9.1.1",
@@ -63,3 +64,101 @@ asyncio_mode = "auto"
 markers = [
     "integration: tests that require live services (Discord, Postgres, LLM)",
 ]
+
+# Import-boundary enforcement for the six-folder layout (ADR-0004 §3).
+# The dependency table is a partial order, so it is NOT one linear stack.
+[tool.importlinter]
+root_package = "discord_bot"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Spine: main > graph > application > domain"
+type = "layers"
+layers = [
+    "discord_bot.main",
+    "discord_bot.graph",
+    "discord_bot.application",
+    "discord_bot.domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "graph, infrastructure, adapters are mutually independent"
+type = "independence"
+modules = [
+    "discord_bot.graph",
+    "discord_bot.infrastructure",
+    "discord_bot.adapters",
+]
+
+[[tool.importlinter.contracts]]
+name = "infrastructure and adapters depend only on domain (not application/main)"
+type = "forbidden"
+source_modules = [
+    "discord_bot.infrastructure",
+    "discord_bot.adapters",
+]
+forbidden_modules = [
+    "discord_bot.application",
+    "discord_bot.main",
+]
+
+[[tool.importlinter.contracts]]
+name = "application and domain depend inward only"
+type = "forbidden"
+source_modules = [
+    "discord_bot.application",
+    "discord_bot.domain",
+]
+forbidden_modules = [
+    "discord_bot.graph",
+    "discord_bot.infrastructure",
+    "discord_bot.adapters",
+    "discord_bot.main",
+]
+
+[[tool.importlinter.contracts]]
+name = "domain, application, infrastructure are SDK-free"
+type = "forbidden"
+source_modules = [
+    "discord_bot.domain",
+    "discord_bot.application",
+    "discord_bot.infrastructure",
+]
+forbidden_modules = [
+    "langgraph",
+    "langchain",
+    "langchain_core",
+    "langchain_openai",
+    "langsmith",
+    "litellm",
+    "discord",
+    "sqlalchemy",
+    "psycopg",
+    "alembic",
+]
+
+[[tool.importlinter.contracts]]
+name = "adapters use I/O SDKs, never langgraph/langchain"
+type = "forbidden"
+source_modules = ["discord_bot.adapters"]
+forbidden_modules = [
+    "langgraph",
+    "langchain",
+    "langchain_openai",
+]
+
+[[tool.importlinter.contracts]]
+name = "graph avoids I/O SDKs and adapters"
+type = "forbidden"
+source_modules = ["discord_bot.graph"]
+forbidden_modules = [
+    "discord_bot.adapters",
+    "discord",
+    "sqlalchemy",
+    "litellm",
+]
+# NOTE: the "graph must not construct the concrete Postgres checkpointer/store"
+# rule (ADR-0004 §3 — that belongs in main/) can't be an import-linter contract:
+# it forbids an external *subpackage* (langgraph.checkpoint.postgres /
+# langgraph.store.postgres), which import-linter rejects. It is enforced instead
+# by tests/unit/test_graph_boundary.py.
