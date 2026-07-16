@@ -331,7 +331,7 @@ When `active_specialist` receives a message outside its domain (or mixed intent)
 _Avoid_: a1_entry_every_turn, silent wrong-agent replies
 
 **a1_boundary_reply**:
-Fallback when A1 rules and **`LLMClient`** cannot classify intent — one safe rephrase/ask-teacher descriptor, publishable after policy. Distinct from safety fail-closed.
+Fallback when A1 rules and the forced `route_to_specialists` call return no targets — one safe rephrase/ask-teacher descriptor, publishable after policy. Distinct from safety fail-closed.
 _Avoid_: silent drop, default-to-A2 on routing ambiguity
 
 ## Memory and visibility
@@ -435,7 +435,7 @@ Temporary store for `config_update_draft` records, separate from published Confi
 _Avoid_: draft rows in Config Store, unpublished config, staging config
 
 **config_update_extraction**:
-Hybrid A6 interpretation step that proposes a `config_update_draft` from normalized text using deterministic checks plus an LLM structured extractor. Invalid, unsupported, unavailable, or no-confirmable-field extraction produces no draft, no publishable Config Store truth, and must not bypass teacher confirmation.
+Hybrid A6 interpretation step that proposes a `config_update_draft` from normalized text through the forced `propose_config_fields` typed union, followed by pure domain validation that every `source_fragment` is a verbatim substring. Invalid, unsupported, unavailable, or no-confirmable-field extraction produces no draft, no publishable Config Store truth, and must not bypass teacher confirmation.
 _Avoid_: free-form parsing, automatic config write, guessed course truth
 
 **config_update_confirmation**:
@@ -466,12 +466,12 @@ _Avoid_: eligibility check, exception decision, certificate validation
 The configured human or institutional contact text that A3 includes when it cannot answer an administrative question safely. For early A3 slices, this is injected into the agent rather than read from `subject_registry`.
 _Avoid_: teacher channel lookup, escalation target, support queue
 
-**llm_assisted_admin_classification**:
-A3's classification pattern: deterministic rules first, then `LLMClient` fallback to choose a structured administrative category. The answer text remains Config-grounded; the LLM may classify the request but must not supply administrative facts.
-_Avoid_: LLM admin answer, generated course policy, freeform admin reasoning
+**admin_config_read_loop**:
+A3's bounded native-tool loop: the first model turn must call `get_config_field(field)` or `defer_admin(reason)`; later turns use automatic tool choice, and at most four Config Store reads execute. The model chooses fields only. Values, unavailable fields, `source_version`, and provenance are rendered deterministically from Config Store results.
+_Avoid_: LLM admin answer, generated course policy, unbounded reads, subject_id as a model argument
 
 **unknown_admin_request**:
-An administrative-looking request that A3 cannot map to a Config Store field after deterministic rules and LLM fallback. A3 answers with unavailable information plus `human_referral`; it does not hand off silently.
+An administrative-looking request that A3 explicitly defers as `unknown`, or for which no valid Config Store read executes. A3 answers with unavailable information plus `human_referral`; it does not hand off silently.
 _Avoid_: out_of_scope, unsupported topic, LLM failure as silence
 
 **admin_reply_citation**:

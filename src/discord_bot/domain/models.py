@@ -25,6 +25,12 @@ class ConfigStoreField(StrEnum):
     ACTIVE_EVALUABLES = "active_evaluables"
 
 
+class AdminDeferReason(StrEnum):
+    PERSONAL_ADMIN_CASE = "personal_admin_case"
+    OUT_OF_SCOPE = "out_of_scope"
+    UNKNOWN = "unknown"
+
+
 class OriginVisibility(StrEnum):
     PUBLIC = "public"
     DM = "dm"
@@ -521,6 +527,14 @@ class FeedbackAxis(StrEnum):
     CURSADA = "cursada"
     MATERIAL = "material"
     ASISTENTE = "asistente"
+    NOT_FEEDBACK = "not_feedback"
+
+
+FEEDBACK_STORAGE_AXES: tuple[FeedbackAxis, ...] = (
+    FeedbackAxis.CURSADA,
+    FeedbackAxis.MATERIAL,
+    FeedbackAxis.ASISTENTE,
+)
 
 
 @dataclass(frozen=True, slots=True)

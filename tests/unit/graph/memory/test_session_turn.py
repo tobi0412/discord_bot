@@ -33,8 +33,8 @@ from discord_bot.graph.memory.session_turn import (
 )
 from discord_bot.graph.pipeline.turn_graph import build_turn_graph
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
+from tests.fakes.chat_model import FakeToolCallingChatModel
 from tests.fakes.config_store import FakeConfigStore
-from tests.fakes.llm_client import FakeLLMClient
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 from tests.fakes.safety_classifier import FakeSafetyClassifier
 from tests.unit.graph.memory._helpers import write_stm_checkpoint
@@ -108,7 +108,7 @@ class _Fixture:
         self.session_memory = SessionMemory(store=InMemoryStore(), saver=self.saver)
         self.graph = build_turn_graph(self.saver)
         self.safety: FakeSafetyClassifier = safety or FakeSafetyClassifier()
-        self.a1 = A1Coordinator(FakeLLMClient())
+        self.a1 = A1Coordinator(FakeToolCallingChatModel([]))
         self.policy = ConfigStoreOutputPolicy(config_store)
         self.topic = topic
         self.clock = [_BASE_NOW]

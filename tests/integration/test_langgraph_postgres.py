@@ -38,8 +38,8 @@ from discord_bot.graph.pipeline.turn_graph import build_turn_graph
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.main import build_checkpointer, build_store
 from discord_bot.settings import AppSettings
+from tests.fakes.chat_model import FakeToolCallingChatModel
 from tests.fakes.config_store import FakeConfigStore
-from tests.fakes.llm_client import FakeLLMClient
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 from tests.fakes.safety_classifier import FakeSafetyClassifier
 
@@ -131,7 +131,7 @@ async def test_session_turn_wrapper_with_async_postgres_persistence() -> None:
             graph=build_turn_graph(saver),
             session_memory=session_memory,
             safety_classifier=FakeSafetyClassifier(),
-            a1=A1Coordinator(FakeLLMClient()),
+            a1=A1Coordinator(FakeToolCallingChatModel([])),
             output_policy=ConfigStoreOutputPolicy(config_store),
             outbound_dispatcher=FakeOutboundDispatcher(),
             specialists={ActiveSpecialist.TUTOR: _TopicSpecialist()},

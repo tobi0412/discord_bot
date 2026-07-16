@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import re
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, ConfigDict
 
 from discord_bot.domain.models import (
     AssistanceMode,
@@ -13,15 +16,11 @@ from discord_bot.domain.models import (
     SubjectId,
 )
 from discord_bot.domain.ports.feedback_store import FeedbackEntryStored, FeedbackStore
-from discord_bot.domain.ports.llm_client import (
-    LLMClient,
-    LlmCompletionRequest,
-    LlmCompletionUnavailable,
-)
 from discord_bot.domain.ports.safety_classifier import (
     SafetyClassification,
     SafetyClassifier,
 )
+from discord_bot.graph.tool_calling import invoke_tool_model, validated_tool_arguments
 
 FEEDBACK_STORED_BODY = (
     "¡Gracias por tu feedback! Lo guardé de forma anónima para la cátedra. "
@@ -47,13 +46,21 @@ EMPTY_FEEDBACK_BODY = (
 _FEEDBACK_PREFIX = re.compile(r"^/feedback\b\s*", re.IGNORECASE)
 
 _CLASSIFY_SYSTEM = (
-    "Clasificá el mensaje de feedback de un estudiante. Respondé JSON: "
-    '{"axis": "cursada|material|asistente|none", "hostile": bool}. '
+    "Clasificá el mensaje de feedback de un estudiante usando classify_feedback. "
     "cursada: claridad, ritmo, dificultad percibida. material: apuntes, "
-    "ejemplos, consignas. asistente: utilidad y límites del bot. none: el "
+    "ejemplos, consignas. asistente: utilidad y límites del bot. not_feedback: el "
     "mensaje no es feedback voluntario de la cursada. hostile=true solo para "
     "odio o ataques personales, no para críticas honestas."
 )
+
+
+class ClassifyFeedback(BaseModel):
+    """Classify voluntary feedback without storing it."""
+
+    model_config = ConfigDict(title="classify_feedback")
+
+    axis: FeedbackAxis
+    hostile: bool
 
 
 class A5FeedbackAgent:
@@ -63,11 +70,11 @@ class A5FeedbackAgent:
         self,
         *,
         feedback_store: FeedbackStore,
-        llm_client: LLMClient,
+        chat_model: BaseChatModel,
         safety_classifier: SafetyClassifier,
     ) -> None:
         self._feedback_store = feedback_store
-        self._llm_client = llm_client
+        self._chat_model = chat_model
         self._safety_classifier = safety_classifier
 
     async def handle(
@@ -91,10 +98,14 @@ class A5FeedbackAgent:
             return SpecialistReply(body=FEEDBACK_UNAVAILABLE_BODY, handoff_required=False)
 
         axis, hostile = await self._classify(body)
+        if axis is FeedbackAxis.NOT_FEEDBACK:
+            if explicit:
+                return SpecialistReply(body=EMPTY_FEEDBACK_BODY, handoff_required=False)
+            return SpecialistReply(body="", handoff_required=True)
         if axis is None:
             if not explicit:
                 return SpecialistReply(body="", handoff_required=True)
-            axis = FeedbackAxis.CURSADA
+            return SpecialistReply(body=FEEDBACK_UNAVAILABLE_BODY, handoff_required=False)
 
         stored = await self._feedback_store.add_entry(
             subject_id=subject_id,
@@ -109,26 +120,20 @@ class A5FeedbackAgent:
         return SpecialistReply(body=FEEDBACK_STORED_BODY, handoff_required=False)
 
     async def _classify(self, body: str) -> tuple[FeedbackAxis | None, bool]:
-        completion = await self._llm_client.complete(
-            LlmCompletionRequest(
-                prompt=body,
-                system=_CLASSIFY_SYSTEM,
-                logical_caller="a5.feedback_classification",
-            )
+        message = await invoke_tool_model(
+            model=self._chat_model,
+            tools=(ClassifyFeedback,),
+            tool_choice="classify_feedback",
+            messages=(
+                SystemMessage(content=_CLASSIFY_SYSTEM),
+                HumanMessage(content=body),
+            ),
         )
-        if isinstance(completion, LlmCompletionUnavailable):
+        classification = validated_tool_arguments(
+            message,
+            tool_name="classify_feedback",
+            schema=ClassifyFeedback,
+        )
+        if classification is None:
             return (None, False)
-        try:
-            payload = json.loads(completion.content)
-        except json.JSONDecodeError:
-            return (None, False)
-        if not isinstance(payload, dict):
-            return (None, False)
-        hostile = payload.get("hostile") is True
-        raw_axis = payload.get("axis")
-        if not isinstance(raw_axis, str):
-            return (None, hostile)
-        try:
-            return (FeedbackAxis(raw_axis), hostile)
-        except ValueError:
-            return (None, hostile)
+        return (classification.axis, classification.hostile)

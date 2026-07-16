@@ -64,6 +64,7 @@ from discord_bot.infrastructure.trace_observability import (
     JsonlTraceRecorder,
     QueryableTraceSpan,
 )
+from tests.fakes.chat_model import FakeToolCallingChatModel, tool_call
 from tests.fakes.config_store import FakeConfigStore
 from tests.fakes.crisis_escalation import FakeCrisisEscalation
 from tests.fakes.llm_client import FakeLLMClient
@@ -142,13 +143,13 @@ class _Harness:
         self,
         *,
         safety: FakeSafetyClassifier | HybridSafetyClassifier | None = None,
-        llm: FakeLLMClient | None = None,
+        chat_model: FakeToolCallingChatModel | None = None,
         config_store: FakeConfigStore | None = None,
     ) -> None:
         self.config_store = config_store or _seeded_config_store()
         self.policy = ConfigStoreOutputPolicy(self.config_store)
         self.dispatcher = FakeOutboundDispatcher()
-        self.a1 = A1Coordinator(llm or FakeLLMClient())
+        self.a1 = A1Coordinator(chat_model or FakeToolCallingChatModel([]))
         self.safety = safety or FakeSafetyClassifier()
         self.saver = InMemorySaver()
         self.session_memory = SessionMemory(store=InMemoryStore(), saver=self.saver)
@@ -330,7 +331,7 @@ async def test_admin_question_runs_a3_through_policy_and_dispatcher() -> None:
     harness = _Harness(config_store=config_store)
     a3 = A3AdminAgent(
         config_store=config_store,
-        llm_client=FakeLLMClient(),
+        chat_model=FakeToolCallingChatModel([tool_call("get_config_field", {"field": "dates"})]),
         human_referral="consultá el canal de docentes",
     )
 
@@ -435,7 +436,7 @@ async def test_a3_out_of_scope_clears_active_specialist() -> None:
     )
     a3 = A3AdminAgent(
         config_store=harness.config_store,
-        llm_client=FakeLLMClient(default_response='{"category": "out_of_scope"}'),
+        chat_model=FakeToolCallingChatModel([tool_call("defer_admin", {"reason": "out_of_scope"})]),
         human_referral="consultá el canal de docentes",
     )
 
@@ -484,7 +485,9 @@ async def test_direct_handoff_reroutes_to_correct_specialist_same_turn() -> None
     await harness.seed_session(_active_admin_snapshot())
     admin = HandoffFakeSpecialist()
     tutor = FakeSpecialist("a2")
-    a1 = A1Coordinator(FakeLLMClient(default_response='{"targets": ["a2"]}'))
+    a1 = A1Coordinator(
+        FakeToolCallingChatModel([tool_call("route_to_specialists", {"targets": ["a2"]})])
+    )
 
     result = await harness.run(
         "no entiendo lo de la clase pasada",
@@ -508,7 +511,9 @@ async def test_double_handoff_publishes_safe_reply_without_looping() -> None:
     harness = _Harness()
     await harness.seed_session(_active_admin_snapshot())
     admin = HandoffFakeSpecialist()
-    a1 = A1Coordinator(FakeLLMClient(default_response='{"targets": ["a3"]}'))
+    a1 = A1Coordinator(
+        FakeToolCallingChatModel([tool_call("route_to_specialists", {"targets": ["a3"]})])
+    )
 
     result = await harness.run(
         "no entiendo lo de la clase pasada",
@@ -650,7 +655,7 @@ async def test_concurrent_safety_unavailable_fails_closed_without_publish() -> N
 
 
 async def test_a1_llm_outage_returns_boundary_reply() -> None:
-    harness = _Harness(llm=FakeLLMClient(unavailable=True))
+    harness = _Harness(chat_model=FakeToolCallingChatModel([RuntimeError("model unavailable")]))
 
     result = await harness.run("No entiendo nada de esto")
 

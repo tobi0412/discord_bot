@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime, timedelta
 
 from discord_bot.application.feedback_digest import FeedbackDigestService
@@ -13,27 +12,27 @@ from discord_bot.graph.agents.a5_feedback import (
     HOSTILE_FEEDBACK_BODY,
     A5FeedbackAgent,
 )
+from tests.fakes.chat_model import FakeToolCallingChatModel, tool_call, tool_calls
 from tests.fakes.feedback_store import FakeFeedbackStore
-from tests.fakes.llm_client import FakeLLMClient
 from tests.fakes.safety_classifier import FakeSafetyClassifier
 
 SUBJECT = SubjectId("algebra")
 NOW = datetime(2026, 7, 8, 12, 0, tzinfo=UTC)
 
 
-def classification(axis: str, *, hostile: bool = False) -> str:
-    return json.dumps({"axis": axis, "hostile": hostile})
+def classification(axis: str, *, hostile: bool = False):
+    return tool_call("classify_feedback", {"axis": axis, "hostile": hostile})
 
 
 def _agent(
     *,
     store: FakeFeedbackStore | None = None,
-    llm: FakeLLMClient | None = None,
+    chat_model: FakeToolCallingChatModel | None = None,
     safety: FakeSafetyClassifier | None = None,
 ) -> A5FeedbackAgent:
     return A5FeedbackAgent(
         feedback_store=store or FakeFeedbackStore(),
-        llm_client=llm or FakeLLMClient(default_response=classification("cursada")),
+        chat_model=chat_model or FakeToolCallingChatModel([classification("cursada")]),
         safety_classifier=safety or FakeSafetyClassifier(),
     )
 
@@ -42,7 +41,7 @@ async def test_feedback_is_stored_anonymized_by_axis_with_confirmation() -> None
     store = FakeFeedbackStore()
     agent = _agent(
         store=store,
-        llm=FakeLLMClient(default_response=classification("material")),
+        chat_model=FakeToolCallingChatModel([classification("material")]),
     )
 
     reply = await agent.handle(
@@ -61,36 +60,72 @@ async def test_feedback_is_stored_anonymized_by_axis_with_confirmation() -> None
 
 async def test_non_feedback_message_hands_off() -> None:
     store = FakeFeedbackStore()
+    chat_model = FakeToolCallingChatModel([classification("not_feedback")])
     agent = _agent(
         store=store,
-        llm=FakeLLMClient(default_response=classification("none")),
+        chat_model=chat_model,
     )
 
     reply = await agent.handle(subject_id=SUBJECT, message="¿Cuándo es el parcial?")
 
     assert reply.handoff_required is True
     assert store.entries == []
+    assert chat_model.bindings[0][1] == "classify_feedback"
 
 
-async def test_explicit_feedback_command_defaults_axis_when_unclear() -> None:
+async def test_explicit_non_feedback_abstention_does_not_store() -> None:
     store = FakeFeedbackStore()
     agent = _agent(
         store=store,
-        llm=FakeLLMClient(default_response=classification("none")),
+        chat_model=FakeToolCallingChatModel([classification("not_feedback")]),
     )
 
     reply = await agent.handle(subject_id=SUBJECT, message="/feedback todo muy bien")
 
     assert reply.handoff_required is False
-    assert len(store.entries) == 1
-    assert store.entries[0].axis is FeedbackAxis.CURSADA
+    assert store.entries == []
+
+
+async def test_explicit_malformed_tool_call_never_defaults_or_stores() -> None:
+    store = FakeFeedbackStore()
+    agent = _agent(
+        store=store,
+        chat_model=FakeToolCallingChatModel(
+            [tool_call("classify_feedback", {"axis": "invalid", "hostile": False})]
+        ),
+    )
+
+    reply = await agent.handle(subject_id=SUBJECT, message="/feedback todo muy bien")
+
+    assert reply.body == FEEDBACK_UNAVAILABLE_BODY
+    assert store.entries == []
+
+
+async def test_feedback_rejects_multiple_forced_tool_calls() -> None:
+    store = FakeFeedbackStore()
+    agent = _agent(
+        store=store,
+        chat_model=FakeToolCallingChatModel(
+            [
+                tool_calls(
+                    ("classify_feedback", {"axis": "cursada", "hostile": False}),
+                    ("classify_feedback", {"axis": "material", "hostile": False}),
+                )
+            ]
+        ),
+    )
+
+    reply = await agent.handle(subject_id=SUBJECT, message="/feedback todo muy bien")
+
+    assert reply.body == FEEDBACK_UNAVAILABLE_BODY
+    assert store.entries == []
 
 
 async def test_hostile_feedback_is_flagged_and_gets_boundary_reply() -> None:
     store = FakeFeedbackStore()
     agent = _agent(
         store=store,
-        llm=FakeLLMClient(default_response=classification("cursada", hostile=True)),
+        chat_model=FakeToolCallingChatModel([classification("cursada", hostile=True)]),
     )
 
     reply = await agent.handle(subject_id=SUBJECT, message="/feedback el profesor es un inútil")
@@ -103,7 +138,7 @@ async def test_hostile_feedback_is_flagged_and_gets_boundary_reply() -> None:
 async def test_store_outage_fails_closed_with_retry_reply() -> None:
     agent = _agent(
         store=FakeFeedbackStore(unavailable=True),
-        llm=FakeLLMClient(default_response=classification("cursada")),
+        chat_model=FakeToolCallingChatModel([classification("cursada")]),
     )
 
     reply = await agent.handle(subject_id=SUBJECT, message="/feedback muy buena cursada")

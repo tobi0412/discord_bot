@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
-import json
 import re
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, ConfigDict, Field
 
 from discord_bot.application.kb_indexing import embed_material_chunks
+from discord_bot.domain.config_update_extraction import (
+    ConfigUpdateExtractionCandidate,
+    validate_config_update_candidates,
+)
 from discord_bot.domain.models import (
     ActiveEvaluable,
     AssistanceMode,
@@ -45,28 +53,65 @@ from discord_bot.domain.ports.config_store_writer import (
 from discord_bot.domain.ports.config_update_draft_store import ConfigUpdateDraftStore
 from discord_bot.domain.ports.embedding_client import TextEmbeddingClient
 from discord_bot.domain.ports.kb_store import KbMaterialWritten, KbStore
-from discord_bot.domain.ports.llm_client import (
-    LLMClient,
-    LlmCompletionRequest,
-    LlmCompletionUnavailable,
-)
 from discord_bot.domain.ports.vector_store import VectorStore
+from discord_bot.graph.tool_calling import invoke_tool_model, validated_tool_arguments
 
 DRAFT_TTL = timedelta(hours=24)
 
 _AUTHORIZED_ROLES = frozenset({ParticipantRole.TEACHER, ParticipantRole.ASSISTANT})
 
 _EXTRACTION_SYSTEM = (
-    "Extract official course configuration updates from the teacher text. "
-    'Reply with JSON only: {"fields": [{"field": ..., "value": ..., '
-    '"source_fragment": ...}]}. '
-    "field is one of dates, rules, modality, active_evaluables. "
+    "Extract official course configuration updates from the teacher text by calling "
+    "propose_config_fields. field is one of dates, rules, modality, active_evaluables. "
     "For dates, rules, and modality, value is normalized Spanish text. "
     "For active_evaluables, value is the complete list of "
     '{"label": ..., "assistance_mode_floor": "normal|guided_only|refuse_solution"}. '
     "source_fragment must be an exact verbatim substring of the input that supports "
     "the value. Only include fields explicitly present in the text."
 )
+
+
+class DatesProposal(BaseModel):
+    field: Literal[ConfigStoreField.DATES]
+    value: str = Field(min_length=1)
+    source_fragment: str = Field(min_length=1)
+
+
+class RulesProposal(BaseModel):
+    field: Literal[ConfigStoreField.RULES]
+    value: str = Field(min_length=1)
+    source_fragment: str = Field(min_length=1)
+
+
+class ModalityProposal(BaseModel):
+    field: Literal[ConfigStoreField.MODALITY]
+    value: str = Field(min_length=1)
+    source_fragment: str = Field(min_length=1)
+
+
+class ActiveEvaluableProposal(BaseModel):
+    label: str = Field(min_length=1)
+    assistance_mode_floor: AssistanceMode
+
+
+class ActiveEvaluablesProposal(BaseModel):
+    field: Literal[ConfigStoreField.ACTIVE_EVALUABLES]
+    value: list[ActiveEvaluableProposal]
+    source_fragment: str = Field(min_length=1)
+
+
+ConfigFieldProposal = Annotated[
+    DatesProposal | RulesProposal | ModalityProposal | ActiveEvaluablesProposal,
+    Field(discriminator="field"),
+]
+
+
+class ProposeConfigFields(BaseModel):
+    """Propose typed fields; an empty list is explicit abstention."""
+
+    model_config = ConfigDict(title="propose_config_fields")
+
+    fields: list[ConfigFieldProposal]
 
 
 def _default_draft_id() -> ConfigUpdateDraftId:
@@ -82,7 +127,7 @@ class A6KnowledgeCurator:
         config_store: ConfigStore,
         config_store_writer: ConfigStoreWriter,
         draft_store: ConfigUpdateDraftStore,
-        llm_client: LLMClient,
+        chat_model: BaseChatModel,
         kb_store: KbStore | None = None,
         vector_store: VectorStore | None = None,
         embedding_client: TextEmbeddingClient | None = None,
@@ -92,7 +137,7 @@ class A6KnowledgeCurator:
         self._config_store = config_store
         self._config_store_writer = config_store_writer
         self._draft_store = draft_store
-        self._llm_client = llm_client
+        self._chat_model = chat_model
         self._kb_store = kb_store
         self._vector_store = vector_store
         self._embedding_client = embedding_client
@@ -160,23 +205,38 @@ class A6KnowledgeCurator:
         if rejection is not None:
             return rejection
 
-        completion = await self._llm_client.complete(
-            LlmCompletionRequest(
-                prompt=request.text,
-                system=_EXTRACTION_SYSTEM,
-                logical_caller="a6.config_update_extraction",
-            )
+        response = await invoke_tool_model(
+            model=self._chat_model,
+            tools=(ProposeConfigFields,),
+            tool_choice="propose_config_fields",
+            messages=(
+                SystemMessage(content=_EXTRACTION_SYSTEM),
+                HumanMessage(content=request.text),
+            ),
         )
-        if isinstance(completion, LlmCompletionUnavailable):
+        if response is None:
             return TeacherIngestUnavailable(body=_UNAVAILABLE_BODY)
 
-        candidates = _parse_extraction(content=completion.content, text=request.text)
+        extraction = validated_tool_arguments(
+            response,
+            tool_name="propose_config_fields",
+            schema=ProposeConfigFields,
+        )
+        if extraction is None:
+            return ConfigUpdateNoConfirmableFields(body=_NO_FIELDS_BODY)
+        candidates = validate_config_update_candidates(
+            candidates=tuple(_domain_candidate(item) for item in extraction.fields),
+            source_text=request.text,
+        )
         if not candidates:
             return ConfigUpdateNoConfirmableFields(body=_NO_FIELDS_BODY)
 
         proposals: list[ConfigUpdateFieldProposal] = []
         draft_fields: list[ConfigUpdateDraftField] = []
-        for field, value, fragment in candidates:
+        for candidate in candidates:
+            field = candidate.field
+            value = candidate.value
+            fragment = candidate.source_fragment
             current = await self._config_store.get_field(subject_id=request.subject_id, field=field)
             current_value: ConfigStoreFieldValue | None = None
             observed_version: SourceVersion | None = None
@@ -303,71 +363,22 @@ def _authorize(*, role: ParticipantRole, surface: DiscordSurface) -> TeacherInge
     return None
 
 
-_ExtractionCandidate = tuple[ConfigStoreField, ConfigStoreFieldValue, str]
-
-
-def _parse_extraction(*, content: str, text: str) -> tuple[_ExtractionCandidate, ...]:
-    try:
-        payload = json.loads(content)
-    except json.JSONDecodeError:
-        return ()
-    raw_fields = payload.get("fields") if isinstance(payload, dict) else None
-    if not isinstance(raw_fields, list):
-        return ()
-
-    candidates: list[_ExtractionCandidate] = []
-    seen: set[ConfigStoreField] = set()
-    for item in raw_fields:
-        candidate = _parse_extraction_item(item=item, text=text)
-        if candidate is None or candidate[0] in seen:
-            continue
-        seen.add(candidate[0])
-        candidates.append(candidate)
-    return tuple(candidates)
-
-
-def _parse_extraction_item(*, item: object, text: str) -> _ExtractionCandidate | None:
-    if not isinstance(item, dict):
-        return None
-    raw_field = item.get("field")
-    fragment = item.get("source_fragment")
-    if not isinstance(raw_field, str) or not isinstance(fragment, str):
-        return None
-    if not fragment or fragment not in text:
-        return None
-    try:
-        field = ConfigStoreField(raw_field)
-    except ValueError:
-        return None
-    value = _parse_field_value(field=field, raw_value=item.get("value"))
-    if value is None:
-        return None
-    return (field, value, fragment)
-
-
-def _parse_field_value(
-    *, field: ConfigStoreField, raw_value: object
-) -> ConfigStoreFieldValue | None:
-    if field is ConfigStoreField.ACTIVE_EVALUABLES:
-        if not isinstance(raw_value, list):
-            return None
-        evaluables: list[ActiveEvaluable] = []
-        for entry in raw_value:
-            if not isinstance(entry, dict):
-                return None
-            label = entry.get("label")
-            raw_floor = entry.get("assistance_mode_floor")
-            if not isinstance(label, str) or not label or not isinstance(raw_floor, str):
-                return None
-            try:
-                floor = AssistanceMode(raw_floor)
-            except ValueError:
-                return None
-            evaluables.append(ActiveEvaluable(label=label, assistance_mode_floor=floor))
-        return tuple(evaluables)
-    if not isinstance(raw_value, str) or not raw_value:
-        return None
-    return raw_value
+def _domain_candidate(proposal: ConfigFieldProposal) -> ConfigUpdateExtractionCandidate:
+    if isinstance(proposal, ActiveEvaluablesProposal):
+        value: ConfigStoreFieldValue = tuple(
+            ActiveEvaluable(
+                label=evaluable.label,
+                assistance_mode_floor=evaluable.assistance_mode_floor,
+            )
+            for evaluable in proposal.value
+        )
+    else:
+        value = proposal.value
+    return ConfigUpdateExtractionCandidate(
+        field=proposal.field,
+        value=value,
+        source_fragment=proposal.source_fragment,
+    )
 
 
 _UNAVAILABLE_BODY = (

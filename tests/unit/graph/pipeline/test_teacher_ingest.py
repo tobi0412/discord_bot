@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from langchain_core.messages import AIMessage
 
 from discord_bot.domain.models import (
     ActiveEvaluable,
@@ -30,10 +30,10 @@ from discord_bot.domain.models import (
 )
 from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.graph.pipeline.teacher_ingest import teacher_ingest
+from tests.fakes.chat_model import FakeToolCallingChatModel, tool_call, tool_calls
 from tests.fakes.config_store import FakeConfigStore
 from tests.fakes.config_store_writer import FakeConfigStoreWriter
 from tests.fakes.config_update_draft_store import FakeConfigUpdateDraftStore
-from tests.fakes.llm_client import FakeLLMClient
 
 SUBJECT = SubjectId("algebra")
 TEACHER = UserId("teacher-1")
@@ -41,21 +41,24 @@ NOW = datetime(2026, 7, 8, 12, 0, tzinfo=UTC)
 
 UPDATE_TEXT = "El primer parcial pasa al 20/08. TP1 sigue activo con ayuda guiada."
 
-EXTRACTION_JSON = json.dumps(
-    {
-        "fields": [
-            {
-                "field": "dates",
-                "value": "Primer parcial: 2026-08-20.",
-                "source_fragment": "El primer parcial pasa al 20/08",
-            },
-            {
-                "field": "active_evaluables",
-                "value": [{"label": "TP1", "assistance_mode_floor": "guided_only"}],
-                "source_fragment": "TP1 sigue activo con ayuda guiada",
-            },
-        ]
-    }
+EXTRACTION_ARGS = {
+    "fields": [
+        {
+            "field": "dates",
+            "value": "Primer parcial: 2026-08-20.",
+            "source_fragment": "El primer parcial pasa al 20/08",
+        },
+        {
+            "field": "active_evaluables",
+            "value": [{"label": "TP1", "assistance_mode_floor": "guided_only"}],
+            "source_fragment": "TP1 sigue activo con ayuda guiada",
+        },
+    ]
+}
+
+EXTRACTION_TOOL_CALL = tool_call(
+    "propose_config_fields",
+    EXTRACTION_ARGS,
 )
 
 
@@ -64,7 +67,7 @@ def build_curator(
     config_store: FakeConfigStore | None = None,
     writer: FakeConfigStoreWriter | None = None,
     draft_store: FakeConfigUpdateDraftStore | None = None,
-    llm_client: FakeLLMClient | None = None,
+    chat_model: FakeToolCallingChatModel | None = None,
     now: datetime = NOW,
 ) -> tuple[A6KnowledgeCurator, FakeConfigStore, FakeConfigStoreWriter, FakeConfigUpdateDraftStore]:
     store = config_store or FakeConfigStore()
@@ -74,7 +77,7 @@ def build_curator(
         config_store=store,
         config_store_writer=resolved_writer,
         draft_store=drafts,
-        llm_client=llm_client or FakeLLMClient(responses={UPDATE_TEXT: EXTRACTION_JSON}),
+        chat_model=chat_model or FakeToolCallingChatModel([EXTRACTION_TOOL_CALL]),
         now=lambda: now,
         draft_id_factory=lambda: ConfigUpdateDraftId("draft-1"),
     )
@@ -148,7 +151,11 @@ async def test_teacher_update_creates_pending_draft_with_source_fragments() -> N
         value="Primer parcial: 2026-08-10.",
         source_version=SourceVersion("old-1"),
     )
-    curator, _, _, drafts = build_curator(config_store=config_store)
+    chat_model = FakeToolCallingChatModel([EXTRACTION_TOOL_CALL])
+    curator, _, _, drafts = build_curator(
+        config_store=config_store,
+        chat_model=chat_model,
+    )
 
     result = await teacher_ingest(request=update_request(), a6=curator)
 
@@ -167,11 +174,15 @@ async def test_teacher_update_creates_pending_draft_with_source_fragments() -> N
     assert by_field[ConfigStoreField.DATES].current_value == "Primer parcial: 2026-08-10."
     assert by_field[ConfigStoreField.ACTIVE_EVALUABLES].current_value is None
     assert "draft-1" in result.body
+    assert chat_model.bindings[0][1] == "propose_config_fields"
+    schema = chat_model.bindings[0][0][0].model_json_schema()
+    assert set(schema["properties"]) == {"fields"}
 
 
 @pytest.mark.asyncio
 async def test_fragment_missing_from_text_drops_field_and_avoids_draft() -> None:
-    bad_extraction = json.dumps(
+    bad_extraction = tool_call(
+        "propose_config_fields",
         {
             "fields": [
                 {
@@ -180,11 +191,9 @@ async def test_fragment_missing_from_text_drops_field_and_avoids_draft() -> None
                     "source_fragment": "texto que no aparece en el mensaje",
                 }
             ]
-        }
+        },
     )
-    curator, _, _, drafts = build_curator(
-        llm_client=FakeLLMClient(responses={UPDATE_TEXT: bad_extraction})
-    )
+    curator, _, _, drafts = build_curator(chat_model=FakeToolCallingChatModel([bad_extraction]))
 
     result = await teacher_ingest(request=update_request(), a6=curator)
 
@@ -194,7 +203,67 @@ async def test_fragment_missing_from_text_drops_field_and_avoids_draft() -> None
 
 @pytest.mark.asyncio
 async def test_unparseable_extraction_produces_no_confirmable_fields() -> None:
-    curator, _, _, drafts = build_curator(llm_client=FakeLLMClient(default_response="no soy json"))
+    curator, _, _, drafts = build_curator(
+        chat_model=FakeToolCallingChatModel([AIMessage(content="no tool call")])
+    )
+
+    result = await teacher_ingest(request=update_request(), a6=curator)
+
+    assert isinstance(result, ConfigUpdateNoConfirmableFields)
+    assert drafts.draft_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_empty_proposal_list_is_explicit_abstention() -> None:
+    curator, _, _, drafts = build_curator(
+        chat_model=FakeToolCallingChatModel([tool_call("propose_config_fields", {"fields": []})])
+    )
+
+    result = await teacher_ingest(request=update_request(), a6=curator)
+
+    assert isinstance(result, ConfigUpdateNoConfirmableFields)
+    assert drafts.draft_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_multiple_forced_proposal_calls_are_rejected() -> None:
+    curator, _, _, drafts = build_curator(
+        chat_model=FakeToolCallingChatModel(
+            [
+                tool_calls(
+                    ("propose_config_fields", EXTRACTION_ARGS),
+                    ("propose_config_fields", {"fields": []}),
+                )
+            ]
+        )
+    )
+
+    result = await teacher_ingest(request=update_request(), a6=curator)
+
+    assert isinstance(result, ConfigUpdateNoConfirmableFields)
+    assert drafts.draft_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_field_discriminated_schema_rejects_wrong_value_shape() -> None:
+    curator, _, _, drafts = build_curator(
+        chat_model=FakeToolCallingChatModel(
+            [
+                tool_call(
+                    "propose_config_fields",
+                    {
+                        "fields": [
+                            {
+                                "field": "active_evaluables",
+                                "value": "TP1",
+                                "source_fragment": "TP1 sigue activo",
+                            }
+                        ]
+                    },
+                )
+            ]
+        )
+    )
 
     result = await teacher_ingest(request=update_request(), a6=curator)
 
@@ -204,7 +273,9 @@ async def test_unparseable_extraction_produces_no_confirmable_fields() -> None:
 
 @pytest.mark.asyncio
 async def test_llm_unavailable_fails_closed_without_draft() -> None:
-    curator, _, _, drafts = build_curator(llm_client=FakeLLMClient(unavailable=True))
+    curator, _, _, drafts = build_curator(
+        chat_model=FakeToolCallingChatModel([RuntimeError("model unavailable")])
+    )
 
     result = await teacher_ingest(request=update_request(), a6=curator)
 
@@ -312,7 +383,7 @@ async def test_expired_draft_cannot_be_confirmed() -> None:
         config_store=config_store,
         config_store_writer=writer,
         draft_store=drafts,
-        llm_client=FakeLLMClient(unavailable=True),
+        chat_model=FakeToolCallingChatModel([RuntimeError("model unavailable")]),
         now=lambda: NOW + timedelta(hours=25),
         draft_id_factory=lambda: ConfigUpdateDraftId("unused"),
     )

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from discord_bot.domain.models import FeedbackAxis, FeedbackEntry, SubjectId
+from discord_bot.domain.models import FEEDBACK_STORAGE_AXES, FeedbackEntry, SubjectId
 from discord_bot.domain.ports.feedback_store import FeedbackStore
 
 DEFAULT_DIGEST_WINDOW = timedelta(days=7)
@@ -51,7 +51,7 @@ def _digest_body(
     ]
     if not visible:
         lines.append(EMPTY_DIGEST_LINE)
-    for axis in FeedbackAxis:
+    for axis in FEEDBACK_STORAGE_AXES:
         axis_entries = [entry for entry in visible if entry.axis is axis]
         lines.append(f"\n{axis.value} (N={len(axis_entries)})")
         for entry in axis_entries[-MAX_QUOTES_PER_AXIS:]:

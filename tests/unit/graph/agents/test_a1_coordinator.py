@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
-from discord_bot.domain.models import GuildId, SubjectDisplayName, SubjectId
-from discord_bot.graph.agents.a1_coordinator import A1Coordinator
-from tests.fakes.llm_client import FakeLLMClient
+from discord_bot.domain.models import (
+    ActiveSpecialist,
+    GuildId,
+    SubjectDisplayName,
+    SubjectId,
+)
+from discord_bot.graph.agents.a1_coordinator import (
+    A1BoundaryReply,
+    A1Coordinator,
+    A1Decomposition,
+)
+from tests.fakes.chat_model import FakeToolCallingChatModel, tool_call, tool_calls
 from tests.fakes.subject_registry import make_subject_registration
 
 
@@ -19,7 +28,7 @@ async def test_a1_interprets_subject_choice_from_display_name_text() -> None:
         guild_id=GuildId("guild-structures"),
         display_name=SubjectDisplayName("Estructuras de Datos"),
     )
-    a1 = A1Coordinator(FakeLLMClient())
+    a1 = A1Coordinator(FakeToolCallingChatModel([]))
 
     choice = await a1.interpret_subject_choice(
         message="la de estructuras",
@@ -40,7 +49,7 @@ async def test_a1_interprets_subject_choice_from_number() -> None:
         guild_id=GuildId("guild-structures"),
         display_name=SubjectDisplayName("Estructuras de Datos"),
     )
-    a1 = A1Coordinator(FakeLLMClient())
+    a1 = A1Coordinator(FakeToolCallingChatModel([]))
 
     choice = await a1.interpret_subject_choice(message="2", candidates=(algebra, structures))
 
@@ -58,7 +67,7 @@ async def test_a1_interprets_subject_choice_from_ordinal_phrase() -> None:
         guild_id=GuildId("guild-structures"),
         display_name=SubjectDisplayName("Estructuras de Datos"),
     )
-    a1 = A1Coordinator(FakeLLMClient())
+    a1 = A1Coordinator(FakeToolCallingChatModel([]))
 
     choice = await a1.interpret_subject_choice(
         message="la primera",
@@ -74,7 +83,9 @@ async def test_a1_rejects_llm_choice_outside_candidate_list() -> None:
         guild_id=GuildId("guild-algebra"),
         display_name=SubjectDisplayName("Algebra"),
     )
-    a1 = A1Coordinator(FakeLLMClient(default_response='{"subject_id": "physics"}'))
+    a1 = A1Coordinator(
+        FakeToolCallingChatModel([tool_call("choose_subject", {"subject_id": "physics"})])
+    )
 
     choice = await a1.interpret_subject_choice(
         message="la de física",
@@ -82,3 +93,129 @@ async def test_a1_rejects_llm_choice_outside_candidate_list() -> None:
     )
 
     assert choice is None
+
+
+async def test_a1_routes_with_forced_specialist_tool_without_rewriting_message() -> None:
+    message = "Necesito orientación con algo de la materia"
+    chat_model = FakeToolCallingChatModel(
+        [
+            tool_call(
+                "route_to_specialists",
+                {"targets": ["a3", "a2"]},
+            )
+        ]
+    )
+    a1 = A1Coordinator(chat_model)
+
+    result = await a1.route(message=message)
+
+    assert isinstance(result, A1Decomposition)
+    assert chat_model.bindings[0][1] == "route_to_specialists"
+    assert result.proposed_active_specialist is ActiveSpecialist.TUTOR
+    assert [(task.target, task.message) for task in result.sub_tasks] == [
+        (ActiveSpecialist.TUTOR, message),
+        (ActiveSpecialist.ADMIN, message),
+    ]
+
+
+async def test_a1_empty_targets_is_explicit_boundary_abstention() -> None:
+    a1 = A1Coordinator(
+        FakeToolCallingChatModel([tool_call("route_to_specialists", {"targets": []})])
+    )
+
+    result = await a1.route(message="No sé cómo expresar lo que necesito")
+
+    assert isinstance(result, A1BoundaryReply)
+
+
+async def test_a1_rejects_multiple_forced_route_calls() -> None:
+    a1 = A1Coordinator(
+        FakeToolCallingChatModel(
+            [
+                tool_calls(
+                    ("route_to_specialists", {"targets": ["a2"]}),
+                    ("route_to_specialists", {"targets": ["a3"]}),
+                )
+            ]
+        )
+    )
+
+    result = await a1.route(message="Necesito orientación")
+
+    assert isinstance(result, A1BoundaryReply)
+
+
+async def test_a1_accepts_llm_subject_choice_from_runtime_candidates() -> None:
+    algebra = make_subject_registration(
+        subject_id=SubjectId("algebra"),
+        guild_id=GuildId("guild-algebra"),
+        display_name=SubjectDisplayName("Algebra"),
+    )
+    structures = make_subject_registration(
+        subject_id=SubjectId("structures"),
+        guild_id=GuildId("guild-structures"),
+        display_name=SubjectDisplayName("Estructuras de Datos"),
+    )
+    chat_model = FakeToolCallingChatModel(
+        [tool_call("choose_subject", {"subject_id": "structures"})]
+    )
+    a1 = A1Coordinator(chat_model)
+
+    choice = await a1.interpret_subject_choice(
+        message="la que tiene listas y árboles",
+        candidates=(algebra, structures),
+    )
+
+    assert choice == structures.subject_id
+    schema = chat_model.bindings[0][0][0].model_json_schema()
+    assert schema["properties"]["subject_id"]["anyOf"][0]["enum"] == [
+        "algebra",
+        "structures",
+    ]
+    assert schema["properties"]["subject_id"]["anyOf"][1] == {"type": "null"}
+
+
+async def test_a1_none_subject_choice_is_explicit_abstention() -> None:
+    algebra = make_subject_registration(
+        subject_id=SubjectId("algebra"),
+        guild_id=GuildId("guild-algebra"),
+        display_name=SubjectDisplayName("Algebra"),
+    )
+    a1 = A1Coordinator(
+        FakeToolCallingChatModel([tool_call("choose_subject", {"subject_id": None})])
+    )
+
+    choice = await a1.interpret_subject_choice(
+        message="ninguna de esas",
+        candidates=(algebra,),
+    )
+
+    assert choice is None
+
+
+async def test_a1_candidate_named_none_is_selectable_and_distinct_from_abstention() -> None:
+    none_subject = make_subject_registration(
+        subject_id=SubjectId("none"),
+        guild_id=GuildId("guild-none"),
+        display_name=SubjectDisplayName("Teoría de Tipos"),
+    )
+    selection_model = FakeToolCallingChatModel(
+        [tool_call("choose_subject", {"subject_id": "none"})]
+    )
+    abstention_model = FakeToolCallingChatModel([tool_call("choose_subject", {"subject_id": None})])
+    selected = A1Coordinator(selection_model)
+    abstained = A1Coordinator(abstention_model)
+
+    selection = await selected.interpret_subject_choice(
+        message="esa opción",
+        candidates=(none_subject,),
+    )
+    abstention = await abstained.interpret_subject_choice(
+        message="ninguna de las candidatas",
+        candidates=(none_subject,),
+    )
+
+    assert selection == SubjectId("none")
+    assert abstention is None
+    assert len(selection_model.bindings) == 1
+    assert len(abstention_model.bindings) == 1

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from langgraph.checkpoint.memory import InMemorySaver
+
 from discord_bot.domain.models import (
     ActiveEvaluable,
     AssistanceMode,
@@ -9,21 +11,40 @@ from discord_bot.domain.models import (
     SourceVersion,
     SubjectId,
 )
-from discord_bot.graph.agents.a3_admin import A3AdminAgent
+from discord_bot.graph.agents.a3_admin import A3AdminAgent, build_a3_graph
+from tests.fakes.chat_model import FakeToolCallingChatModel, tool_call, tool_calls
 from tests.fakes.config_store import FakeConfigStore
-from tests.fakes.llm_client import FakeLLMClient
 
 SUBJECT = SubjectId("algebra")
 SOURCE_VERSION = SourceVersion("v1")
 HUMAN_REFERRAL = "consultá el canal de docentes"
 
 
-def _agent(config_store: FakeConfigStore, llm: FakeLLMClient | None = None) -> A3AdminAgent:
+def _agent(
+    config_store: FakeConfigStore,
+    chat_model: FakeToolCallingChatModel | None = None,
+) -> A3AdminAgent:
     return A3AdminAgent(
         config_store=config_store,
-        llm_client=llm or FakeLLMClient(),
+        chat_model=chat_model
+        or FakeToolCallingChatModel([tool_call("get_config_field", {"field": "dates"})]),
         human_referral=HUMAN_REFERRAL,
     )
+
+
+def test_a3_subgraph_has_explicit_model_tool_collect_loop() -> None:
+    graph = build_a3_graph(InMemorySaver()).get_graph()
+
+    assert {"model", "tools", "collect", "render"} <= set(graph.nodes)
+    edges = {(edge.source, edge.target) for edge in graph.edges}
+    assert {
+        ("__start__", "model"),
+        ("model", "tools"),
+        ("tools", "collect"),
+        ("collect", "model"),
+        ("collect", "render"),
+        ("render", "__end__"),
+    } <= edges
 
 
 async def test_a3_answers_found_admin_field_with_final_citation() -> None:
@@ -69,7 +90,10 @@ async def test_a3_maps_general_rule_questions_deterministically() -> None:
         source_version=SOURCE_VERSION,
     )
 
-    reply = await _agent(config_store).handle(
+    reply = await _agent(
+        config_store,
+        FakeToolCallingChatModel([tool_call("get_config_field", {"field": "rules"})]),
+    ).handle(
         subject_id=SUBJECT,
         message="¿Cuál es la regla de aprobación?",
     )
@@ -107,7 +131,7 @@ async def test_a3_personal_admin_case_is_referral_only() -> None:
 async def test_a3_pedagogical_justification_question_hands_off() -> None:
     reply = await _agent(
         FakeConfigStore(),
-        FakeLLMClient(default_response='{"category": "out_of_scope"}'),
+        FakeToolCallingChatModel([tool_call("defer_admin", {"reason": "out_of_scope"})]),
     ).handle(
         subject_id=SUBJECT,
         message="¿Cómo justifico este paso de la derivada?",
@@ -118,9 +142,11 @@ async def test_a3_pedagogical_justification_question_hands_off() -> None:
 
 
 async def test_a3_uses_llm_fallback_for_personal_admin_case() -> None:
-    llm = FakeLLMClient(default_response='{"category": "personal_admin_case"}')
+    chat_model = FakeToolCallingChatModel(
+        [tool_call("defer_admin", {"reason": "personal_admin_case"})]
+    )
 
-    reply = await _agent(FakeConfigStore(), llm).handle(
+    reply = await _agent(FakeConfigStore(), chat_model).handle(
         subject_id=SUBJECT,
         message="Mi situación es rara, ¿puedo rendir igual?",
     )
@@ -140,9 +166,9 @@ async def test_a3_uses_llm_fallback_for_structured_classification_only() -> None
         value="La cursada es presencial con campus virtual de apoyo.",
         source_version=SOURCE_VERSION,
     )
-    llm = FakeLLMClient(default_response='{"category": "modality"}')
+    chat_model = FakeToolCallingChatModel([tool_call("get_config_field", {"field": "modality"})])
 
-    reply = await _agent(config_store, llm).handle(
+    reply = await _agent(config_store, chat_model).handle(
         subject_id=SUBJECT,
         message="¿Cómo se cursa esta materia?",
     )
@@ -169,7 +195,10 @@ async def test_a3_formats_active_evaluables_as_published_information() -> None:
         source_version=SOURCE_VERSION,
     )
 
-    reply = await _agent(config_store).handle(
+    reply = await _agent(
+        config_store,
+        FakeToolCallingChatModel([tool_call("get_config_field", {"field": "active_evaluables"})]),
+    ).handle(
         subject_id=SUBJECT,
         message="¿Hay TP activo?",
     )
@@ -183,9 +212,9 @@ async def test_a3_formats_active_evaluables_as_published_information() -> None:
 
 
 async def test_a3_unknown_admin_request_returns_unavailable_with_human_referral() -> None:
-    llm = FakeLLMClient(default_response='{"category": "unknown"}')
+    chat_model = FakeToolCallingChatModel([tool_call("defer_admin", {"reason": "unknown"})])
 
-    reply = await _agent(FakeConfigStore(), llm).handle(
+    reply = await _agent(FakeConfigStore(), chat_model).handle(
         subject_id=SUBJECT,
         message="Necesito información administrativa de la cursada",
     )
@@ -197,12 +226,105 @@ async def test_a3_unknown_admin_request_returns_unavailable_with_human_referral(
 
 
 async def test_a3_out_of_scope_returns_empty_handoff() -> None:
-    llm = FakeLLMClient(default_response='{"category": "out_of_scope"}')
+    chat_model = FakeToolCallingChatModel([tool_call("defer_admin", {"reason": "out_of_scope"})])
 
-    reply = await _agent(FakeConfigStore(), llm).handle(
+    reply = await _agent(FakeConfigStore(), chat_model).handle(
         subject_id=SUBJECT,
         message="¿Me explicás derivadas?",
     )
 
     assert reply.handoff_required is True
     assert reply.body == ""
+
+
+async def test_a3_answers_multiple_fields_with_deterministic_provenance() -> None:
+    config_store = FakeConfigStore()
+    config_store.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.DATES,
+        value="El parcial es el 15/08.",
+        source_version=SourceVersion("dates-v2"),
+    )
+    config_store.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.MODALITY,
+        value="La cursada es presencial.",
+        source_version=SourceVersion("modality-v4"),
+    )
+    chat_model = FakeToolCallingChatModel(
+        [
+            tool_calls(
+                ("get_config_field", {"field": "dates"}),
+                ("get_config_field", {"field": "modality"}),
+            ),
+        ]
+    )
+
+    reply = await _agent(config_store, chat_model).handle(
+        subject_id=SUBJECT,
+        message="¿Cuándo es el parcial y cuál es la modalidad?",
+    )
+
+    assert reply.handoff_required is False
+    assert reply.body == (
+        "Información publicada para la cursada:\n"
+        "El parcial es el 15/08.\n"
+        "Fuente: Config Store / dates / versión dates-v2\n\n"
+        "La cursada es presencial.\n"
+        "Fuente: Config Store / modality / versión modality-v4"
+    )
+    assert [tool_choice for _, tool_choice in chat_model.bindings] == [
+        "required",
+        "auto",
+    ]
+
+
+async def test_a3_read_loop_never_executes_more_than_four_field_calls() -> None:
+    config_store = FakeConfigStore()
+    chat_model = FakeToolCallingChatModel(
+        [
+            tool_calls(
+                ("get_config_field", {"field": "dates"}),
+                ("get_config_field", {"field": "rules"}),
+                ("get_config_field", {"field": "modality"}),
+                ("get_config_field", {"field": "active_evaluables"}),
+                ("get_config_field", {"field": "dates"}),
+            )
+        ]
+    )
+
+    await _agent(config_store, chat_model).handle(
+        subject_id=SUBJECT,
+        message="Dame toda la información administrativa",
+    )
+
+    assert config_store.requests == [
+        (SUBJECT, ConfigStoreField.DATES),
+        (SUBJECT, ConfigStoreField.RULES),
+        (SUBJECT, ConfigStoreField.MODALITY),
+        (SUBJECT, ConfigStoreField.ACTIVE_EVALUABLES),
+    ]
+
+
+async def test_a3_deduplicates_fields_already_read_and_repeated_in_one_batch() -> None:
+    config_store = FakeConfigStore()
+    chat_model = FakeToolCallingChatModel(
+        [
+            tool_call("get_config_field", {"field": "dates"}),
+            tool_calls(
+                ("get_config_field", {"field": "dates"}),
+                ("get_config_field", {"field": "modality"}),
+                ("get_config_field", {"field": "modality"}),
+            ),
+        ]
+    )
+
+    await _agent(config_store, chat_model).handle(
+        subject_id=SUBJECT,
+        message="¿Cuándo es el parcial y cuál es la modalidad?",
+    )
+
+    assert config_store.requests == [
+        (SUBJECT, ConfigStoreField.DATES),
+        (SUBJECT, ConfigStoreField.MODALITY),
+    ]

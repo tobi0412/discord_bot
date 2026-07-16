@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, time
 
+from tests.fakes.chat_model import FakeToolCallingChatModel
 from tests.fakes.crisis_escalation import FakeCrisisEscalation
 from tests.fakes.discord_membership import FakeDiscordMembershipReader
 from tests.fakes.dm_disambiguation_store import FakeDmDisambiguationStore
 from tests.fakes.dm_subject_binding import FakeDmSubjectBinding
-from tests.fakes.llm_client import FakeLLMClient
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 from tests.fakes.subject_registry import make_subject_registration
 
@@ -405,7 +405,7 @@ def _dm_gateway(
         dm_disambiguation_store=pending_store,
         dm_binding=dm_binding,
         outbound_dispatcher=dispatcher,
-        subject_choice_interpreter=A1Coordinator(FakeLLMClient()),
+        subject_choice_interpreter=A1Coordinator(FakeToolCallingChatModel([])),
         now=lambda: datetime(2026, 7, 3, 12, 0, tzinfo=UTC),
     )
     return gateway, dispatcher, pending_store, dm_binding

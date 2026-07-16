@@ -1,8 +1,10 @@
 """Domain entities, value objects, and ports (interfaces)."""
 
 from discord_bot.domain.models import (
+    FEEDBACK_STORAGE_AXES,
     ActiveEvaluable,
     ActiveSpecialist,
+    AdminDeferReason,
     AgentResult,
     AssistanceMode,
     ChannelMetadata,
@@ -107,6 +109,7 @@ from discord_bot.domain.models import (
 __all__ = [
     "ActiveEvaluable",
     "ActiveSpecialist",
+    "AdminDeferReason",
     "AgentResult",
     "AssistanceMode",
     "ChannelMetadata",
@@ -162,6 +165,7 @@ __all__ = [
     "DiscordChannelId",
     "DiscordRoleId",
     "DiscordSurface",
+    "FEEDBACK_STORAGE_AXES",
     "FeedbackAxis",
     "FeedbackEntry",
     "FeedbackEntryId",

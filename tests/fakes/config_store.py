@@ -21,6 +21,7 @@ class FakeConfigStore:
             tuple[SubjectId, ConfigStoreField],
             tuple[ConfigStoreFieldValue, SourceVersion],
         ] = {}
+        self.requests: list[tuple[SubjectId, ConfigStoreField]] = []
 
     def seed_field(
         self,
@@ -39,6 +40,7 @@ class FakeConfigStore:
         subject_id: SubjectId,
         field: ConfigStoreField,
     ) -> ConfigStoreFieldResult:
+        self.requests.append((subject_id, field))
         key = (subject_id, field)
         if key not in self._fields:
             return ConfigStoreFieldUnavailable()

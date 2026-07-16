@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
+from typing import Literal, cast
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, ConfigDict, create_model
 
 from discord_bot.domain.models import (
     ActiveSpecialist,
@@ -13,11 +17,7 @@ from discord_bot.domain.models import (
     SubjectId,
     SubjectRegistration,
 )
-from discord_bot.domain.ports.llm_client import (
-    LLMClient,
-    LlmCompletionRequest,
-    LlmCompletionUnavailable,
-)
+from discord_bot.graph.tool_calling import invoke_tool_model, validated_tool_arguments
 
 _BOUNDARY_REPLY = SpecialistReply(
     body=("No pude entender bien tu mensaje. Probá reformularlo o consultá a tu docente."),
@@ -55,21 +55,16 @@ _DOMINANCE_ORDER: tuple[ActiveSpecialist, ...] = (
     ActiveSpecialist.FEEDBACK,
 )
 
-_TARGET_ALIASES: dict[str, ActiveSpecialist] = {
-    "a2": ActiveSpecialist.TUTOR,
-    "a3": ActiveSpecialist.ADMIN,
-    "a5": ActiveSpecialist.FEEDBACK,
-}
-
 _A1_LLM_SYSTEM = (
-    "Classify the student message into specialist targets. "
-    'Reply with JSON only: {"targets": ["a2"]} using a2 (tutor), a3 (admin), a5 (feedback).'
+    "Classify the student message with route_to_specialists. "
+    "Use a2 (tutor), a3 (admin), a5 (feedback). Choose every applicable target. "
+    "Use an empty targets list when the request is unsupported or too ambiguous."
 )
 
 _A1_SUBJECT_CHOICE_SYSTEM = (
     "Interpret the student's reply to a subject disambiguation prompt. "
-    "Choose only one subject_id from the provided candidates. "
-    'Reply with JSON only: {"subject_id": "candidate-id"} or {"subject_id": null}.'
+    "Call choose_subject with exactly one candidate subject_id, or null when "
+    "the reply does not identify one candidate."
 )
 
 _ORDINALS: dict[str, int] = {
@@ -109,11 +104,25 @@ class A1BoundaryReply:
 A1Result = A1Decomposition | A1BoundaryReply
 
 
+class RouteToSpecialists(BaseModel):
+    """Select specialist targets without rewriting the student's message."""
+
+    model_config = ConfigDict(title="route_to_specialists")
+
+    targets: list[ActiveSpecialist]
+
+
+class _ChooseSubject(BaseModel):
+    """Dynamic base for the per-DM candidate enum."""
+
+    subject_id: str | None
+
+
 class A1Coordinator:
     """Classify intent and decompose mixed messages into specialist sub-tasks."""
 
-    def __init__(self, llm_client: LLMClient) -> None:
-        self._llm_client = llm_client
+    def __init__(self, chat_model: BaseChatModel) -> None:
+        self._chat_model = chat_model
 
     async def route(self, *, message: str) -> A1Result:
         """Return sub-task descriptors or a boundary reply."""
@@ -158,30 +167,21 @@ class A1Coordinator:
         return targets
 
     async def _llm_targets(self, message: str) -> set[ActiveSpecialist]:
-        result = await self._llm_client.complete(
-            LlmCompletionRequest(
-                prompt=message,
-                system=_A1_LLM_SYSTEM,
-                logical_caller="a1.route_targets",
+        response = await invoke_tool_model(
+            model=self._chat_model,
+            tools=(RouteToSpecialists,),
+            tool_choice="route_to_specialists",
+            messages=(
+                SystemMessage(content=_A1_LLM_SYSTEM),
+                HumanMessage(content=message),
             ),
         )
-        if isinstance(result, LlmCompletionUnavailable):
-            return set()
-
-        try:
-            payload = json.loads(result.content)
-        except json.JSONDecodeError:
-            return set()
-
-        raw_targets = payload.get("targets")
-        if not isinstance(raw_targets, list):
-            return set()
-
-        targets: set[ActiveSpecialist] = set()
-        for item in raw_targets:
-            if isinstance(item, str) and item in _TARGET_ALIASES:
-                targets.add(_TARGET_ALIASES[item])
-        return targets
+        routing = validated_tool_arguments(
+            response,
+            tool_name="route_to_specialists",
+            schema=RouteToSpecialists,
+        )
+        return set(routing.targets) if routing is not None else set()
 
     async def _llm_subject_choice(
         self,
@@ -189,42 +189,47 @@ class A1Coordinator:
         message: str,
         candidates: tuple[SubjectRegistration, ...],
     ) -> SubjectId | None:
-        candidate_ids = {candidate.subject_id for candidate in candidates}
-        prompt = json.dumps(
-            {
-                "student_reply": message,
-                "candidates": [
-                    {
-                        "subject_id": str(candidate.subject_id),
-                        "display_name": str(candidate.display_name),
-                    }
-                    for candidate in candidates
-                ],
-            },
-            ensure_ascii=False,
+        schema = _subject_choice_schema(candidates)
+        candidate_lines = "\n".join(
+            f"- {candidate.subject_id}: {candidate.display_name}" for candidate in candidates
         )
-        result = await self._llm_client.complete(
-            LlmCompletionRequest(
-                prompt=prompt,
-                system=_A1_SUBJECT_CHOICE_SYSTEM,
-                logical_caller="a1.subject_choice",
+        response = await invoke_tool_model(
+            model=self._chat_model,
+            tools=(schema,),
+            tool_choice="choose_subject",
+            messages=(
+                SystemMessage(content=_A1_SUBJECT_CHOICE_SYSTEM),
+                HumanMessage(
+                    content=(
+                        f"Student reply:\n{message}\n\n"
+                        f"Eligible subject candidates:\n{candidate_lines}"
+                    )
+                ),
             ),
         )
-        if isinstance(result, LlmCompletionUnavailable):
+        choice = validated_tool_arguments(
+            response,
+            tool_name="choose_subject",
+            schema=schema,
+        )
+        if choice is None or choice.subject_id is None:
             return None
+        return SubjectId(choice.subject_id)
 
-        try:
-            payload = json.loads(result.content)
-        except json.JSONDecodeError:
-            return None
 
-        raw_subject_id = payload.get("subject_id")
-        if not isinstance(raw_subject_id, str):
-            return None
-        subject_id = SubjectId(raw_subject_id)
-        if subject_id not in candidate_ids:
-            return None
-        return subject_id
+def _subject_choice_schema(
+    candidates: tuple[SubjectRegistration, ...],
+) -> type[_ChooseSubject]:
+    allowed = tuple(str(candidate.subject_id) for candidate in candidates)
+    subject_literal = Literal[*allowed]  # type: ignore[valid-type]
+    nullable_subject_literal = subject_literal | None
+    schema = create_model(
+        "ChooseSubject",
+        __base__=_ChooseSubject,
+        __config__=ConfigDict(title="choose_subject"),
+        subject_id=(nullable_subject_literal, ...),
+    )
+    return cast(type[_ChooseSubject], schema)
 
 
 def _decomposition(message: str, targets: set[ActiveSpecialist]) -> A1Decomposition:

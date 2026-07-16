@@ -1,11 +1,11 @@
 """Compiled LangGraph StateGraph for the student turn (ADR-0004 §1).
 
-Behavior-preserving relocation of the former `student_turn` pipeline: nodes run
-the existing agents with today's hand-parsed JSON (native tool-calling arrives in
-#126/#127). Isolation keys + injected ports ride `Runtime[Context]` (never
-checkpointed, never model-supplied); `TurnState` carries per-turn scratch plus the
-durable `stm` snapshot channel — STM authority is the checkpointer (#128), and all
-Store/pointer I/O lives in the `graph/memory` session wrapper, not these nodes.
+Behavior-preserving relocation of the former `student_turn` pipeline. A1, A3,
+and A5 use native tool-calling (#126); A2 migrates separately in #127. Isolation
+keys + injected ports ride `Runtime[Context]` (never checkpointed, never
+model-supplied); `TurnState` carries per-turn scratch plus the durable `stm`
+snapshot channel — STM authority is the checkpointer (#128), and all Store/pointer
+I/O lives in the `graph/memory` session wrapper, not these nodes.
 """
 
 from __future__ import annotations

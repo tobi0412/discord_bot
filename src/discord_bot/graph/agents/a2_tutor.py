@@ -7,13 +7,14 @@ from typing import Any, TypedDict, cast
 
 from langchain.tools import ToolRuntime, tool
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.runtime import Runtime, get_runtime
+from pydantic import BaseModel, ConfigDict
 
 from discord_bot.domain.models import (
     AssistanceMode,
@@ -28,6 +29,7 @@ from discord_bot.domain.ports.embedding_client import (
 )
 from discord_bot.domain.ports.kb_store import KbStore
 from discord_bot.domain.ports.vector_store import VectorStore
+from discord_bot.graph.tool_calling import invoke_tool_model, validated_tool_arguments
 
 SEARCH_LIMIT = 5
 DEFAULT_MAX_CHARS_PER_MATERIAL = 1500
@@ -118,6 +120,25 @@ class _SearchToolState(TypedDict):
     messages: list[BaseMessage]
 
 
+class SearchKbArguments(BaseModel):
+    """One model-formulated semantic KB query."""
+
+    model_config = ConfigDict(strict=True)
+
+    query: str
+
+
+class TutorAnswerArguments(BaseModel):
+    """A2's single structured candidate answer."""
+
+    model_config = ConfigDict(strict=True)
+
+    body: str
+    handoff: bool
+    used: list[int]
+    topic: str | None
+
+
 @tool(response_format="content_and_artifact")
 async def search_kb(
     query: str,
@@ -198,20 +219,25 @@ async def search_kb_node(
     # This node needs RunnableConfig to pass the current Runtime into ToolNode,
     # so retrieve the same injected Runtime from LangGraph's execution context.
     runtime = get_runtime(A2Context)
-    try:
-        response = await runtime.context.chat_model.bind_tools(
-            [search_kb],
-            tool_choice="search_kb",
-        ).ainvoke(
-            [
-                SystemMessage(content=_SEARCH_SYSTEM),
-                HumanMessage(content=state["message"]),
-            ]
-        )
-    except Exception:
+    response = await invoke_tool_model(
+        model=runtime.context.chat_model,
+        tools=(search_kb,),
+        tool_choice="search_kb",
+        messages=(
+            SystemMessage(content=_SEARCH_SYSTEM),
+            HumanMessage(content=state["message"]),
+        ),
+    )
+    if response is None:
         return {"search_outcome": _SearchUnavailable()}
-
-    if _tool_call_arguments(response, "search_kb") is None:
+    if (
+        validated_tool_arguments(
+            response,
+            tool_name="search_kb",
+            schema=SearchKbArguments,
+        )
+        is None
+    ):
         return {"search_outcome": _SearchUnavailable()}
 
     tool_input: _SearchToolState = {"messages": [response]}
@@ -250,27 +276,22 @@ async def tutor_answer_node(
             )
         }
 
-    try:
-        response = await runtime.context.chat_model.bind_tools(
-            [tutor_answer],
-            tool_choice="tutor_answer",
-        ).ainvoke(
-            _answer_messages(
-                message=state["message"],
-                materials=outcome.materials,
-                assistance_mode=assistance_mode,
-                max_chars_per_material=runtime.context.max_chars_per_material,
-            )
-        )
-    except Exception:
-        return {
-            "reply": SpecialistReply(
-                body=UNAVAILABLE_BODY,
-                handoff_required=False,
-            )
-        }
-
-    parsed = _parse_tutor_answer(response)
+    response = await invoke_tool_model(
+        model=runtime.context.chat_model,
+        tools=(tutor_answer,),
+        tool_choice="tutor_answer",
+        messages=_answer_messages(
+            message=state["message"],
+            materials=outcome.materials,
+            assistance_mode=assistance_mode,
+            max_chars_per_material=runtime.context.max_chars_per_material,
+        ),
+    )
+    parsed = validated_tool_arguments(
+        response,
+        tool_name="tutor_answer",
+        schema=TutorAnswerArguments,
+    )
     if parsed is None:
         return {
             "reply": SpecialistReply(
@@ -278,10 +299,9 @@ async def tutor_answer_node(
                 handoff_required=False,
             )
         }
-    handoff, body, used, topic = parsed
-    if handoff:
+    if parsed.handoff:
         return {"reply": SpecialistReply(body="", handoff_required=True)}
-    if not body.strip():
+    if not parsed.body.strip():
         return {
             "reply": SpecialistReply(
                 body=UNAVAILABLE_BODY,
@@ -289,13 +309,13 @@ async def tutor_answer_node(
             )
         }
 
-    cited = _cited_materials(outcome.materials, used)
+    cited = _cited_materials(outcome.materials, tuple(parsed.used))
     return {
         "reply": SpecialistReply(
-            body=f"{body.strip()}\n\n{_citation_line(cited)}",
+            body=f"{parsed.body.strip()}\n\n{_citation_line(cited)}",
             handoff_required=False,
             requested_assistance_mode=assistance_mode,
-            proposed_memory_topic=_validated_topic(topic),
+            proposed_memory_topic=_validated_topic(parsed.topic),
         )
     }
 
@@ -358,38 +378,6 @@ class A2TutorAgent:
             ),
         )
         return final["reply"]
-
-
-def _tool_call_arguments(message: BaseMessage, name: str) -> dict[str, Any] | None:
-    """Return one expected tool call's arguments, rejecting every other shape."""
-    if (
-        not isinstance(message, AIMessage)
-        or len(message.tool_calls) != 1
-        or message.tool_calls[0]["name"] != name
-    ):
-        return None
-    return message.tool_calls[0]["args"]
-
-
-def _parse_tutor_answer(
-    message: BaseMessage,
-) -> tuple[bool, str, tuple[int, ...], str | None] | None:
-    args = _tool_call_arguments(message, "tutor_answer")
-    if args is None:
-        return None
-    body = args.get("body")
-    handoff = args.get("handoff")
-    used = args.get("used")
-    topic = args.get("topic")
-    if (
-        not isinstance(body, str)
-        or not isinstance(handoff, bool)
-        or not isinstance(used, list)
-        or any(not isinstance(index, int) or isinstance(index, bool) for index in used)
-        or (topic is not None and not isinstance(topic, str))
-    ):
-        return None
-    return (handoff, body, tuple(used), topic)
 
 
 def _answer_messages(

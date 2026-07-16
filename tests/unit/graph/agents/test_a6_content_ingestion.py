@@ -19,12 +19,12 @@ from discord_bot.domain.models import (
 )
 from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.graph.pipeline.teacher_ingest import teacher_ingest
+from tests.fakes.chat_model import FakeToolCallingChatModel
 from tests.fakes.config_store import FakeConfigStore
 from tests.fakes.config_store_writer import FakeConfigStoreWriter
 from tests.fakes.config_update_draft_store import FakeConfigUpdateDraftStore
 from tests.fakes.embedding_client import FakeTextEmbeddingClient
 from tests.fakes.kb_store import FakeKbStore
-from tests.fakes.llm_client import FakeLLMClient
 from tests.fakes.vector_store import FakeVectorStore
 
 SUBJECT = SubjectId("algebra")
@@ -45,7 +45,7 @@ def build_curator(
         config_store=config_store,
         config_store_writer=writer,
         draft_store=drafts,
-        llm_client=FakeLLMClient(unavailable=True),
+        chat_model=FakeToolCallingChatModel([RuntimeError("model unavailable")]),
         kb_store=kb,
         vector_store=vector_store,
         embedding_client=embedding_client,
@@ -222,7 +222,7 @@ async def test_curator_without_kb_store_reports_unavailable() -> None:
         config_store=config_store,
         config_store_writer=FakeConfigStoreWriter(config_store=config_store),
         draft_store=FakeConfigUpdateDraftStore(),
-        llm_client=FakeLLMClient(unavailable=True),
+        chat_model=FakeToolCallingChatModel([RuntimeError("model unavailable")]),
     )
 
     result = await teacher_ingest(request=material_request(), a6=curator)

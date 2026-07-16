@@ -368,6 +368,52 @@ async def test_plain_prose_cannot_bypass_forced_tutor_answer() -> None:
     assert "respuesta sin la herramienta" not in final["reply"].body
 
 
+async def test_multiple_tutor_answer_calls_are_rejected() -> None:
+    kb = await _seeded_kb()
+    model = ToolCallingFakeChatModel(
+        [
+            _tool_call("search_kb", {"query": "continuidad"}, "search-1"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "tutor_answer",
+                        "args": {
+                            "body": "Primera respuesta.",
+                            "handoff": False,
+                            "used": [1],
+                            "topic": None,
+                        },
+                        "id": "answer-1",
+                        "type": "tool_call",
+                    },
+                    {
+                        "name": "tutor_answer",
+                        "args": {
+                            "body": "Segunda respuesta.",
+                            "handoff": False,
+                            "used": [1],
+                            "topic": None,
+                        },
+                        "id": "answer-2",
+                        "type": "tool_call",
+                    },
+                ],
+            ),
+        ]
+    )
+    tutor = A2TutorAgent(
+        chat_model=model,
+        kb_store=kb,
+        vector_store=await _seeded_vector_store(),
+        embedding_client=RecordingEmbeddingClient(),
+    )
+
+    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
+
+    assert reply.body == UNAVAILABLE_BODY
+
+
 async def test_structured_handoff_preserves_specialist_contract() -> None:
     kb = await _seeded_kb()
     model = ToolCallingFakeChatModel(

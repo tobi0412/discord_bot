@@ -8,6 +8,7 @@ import sys
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal
 
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -272,7 +273,7 @@ async def setup_langgraph_schema(database_url: str) -> None:
 def build_a6_curator(
     *,
     session: Session,
-    llm_client: LLMClient,
+    chat_model: BaseChatModel,
     embedding_client: TextEmbeddingClient | None = None,
 ) -> A6KnowledgeCurator:
     """Construct the A6 curator over the SQL config stores.
@@ -286,7 +287,7 @@ def build_a6_curator(
         config_store=SqlAlchemyConfigStore(session),
         config_store_writer=SqlAlchemyConfigStoreWriter(session),
         draft_store=SqlAlchemyConfigUpdateDraftStore(session),
-        llm_client=llm_client,
+        chat_model=chat_model,
         kb_store=SqlAlchemyKbStore(session),
         vector_store=PgVectorVectorStore(session) if embedding_client is not None else None,
         embedding_client=embedding_client,
@@ -316,7 +317,7 @@ def build_live_discord_client(
     subject_registry = SqlAlchemySubjectRegistry(session)
     config_store = SqlAlchemyConfigStore(session)
     safety_classifier = HybridSafetyClassifier(llm_client)
-    a1 = A1Coordinator(llm_client)
+    a1 = A1Coordinator(chat_model)
     output_policy = build_output_policy(config_store=config_store)
 
     turn_graph = build_turn_graph(saver)
@@ -356,12 +357,12 @@ def build_live_discord_client(
         ),
         ActiveSpecialist.ADMIN: A3AdminAgent(
             config_store=config_store,
-            llm_client=llm_client,
+            chat_model=chat_model,
             human_referral=resolved.a3_human_referral,
         ),
         ActiveSpecialist.FEEDBACK: A5FeedbackAgent(
             feedback_store=feedback_store,
-            llm_client=llm_client,
+            chat_model=chat_model,
             safety_classifier=safety_classifier,
         ),
     }
@@ -371,7 +372,7 @@ def build_live_discord_client(
         ingest_handler=_TeacherIngestHandler(
             build_a6_curator(
                 session=session,
-                llm_client=llm_client,
+                chat_model=chat_model,
                 embedding_client=embedding_client,
             )
         ),
