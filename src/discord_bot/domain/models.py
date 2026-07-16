@@ -452,6 +452,8 @@ class StmSnapshot:
     last_turn_at: datetime | None
     confidence: float | None
     active_specialist: ActiveSpecialist | None = None
+    origin_visibility: OriginVisibility | None = None
+    active_intent_origin_visibility: OriginVisibility | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -512,16 +514,6 @@ class FollowUpOpportunity:
     user_id: UserId
     subject_id: SubjectId
     topic: str | None
-    session_closed_at: datetime
-
-
-@dataclass(frozen=True, slots=True)
-class LtmFact:
-    """Minimal cross-session learning fact: topic and when the session closed."""
-
-    user_id: UserId
-    subject_id: SubjectId
-    topic: str
     session_closed_at: datetime
 
 

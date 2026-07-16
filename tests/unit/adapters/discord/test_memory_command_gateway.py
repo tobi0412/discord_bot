@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, time
 
 from tests.fakes.follow_up import FakeFollowUpStore
-from tests.fakes.memory_store import FakeMemoryStore
+from tests.fakes.student_memory_admin import FakeStudentMemoryAdmin
 
 from discord_bot.adapters.discord.memory_command_gateway import (
     MEMORY_CLEARED_REPLY,
@@ -51,35 +51,31 @@ def _registration() -> SubjectRegistration:
     )
 
 
-def _gateway() -> tuple[MemoryCommandGateway, FakeMemoryStore, FakeFollowUpStore]:
-    memory_store = FakeMemoryStore()
+def _gateway() -> tuple[MemoryCommandGateway, FakeStudentMemoryAdmin, FakeFollowUpStore]:
+    admin = FakeStudentMemoryAdmin()
     follow_up_store = FakeFollowUpStore()
     registry = InMemorySubjectRegistry(registrations={SUBJECT: _registration()})
     gateway = MemoryCommandGateway(
         subject_registry=registry,
-        memory_store=memory_store,
+        admin=admin,
         follow_up_store=follow_up_store,
     )
-    return gateway, memory_store, follow_up_store
+    return gateway, admin, follow_up_store
 
 
-async def _seed_stm(memory_store: FakeMemoryStore) -> None:
-    await memory_store.save_stm(
-        user_id=USER,
+def _seed_stm(admin: FakeStudentMemoryAdmin) -> None:
+    admin.snapshots[(USER, SUBJECT)] = StmSnapshot(
         subject_id=SUBJECT,
-        snapshot=StmSnapshot(
-            subject_id=SUBJECT,
-            active_intent="límites y continuidad",
-            last_turn_at=datetime(2026, 7, 8, 15, 30, tzinfo=UTC),
-            confidence=0.9,
-            active_specialist=ActiveSpecialist.TUTOR,
-        ),
+        active_intent="límites y continuidad",
+        last_turn_at=datetime(2026, 7, 8, 15, 30, tzinfo=UTC),
+        confidence=0.9,
+        active_specialist=ActiveSpecialist.TUTOR,
     )
 
 
 async def test_mi_historial_summarizes_own_memory_only() -> None:
-    gateway, memory_store, _ = _gateway()
-    await _seed_stm(memory_store)
+    gateway, admin, _ = _gateway()
+    _seed_stm(admin)
 
     reply = await gateway.handle_mi_historial(guild_id="guild-1", user_id="42")
 
@@ -98,8 +94,8 @@ async def test_mi_historial_without_memory_explains_minimal_storage() -> None:
 
 
 async def test_mi_historial_does_not_leak_other_users_memory() -> None:
-    gateway, memory_store, _ = _gateway()
-    await _seed_stm(memory_store)
+    gateway, admin, _ = _gateway()
+    _seed_stm(admin)
 
     reply = await gateway.handle_mi_historial(guild_id="guild-1", user_id="otro-99")
 
@@ -107,26 +103,22 @@ async def test_mi_historial_does_not_leak_other_users_memory() -> None:
 
 
 async def test_borrar_historial_clears_only_that_subject_partition() -> None:
-    gateway, memory_store, _ = _gateway()
-    await _seed_stm(memory_store)
+    gateway, admin, _ = _gateway()
+    _seed_stm(admin)
     other_subject = SubjectId("otra")
-    await memory_store.save_stm(
-        user_id=USER,
+    admin.snapshots[(USER, other_subject)] = StmSnapshot(
         subject_id=other_subject,
-        snapshot=StmSnapshot(
-            subject_id=other_subject,
-            active_intent="grafos",
-            last_turn_at=datetime(2026, 7, 8, 16, 0, tzinfo=UTC),
-            confidence=0.9,
-            active_specialist=None,
-        ),
+        active_intent="grafos",
+        last_turn_at=datetime(2026, 7, 8, 16, 0, tzinfo=UTC),
+        confidence=0.9,
+        active_specialist=None,
     )
 
     reply = await gateway.handle_borrar_historial(guild_id="guild-1", user_id="42")
 
     assert reply == MEMORY_CLEARED_REPLY
-    assert await memory_store.load_stm(user_id=USER, subject_id=SUBJECT) is None
-    assert await memory_store.load_stm(user_id=USER, subject_id=other_subject) is not None
+    assert await admin.summary(user_id=USER, subject_id=SUBJECT) is None
+    assert await admin.summary(user_id=USER, subject_id=other_subject) is not None
 
 
 async def test_restablecer_perfil_resets_follow_up_preferences() -> None:
@@ -143,8 +135,8 @@ async def test_restablecer_perfil_resets_follow_up_preferences() -> None:
 
 
 async def test_unregistered_guild_is_rejected_for_all_commands() -> None:
-    gateway, memory_store, _ = _gateway()
-    await _seed_stm(memory_store)
+    gateway, admin, _ = _gateway()
+    _seed_stm(admin)
 
     for handler in (
         gateway.handle_mi_historial,
@@ -154,7 +146,7 @@ async def test_unregistered_guild_is_rejected_for_all_commands() -> None:
         reply = await handler(guild_id="guild-x", user_id="42")
         assert reply == MEMORY_UNREGISTERED_REPLY
 
-    assert await memory_store.load_stm(user_id=USER, subject_id=SUBJECT) is not None
+    assert await admin.summary(user_id=USER, subject_id=SUBJECT) is not None
 
 
 def test_register_memory_commands_adds_three_student_commands() -> None:

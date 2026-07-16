@@ -7,8 +7,8 @@ from datetime import UTC, datetime, time
 from tests.fakes.crisis_escalation import FakeCrisisEscalation
 from tests.fakes.discord_membership import FakeDiscordMembershipReader
 from tests.fakes.dm_disambiguation_store import FakeDmDisambiguationStore
+from tests.fakes.dm_subject_binding import FakeDmSubjectBinding
 from tests.fakes.llm_client import FakeLLMClient
-from tests.fakes.memory_store import FakeMemoryStore
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 from tests.fakes.subject_registry import make_subject_registration
 
@@ -255,7 +255,7 @@ async def test_dm_with_multiple_subjects_prompts_and_stores_original_message() -
 
 async def test_dm_pending_natural_language_choice_binds_and_replays_original_question() -> None:
     handler = RecordingTurnHandler()
-    gateway, _, pending_store, memory_store = _dm_gateway(
+    gateway, _, pending_store, dm_binding = _dm_gateway(
         handler=handler,
         subjects=(SubjectId("algebra"), SubjectId("structures")),
     )
@@ -281,7 +281,7 @@ async def test_dm_pending_natural_language_choice_binds_and_replays_original_que
 
     assert handled is True
     assert await pending_store.load_pending(user_id=user_id) is None
-    assert await memory_store.load_bound_subject_id(user_id=user_id) == SubjectId("structures")
+    assert await dm_binding.bound_subject(user_id=user_id) == SubjectId("structures")
     assert len(handler.calls) == 1
     assert handler.calls[0].turn_context.subject_id == SubjectId("structures")
     assert handler.calls[0].turn_context.message == "¿Me ayudás con este ejercicio?"
@@ -365,7 +365,7 @@ def _dm_gateway(
     PublicMentionGateway,
     FakeOutboundDispatcher,
     FakeDmDisambiguationStore,
-    FakeMemoryStore,
+    FakeDmSubjectBinding,
 ]:
     registrations = {
         SubjectId("algebra"): make_subject_registration(
@@ -397,18 +397,18 @@ def _dm_gateway(
     )
     dispatcher = FakeOutboundDispatcher()
     pending_store = FakeDmDisambiguationStore(now=lambda: datetime(2026, 7, 3, 12, 0, tzinfo=UTC))
-    memory_store = FakeMemoryStore()
+    dm_binding = FakeDmSubjectBinding()
     gateway = PublicMentionGateway(
         subject_router=router,
         subject_registry=registry,
         turn_handler=handler,
         dm_disambiguation_store=pending_store,
-        memory_store=memory_store,
+        dm_binding=dm_binding,
         outbound_dispatcher=dispatcher,
         subject_choice_interpreter=A1Coordinator(FakeLLMClient()),
         now=lambda: datetime(2026, 7, 3, 12, 0, tzinfo=UTC),
     )
-    return gateway, dispatcher, pending_store, memory_store
+    return gateway, dispatcher, pending_store, dm_binding
 
 
 def _crisis_gateway(

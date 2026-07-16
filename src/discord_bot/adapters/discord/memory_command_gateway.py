@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from discord_bot.domain.models import GuildId, StmSnapshot, SubjectId, UserId
 from discord_bot.domain.ports.follow_up_store import FollowUpStore
-from discord_bot.domain.ports.memory_store import MemoryStore
+from discord_bot.domain.ports.student_memory_admin import StudentMemoryAdmin
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
 
 MEMORY_UNREGISTERED_REPLY = (
@@ -35,18 +35,18 @@ class MemoryCommandGateway:
         self,
         *,
         subject_registry: SubjectRegistry,
-        memory_store: MemoryStore,
+        admin: StudentMemoryAdmin,
         follow_up_store: FollowUpStore,
     ) -> None:
         self._subject_registry = subject_registry
-        self._memory_store = memory_store
+        self._admin = admin
         self._follow_up_store = follow_up_store
 
     async def handle_mi_historial(self, *, guild_id: str | None, user_id: str) -> str:
         subject_id = await self._resolve_subject(guild_id)
         if subject_id is None:
             return MEMORY_UNREGISTERED_REPLY
-        snapshot = await self._memory_store.load_stm(user_id=UserId(user_id), subject_id=subject_id)
+        snapshot = await self._admin.summary(user_id=UserId(user_id), subject_id=subject_id)
         if snapshot is None:
             return NO_MEMORY_REPLY
         return _summary_reply(snapshot)
@@ -55,7 +55,7 @@ class MemoryCommandGateway:
         subject_id = await self._resolve_subject(guild_id)
         if subject_id is None:
             return MEMORY_UNREGISTERED_REPLY
-        await self._memory_store.clear_stm(user_id=UserId(user_id), subject_id=subject_id)
+        await self._admin.clear(user_id=UserId(user_id), subject_id=subject_id)
         return MEMORY_CLEARED_REPLY
 
     async def handle_restablecer_perfil(self, *, guild_id: str | None, user_id: str) -> str:

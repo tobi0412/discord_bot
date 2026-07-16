@@ -166,14 +166,3 @@ class DigestDeliveryRow(Base):
 
     subject_id: Mapped[str] = mapped_column(primary_key=True)
     sent_on: Mapped[str] = mapped_column(primary_key=True)
-
-
-class LtmFactRow(Base):
-    """Minimal cross-session learning fact; topic only, never raw content."""
-
-    __tablename__ = "ltm_facts"
-
-    user_id: Mapped[str] = mapped_column(primary_key=True)
-    subject_id: Mapped[str] = mapped_column(primary_key=True)
-    session_closed_at: Mapped[str] = mapped_column(primary_key=True)
-    topic: Mapped[str] = mapped_column()

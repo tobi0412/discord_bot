@@ -5,13 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 
 from discord_bot.domain.models import GuildId, GuildProvisioningBlocked
 from discord_bot.main import (
     _GuildJoinHandler,
     build_live_discord_client,
     build_llm_client,
-    build_memory_store,
     build_outbound_dispatcher,
     build_trace_recorder,
     load_settings,
@@ -96,12 +97,6 @@ def test_build_outbound_dispatcher_uses_discord_adapter() -> None:
     assert dispatcher.__class__.__name__ == "RetryingOutboundDispatcher"
 
 
-def test_build_memory_store_uses_in_process_runtime_store() -> None:
-    memory_store = build_memory_store()
-
-    assert memory_store.__class__.__name__ == "InProcessMemoryStore"
-
-
 def test_load_settings_reports_missing_startup_configuration(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -116,7 +111,7 @@ def test_load_settings_reports_missing_startup_configuration(
 
 
 def test_build_live_discord_client_wires_public_mention_gateway() -> None:
-    client = build_live_discord_client(_settings())
+    client = build_live_discord_client(_settings(), saver=InMemorySaver(), store=InMemoryStore())
 
     assert client.__class__.__name__ == "StudentMentionDiscordClient"
     assert client.gateway is not None

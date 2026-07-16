@@ -9,13 +9,39 @@ from the unit smoke (which uses the in-memory savers).
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from typing import TypedDict
+from uuid import uuid4
 
 import pytest
 from langgraph.graph import END, START, StateGraph
 
+from discord_bot.domain.models import (
+    ActiveSpecialist,
+    AssistanceMode,
+    ChannelMetadata,
+    ConfigStoreField,
+    DiscordSurface,
+    OriginVisibility,
+    ParticipantRole,
+    SourceVersion,
+    SpecialistReply,
+    SubjectId,
+    TurnContext,
+    UserId,
+)
+from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
+from discord_bot.graph.agents.a1_coordinator import A1Coordinator
+from discord_bot.graph.memory.session_memory import SessionMemory
+from discord_bot.graph.memory.session_turn import SessionTurnRunner, StudentTurnCompleted
+from discord_bot.graph.pipeline.turn_graph import build_turn_graph
+from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.main import build_checkpointer, build_store
 from discord_bot.settings import AppSettings
+from tests.fakes.config_store import FakeConfigStore
+from tests.fakes.llm_client import FakeLLMClient
+from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
+from tests.fakes.safety_classifier import FakeSafetyClassifier
 
 pytestmark = pytest.mark.integration
 
@@ -66,3 +92,105 @@ async def test_async_postgres_store_round_trip() -> None:
 
     assert item is not None
     assert item.value == {"v": 1}
+
+
+class _TopicSpecialist:
+    async def handle(
+        self,
+        *,
+        subject_id: SubjectId,
+        message: str,
+        assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+    ) -> SpecialistReply:
+        return SpecialistReply(
+            body="Ayuda conceptual",
+            handoff_required=False,
+            proposed_memory_topic="límites",
+        )
+
+
+async def test_session_turn_wrapper_with_async_postgres_persistence() -> None:
+    settings = _postgres_settings()
+    suffix = uuid4().hex
+    subject_id = SubjectId(f"integration-subject-{suffix}")
+    user_id = UserId(f"integration-user-{suffix}")
+    now = datetime(2026, 7, 16, 12, 0, tzinfo=UTC)
+    config_store = FakeConfigStore()
+    config_store.seed_field(
+        subject_id=subject_id,
+        field=ConfigStoreField.ACTIVE_EVALUABLES,
+        value=(),
+        source_version=SourceVersion("integration-v1"),
+    )
+
+    async with build_checkpointer(settings) as saver, build_store(settings) as store:
+        await saver.setup()
+        await store.setup()
+        session_memory = SessionMemory(store=store, saver=saver)
+        runner = SessionTurnRunner(
+            graph=build_turn_graph(saver),
+            session_memory=session_memory,
+            safety_classifier=FakeSafetyClassifier(),
+            a1=A1Coordinator(FakeLLMClient()),
+            output_policy=ConfigStoreOutputPolicy(config_store),
+            outbound_dispatcher=FakeOutboundDispatcher(),
+            specialists={ActiveSpecialist.TUTOR: _TopicSpecialist()},
+            now=lambda: now,
+        )
+
+        result = await runner(
+            turn_context=TurnContext(
+                subject_id=subject_id,
+                user_id=user_id,
+                message="¿Me ayudás con este ejercicio?",
+                origin_visibility=OriginVisibility.PUBLIC,
+                role=ParticipantRole.STUDENT,
+                channel=ChannelMetadata(
+                    discord_surface=DiscordSurface.STUDENT_PUBLIC,
+                    channel_id="integration-channel",
+                    guild_id=None,
+                ),
+                validated_code=None,
+                stm=None,
+            ),
+            publish_target=PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC),
+            content_origin_visibility=OriginVisibility.PUBLIC,
+        )
+
+        pointer = await session_memory.get_pointer(user_id=user_id, subject_id=subject_id)
+        assert isinstance(result, StudentTurnCompleted)
+        assert pointer is not None
+        snapshot = await session_memory.read_stm(
+            user_id=user_id,
+            subject_id=subject_id,
+            session_token=pointer.session_token,
+        )
+        assert snapshot is not None
+        assert snapshot.active_intent == "límites"
+        assert snapshot.origin_visibility == OriginVisibility.PUBLIC
+        assert snapshot.active_intent_origin_visibility == OriginVisibility.PUBLIC
+
+        await session_memory.close_session(
+            user_id=user_id,
+            subject_id=subject_id,
+            pointer=pointer,
+        )
+        assert await session_memory.get_pointer(user_id=user_id, subject_id=subject_id) is None
+        assert (
+            await session_memory.read_stm(
+                user_id=user_id,
+                subject_id=subject_id,
+                session_token=pointer.session_token,
+            )
+            is None
+        )
+        assert (
+            await session_memory.latest_topic(
+                user_id=user_id,
+                subject_id=subject_id,
+                target_visibility=OriginVisibility.PUBLIC,
+            )
+            == "límites"
+        )
+
+        await session_memory.clear_ltm(user_id=user_id, subject_id=subject_id)

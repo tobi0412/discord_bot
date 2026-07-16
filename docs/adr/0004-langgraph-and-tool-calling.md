@@ -127,20 +127,26 @@ the session-start timestamp — unique, monotonic, trace-readable, no counter re
 **30-minute inactivity session-close policy stays our logic**: because
 `last_turn_at` would live *inside* the checkpoint keyed by the very `thread_id` we are
 trying to compute, an **out-of-band session pointer** in the Store —
-`("session", user_id, subject_id) → {session_token, last_turn_at, active_intent}`,
+`("session", user_id, subject_id) → {session_token, last_turn_at, active_intent,
+origin_visibility}`,
 **no TTL** — is read *before* invoke by a pure `SessionResolver` (reuse within 30 min,
 else close). Thread selection, close-fact write, `delete_thread`, and pointer update
 run in a **`main/` wrapper** around `graph.invoke`, **not** a graph node (#114).
 
 **Long-term memory (LTM).** A `PostgresStore` holds LTM, namespaced
-`(subject_id, user_id)` (subject-first so A4 can prefix-search a subject), key
+`("ltm", subject_id, user_id)` (subject-first after the reserved root so A4 can
+prefix-search a subject without colliding with session or DM-binding namespaces), key
 `session_closed_at`, value `{topic, session_closed_at, origin_visibility}` — topic
-only, never raw content (#106). A4's follow-up scan is
-`store.search((subject_id,), filter={"session_closed_at": {"$gte": cutoff_iso}})`.
+only, never raw content (#106). A4 reads `store.search(("ltm", subject_id))` and
+applies the ISO-8601 recency cutoff in Python so the behavior is portable across
+`InMemoryStore` and Postgres.
 
-**DM subject binding.** A user-keyed Store entry `("dm_binding", user_id) → {subject_id}`
-written with `ttl=30` (min) `+ refresh_on_read=True` — self-expiring, replacing the
-open-STM scan and isolating the student's explicit DM choice from incidental activity.
+**DM subject binding.** A user-keyed Store entry
+`("dm_binding", user_id) → {subject_id, expires_at}` uses an explicit 30-minute
+deadline because `InMemoryStore` does not support native Store TTL. Reads treat an
+expired entry as absent and delete it lazily; each resolved DM turn refreshes the
+deadline. Only explicit DM activity writes the binding, replacing the open-STM scan
+without letting incidental public activity choose a later DM subject.
 
 **Retention sweep (#122).** Durable persistence means a student who never returns
 leaves a checkpoint + pointer the lazy pre-turn close never reaches — and, because A4
@@ -273,7 +279,8 @@ trade-off, not a migration risk.
   graceful message is a new capability, out of scope).
 - **Subject isolation.** `subject_id` / `user_id` come from `Runtime[Context]`, injected
   by the composition root; they are never checkpointed and never model-supplied. The
-  Store namespace is `(subject_id, user_id)`, the checkpointer `thread_id` embeds both,
+  Store namespace is `("ltm", subject_id, user_id)`, the checkpointer `thread_id`
+  embeds both,
   and read-tools take only model-chosen args (`query`/`field`). A6's resume-guard
   re-asserts subject-match in-graph as the concrete enforcement.
 - **DM-origin privacy.** The `policy` node blocks DM-origin content in public output;
@@ -330,8 +337,10 @@ ticket, which holds the full detail.
 5. **STM → checkpointer, LTM → Store, retention sweep (#114, #122).** STM →
    `PostgresSaver` (`thread_id = user:subject:session_start_ts`); 30-min close stays our
    logic via the pure `SessionResolver` + no-TTL session pointer read by the `main/`
-   wrapper; DM binding → Store `("dm_binding", user_id)` with `ttl=30m + refresh_on_read`;
-   LTM → `PostgresStore` ns `(subject_id, user_id)`, key `session_closed_at`, value
+   wrapper; DM binding → Store `("dm_binding", user_id)` with an explicit
+   `{subject_id, expires_at}` value refreshed by resolved DM turns;
+   LTM → `PostgresStore` ns `("ltm", subject_id, user_id)`, key
+   `session_closed_at`, value
    `{topic, session_closed_at, origin_visibility}`. Retire the `MemoryStore` port +
    `InProcessMemoryStore`, `SqlAlchemyLtmStore` + `LtmFactRow` + `LtmStore` port + fake,
    and the open-STM scan; keep close/retention/visibility/isolation **policy** as domain

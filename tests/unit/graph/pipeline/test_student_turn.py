@@ -1,9 +1,20 @@
-"""Behavior tests for student_turn pipeline."""
+"""Behavior tests for the student turn — driven through SessionTurnRunner (#128).
+
+Behavior-preserving: these exercise the same compiled turn_graph the retired
+``student_turn`` did, now through the session wrapper over an ``InMemorySaver`` +
+``InMemoryStore``. Cross-turn continuity comes from a shared checkpointer + session
+pointer (a shared clock keeps consecutive turns inside the 30-min window), replacing
+the old ``FakeMemoryStore`` seeding.
+"""
 
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 
 from discord_bot.domain.models import (
     ActiveSpecialist,
@@ -33,13 +44,15 @@ from discord_bot.domain.ports.safety_classifier import (
 from discord_bot.domain.specialist_reply import specialist_unavailable_reply
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.agents.a3_admin import A3AdminAgent
-from discord_bot.graph.pipeline.student_turn import (
+from discord_bot.graph.agents.specialist import SpecialistRegistry
+from discord_bot.graph.memory.session_memory import SessionMemory, SessionPointer
+from discord_bot.graph.memory.session_turn import (
+    SessionTurnRunner,
     StudentTurnCompleted,
     StudentTurnResult,
     StudentTurnSafetyUnavailable,
-    student_turn,
 )
-from discord_bot.graph.pipeline.turn_graph import CRISIS_SUPPORT_BODY
+from discord_bot.graph.pipeline.turn_graph import CRISIS_SUPPORT_BODY, build_turn_graph
 from discord_bot.graph.publishing.publish_fragment import (
     PublishFragmentDelivered,
     PublishFragmentPolicyBlocked,
@@ -54,15 +67,16 @@ from discord_bot.infrastructure.trace_observability import (
 from tests.fakes.config_store import FakeConfigStore
 from tests.fakes.crisis_escalation import FakeCrisisEscalation
 from tests.fakes.llm_client import FakeLLMClient
-from tests.fakes.memory_store import FakeMemoryStore
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 from tests.fakes.safety_classifier import FakeSafetyClassifier
 from tests.fakes.trace_recorder import FakeTraceRecorder
+from tests.unit.graph.memory._helpers import write_stm_checkpoint
 
 SUBJECT = SubjectId("algebra")
 USER = UserId("student-1")
 SOURCE_VERSION = SourceVersion("v1")
 PUBLIC_TARGET = PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC)
+_BASE_NOW = datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
 
 
 class FakeSpecialist:
@@ -93,6 +107,17 @@ def _test_specialists() -> dict[ActiveSpecialist, FakeSpecialist]:
     }
 
 
+def _seeded_config_store() -> FakeConfigStore:
+    store = FakeConfigStore()
+    store.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.ACTIVE_EVALUABLES,
+        value=(),
+        source_version=SOURCE_VERSION,
+    )
+    return store
+
+
 def _turn_context(*, message: str) -> TurnContext:
     return TurnContext(
         subject_id=SUBJECT,
@@ -110,94 +135,125 @@ def _turn_context(*, message: str) -> TurnContext:
     )
 
 
-def _setup(
-    *,
-    safety: FakeSafetyClassifier | HybridSafetyClassifier | None = None,
-    llm: FakeLLMClient | None = None,
-) -> tuple[
-    FakeMemoryStore,
-    ConfigStoreOutputPolicy,
-    FakeOutboundDispatcher,
-    A1Coordinator,
-    FakeSafetyClassifier | HybridSafetyClassifier,
-]:
-    store = FakeConfigStore()
-    store.seed_field(
-        subject_id=SUBJECT,
-        field=ConfigStoreField.ACTIVE_EVALUABLES,
-        value=(),
-        source_version=SOURCE_VERSION,
-    )
-    memory_store = FakeMemoryStore()
-    policy = ConfigStoreOutputPolicy(store)
-    dispatcher = FakeOutboundDispatcher()
-    llm_client = llm or FakeLLMClient()
-    a1 = A1Coordinator(llm_client)
-    safety_classifier = safety or FakeSafetyClassifier()
-    return memory_store, policy, dispatcher, a1, safety_classifier
+class _Harness:
+    """Drives SessionTurnRunner over one shared checkpointer + Store + clock."""
 
+    def __init__(
+        self,
+        *,
+        safety: FakeSafetyClassifier | HybridSafetyClassifier | None = None,
+        llm: FakeLLMClient | None = None,
+        config_store: FakeConfigStore | None = None,
+    ) -> None:
+        self.config_store = config_store or _seeded_config_store()
+        self.policy = ConfigStoreOutputPolicy(self.config_store)
+        self.dispatcher = FakeOutboundDispatcher()
+        self.a1 = A1Coordinator(llm or FakeLLMClient())
+        self.safety = safety or FakeSafetyClassifier()
+        self.saver = InMemorySaver()
+        self.session_memory = SessionMemory(store=InMemoryStore(), saver=self.saver)
+        self.graph = build_turn_graph(self.saver)
+        self._clock = [_BASE_NOW]
 
-async def _run_turn(
-    message: str,
-    *,
-    memory_store: FakeMemoryStore,
-    policy: ConfigStoreOutputPolicy,
-    dispatcher: FakeOutboundDispatcher,
-    a1: A1Coordinator,
-    safety: FakeSafetyClassifier | HybridSafetyClassifier,
-    specialists: dict[ActiveSpecialist, FakeSpecialist] | None = None,
-    crisis_escalation: FakeCrisisEscalation | None = None,
-    trace_recorder: TraceRecorder | None = None,
-) -> StudentTurnResult:
-    return await student_turn(
-        turn_context=_turn_context(message=message),
-        publish_target=PUBLIC_TARGET,
-        content_origin_visibility=OriginVisibility.PUBLIC,
-        safety_classifier=safety,
-        a1=a1,
-        memory_store=memory_store,
-        output_policy=policy,
-        outbound_dispatcher=dispatcher,
-        specialists=specialists if specialists is not None else _test_specialists(),
-        crisis_escalation=crisis_escalation,
-        trace_recorder=trace_recorder,
-    )
+    async def run(
+        self,
+        message: str,
+        *,
+        a1: A1Coordinator | None = None,
+        specialists: SpecialistRegistry | None = None,
+        crisis_escalation: FakeCrisisEscalation | None = None,
+        assistance_mode_resolver: object | None = None,
+        trace_recorder: TraceRecorder | None = None,
+        advance_minutes: int = 1,
+    ) -> StudentTurnResult:
+        runner = SessionTurnRunner(
+            graph=self.graph,
+            session_memory=self.session_memory,
+            safety_classifier=self.safety,
+            a1=a1 or self.a1,
+            output_policy=self.policy,
+            outbound_dispatcher=self.dispatcher,
+            specialists=specialists if specialists is not None else _test_specialists(),
+            crisis_escalation=crisis_escalation,
+            assistance_mode_resolver=assistance_mode_resolver,  # type: ignore[arg-type]
+            trace_recorder=trace_recorder,
+            now=lambda: self._clock[0],
+        )
+        result = await runner(
+            turn_context=_turn_context(message=message),
+            publish_target=PUBLIC_TARGET,
+            content_origin_visibility=OriginVisibility.PUBLIC,
+        )
+        self._clock[0] = self._clock[0] + timedelta(minutes=advance_minutes)
+        return result
+
+    async def seed_session(
+        self, snapshot: StmSnapshot, *, pointer_last_turn_at: datetime | None = None
+    ) -> None:
+        """Seed a reusable session: a checkpoint STM + a pointer inside the window."""
+        snapshot = replace(
+            snapshot,
+            origin_visibility=snapshot.origin_visibility or OriginVisibility.PUBLIC,
+            active_intent_origin_visibility=(
+                snapshot.active_intent_origin_visibility
+                or (OriginVisibility.PUBLIC if snapshot.active_intent is not None else None)
+            ),
+        )
+        await write_stm_checkpoint(
+            self.saver,
+            user_id=USER,
+            subject_id=SUBJECT,
+            session_token="seed",
+            snapshot=snapshot,
+        )
+        await self.session_memory.put_pointer(
+            user_id=USER,
+            subject_id=SUBJECT,
+            pointer=SessionPointer(
+                session_token="seed",
+                last_turn_at=pointer_last_turn_at or self._clock[0],
+                active_intent=snapshot.active_intent,
+                origin_visibility=OriginVisibility.PUBLIC,
+            ),
+        )
+
+    async def seed_ltm(self, *, topic: str, session_closed_at: datetime) -> None:
+        await self.session_memory.record_close_fact(
+            user_id=USER,
+            subject_id=SUBJECT,
+            topic=topic,
+            session_closed_at=session_closed_at,
+            origin_visibility=OriginVisibility.PUBLIC,
+        )
+
+    async def persisted_stm(self) -> StmSnapshot | None:
+        pointer = await self.session_memory.get_pointer(user_id=USER, subject_id=SUBJECT)
+        if pointer is None:
+            return None
+        return await self.session_memory.read_stm(
+            user_id=USER, subject_id=SUBJECT, session_token=pointer.session_token
+        )
 
 
 async def test_benign_new_conversation_routes_tutor_sub_task() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup()
+    harness = _Harness()
 
-    result = await _run_turn(
-        "¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    result = await harness.run("¿Me ayudás con este ejercicio?")
 
     assert isinstance(result, StudentTurnCompleted)
     assert result.crisis_level == CrisisLevel.NONE
     assert len(result.sub_tasks) == 1
     assert result.sub_tasks[0].target == ActiveSpecialist.TUTOR
     assert result.publish_results == (PublishFragmentDelivered(),)
-    assert len(dispatcher.publishes) == 1
+    assert len(harness.dispatcher.publishes) == 1
     assert result.active_specialist == ActiveSpecialist.TUTOR
 
 
 async def test_student_turn_records_trace_tree_for_publishable_fragment() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup()
+    harness = _Harness()
     trace_recorder = FakeTraceRecorder()
 
-    result = await _run_turn(
-        "¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-        trace_recorder=trace_recorder,
-    )
+    result = await harness.run("¿Me ayudás con este ejercicio?", trace_recorder=trace_recorder)
 
     assert isinstance(result, StudentTurnCompleted)
     finished = [event for event in trace_recorder.events if event.phase == TraceEventPhase.FINISHED]
@@ -216,21 +272,13 @@ async def test_student_turn_records_trace_tree_for_publishable_fragment() -> Non
 
 
 async def test_student_turn_jsonl_trace_can_be_inspected_as_span_tree(tmp_path) -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup()
+    harness = _Harness()
     trace_path = tmp_path / "agent-traces.jsonl"
     sensitive_message = (
         "¿Me ayudás con este ejercicio? ```python\nsecret_api_key = 'abc'\n``` transcript privado"
     )
 
-    result = await _run_turn(
-        sensitive_message,
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-        trace_recorder=JsonlTraceRecorder(trace_path),
-    )
+    result = await harness.run(sensitive_message, trace_recorder=JsonlTraceRecorder(trace_path))
 
     assert isinstance(result, StudentTurnCompleted)
     reader = JsonlTraceReader(trace_path)
@@ -252,21 +300,15 @@ async def test_student_turn_jsonl_trace_can_be_inspected_as_span_tree(tmp_path) 
 
 
 async def test_trace_recorder_failure_does_not_block_publication() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup()
+    harness = _Harness()
 
-    result = await _run_turn(
-        "¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-        trace_recorder=FakeTraceRecorder(fail=True),
+    result = await harness.run(
+        "¿Me ayudás con este ejercicio?", trace_recorder=FakeTraceRecorder(fail=True)
     )
 
     assert isinstance(result, StudentTurnCompleted)
     assert result.publish_results == (PublishFragmentDelivered(),)
-    assert len(dispatcher.publishes) == 1
+    assert len(harness.dispatcher.publishes) == 1
 
 
 def _trace_span_names(spans: tuple[QueryableTraceSpan, ...]) -> set[str]:
@@ -278,45 +320,26 @@ def _trace_span_names(spans: tuple[QueryableTraceSpan, ...]) -> set[str]:
 
 
 async def test_admin_question_runs_a3_through_policy_and_dispatcher() -> None:
-    config_store = FakeConfigStore()
-    config_store.seed_field(
-        subject_id=SUBJECT,
-        field=ConfigStoreField.ACTIVE_EVALUABLES,
-        value=(),
-        source_version=SOURCE_VERSION,
-    )
+    config_store = _seeded_config_store()
     config_store.seed_field(
         subject_id=SUBJECT,
         field=ConfigStoreField.DATES,
         value="El parcial es el 15/08.",
         source_version=SOURCE_VERSION,
     )
-    memory_store = FakeMemoryStore()
-    policy = ConfigStoreOutputPolicy(config_store)
-    dispatcher = FakeOutboundDispatcher()
-    a1 = A1Coordinator(FakeLLMClient())
+    harness = _Harness(config_store=config_store)
     a3 = A3AdminAgent(
         config_store=config_store,
         llm_client=FakeLLMClient(),
         human_referral="consultá el canal de docentes",
     )
 
-    result = await student_turn(
-        turn_context=_turn_context(message="¿Cuándo es el parcial?"),
-        publish_target=PUBLIC_TARGET,
-        content_origin_visibility=OriginVisibility.PUBLIC,
-        safety_classifier=FakeSafetyClassifier(),
-        a1=a1,
-        memory_store=memory_store,
-        output_policy=policy,
-        outbound_dispatcher=dispatcher,
-        specialists={ActiveSpecialist.ADMIN: a3},
-    )
+    result = await harness.run("¿Cuándo es el parcial?", specialists={ActiveSpecialist.ADMIN: a3})
 
     assert isinstance(result, StudentTurnCompleted)
     assert result.sub_tasks[0].target == ActiveSpecialist.ADMIN
     assert result.publish_results == (PublishFragmentDelivered(),)
-    assert dispatcher.publishes[0].body == (
+    assert harness.dispatcher.publishes[0].body == (
         "Información publicada para la cursada:\n"
         "El parcial es el 15/08.\n\n"
         "Fuente: Config Store / dates / versión v1"
@@ -325,36 +348,21 @@ async def test_admin_question_runs_a3_through_policy_and_dispatcher() -> None:
 
 
 async def test_unregistered_specialist_publishes_safe_reply_without_sticky_active() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup()
+    harness = _Harness()
 
-    result = await _run_turn(
-        "¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-        specialists={},
-    )
+    result = await harness.run("¿Me ayudás con este ejercicio?", specialists={})
 
     assert isinstance(result, StudentTurnCompleted)
     assert result.publish_results == (PublishFragmentDelivered(),)
-    assert "No puedo atender esa parte" in dispatcher.publishes[0].body
-    assert "[a2 stub]" not in dispatcher.publishes[0].body
+    assert "No puedo atender esa parte" in harness.dispatcher.publishes[0].body
+    assert "[a2 stub]" not in harness.dispatcher.publishes[0].body
     assert result.active_specialist is None
 
 
 async def test_mixed_message_produces_multiple_sub_tasks() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup()
+    harness = _Harness()
 
-    result = await _run_turn(
-        "¿Cuándo es el examen? ¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    result = await harness.run("¿Cuándo es el examen? ¿Me ayudás con este ejercicio?")
 
     assert isinstance(result, StudentTurnCompleted)
     assert len(result.sub_tasks) == 2
@@ -368,56 +376,28 @@ async def test_mixed_message_produces_multiple_sub_tasks() -> None:
 
 
 async def test_continuing_conversation_skips_a1_on_second_turn() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup()
+    harness = _Harness()
 
-    first = await _run_turn(
-        "¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    first = await harness.run("¿Me ayudás con este ejercicio?")
     assert isinstance(first, StudentTurnCompleted)
     assert first.active_specialist == ActiveSpecialist.TUTOR
 
-    second = await _run_turn(
-        "¿Y la teoría del límite?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    second = await harness.run("¿Y la teoría del límite?")
 
     assert isinstance(second, StudentTurnCompleted)
     assert second.sub_tasks == ()
     assert second.publish_results == (PublishFragmentDelivered(),)
-    assert dispatcher.publishes[-1].body.startswith("[a2 fake]")
+    assert harness.dispatcher.publishes[-1].body.startswith("[a2 fake]")
 
 
 async def test_continuing_conversation_hands_off_mixed_intent_to_a1() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup()
+    harness = _Harness()
 
-    first = await _run_turn(
-        "¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    first = await harness.run("¿Me ayudás con este ejercicio?")
     assert isinstance(first, StudentTurnCompleted)
     assert first.active_specialist == ActiveSpecialist.TUTOR
 
-    second = await _run_turn(
-        "¿Cuándo es el examen? ¿Me ayudás con otro ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    second = await harness.run("¿Cuándo es el examen? ¿Me ayudás con otro ejercicio?")
 
     assert isinstance(second, StudentTurnCompleted)
     assert len(second.sub_tasks) == 2
@@ -429,26 +409,12 @@ async def test_continuing_conversation_hands_off_mixed_intent_to_a1() -> None:
 
 
 async def test_continuing_conversation_hands_off_out_of_domain_to_a1() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup()
+    harness = _Harness()
 
-    first = await _run_turn(
-        "¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    first = await harness.run("¿Me ayudás con este ejercicio?")
     assert isinstance(first, StudentTurnCompleted)
 
-    second = await _run_turn(
-        "¿Cuándo es el examen?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    second = await harness.run("¿Cuándo es el examen?")
 
     assert isinstance(second, StudentTurnCompleted)
     assert len(second.sub_tasks) == 1
@@ -457,51 +423,31 @@ async def test_continuing_conversation_hands_off_out_of_domain_to_a1() -> None:
 
 
 async def test_a3_out_of_scope_clears_active_specialist() -> None:
-    config_store = FakeConfigStore()
-    config_store.seed_field(
-        subject_id=SUBJECT,
-        field=ConfigStoreField.ACTIVE_EVALUABLES,
-        value=(),
-        source_version=SOURCE_VERSION,
-    )
-    memory_store = FakeMemoryStore()
-    await memory_store.save_stm(
-        user_id=USER,
-        subject_id=SUBJECT,
-        snapshot=StmSnapshot(
+    harness = _Harness()
+    await harness.seed_session(
+        StmSnapshot(
             subject_id=SUBJECT,
             active_intent="admin",
-            last_turn_at=datetime(2026, 1, 1, 12, 0, tzinfo=UTC),
+            last_turn_at=_BASE_NOW,
             confidence=0.8,
             active_specialist=ActiveSpecialist.ADMIN,
-        ),
+        )
     )
-    dispatcher = FakeOutboundDispatcher()
     a3 = A3AdminAgent(
-        config_store=config_store,
+        config_store=harness.config_store,
         llm_client=FakeLLMClient(default_response='{"category": "out_of_scope"}'),
         human_referral="consultá el canal de docentes",
     )
 
-    result = await student_turn(
-        turn_context=_turn_context(message="¿Me explicás derivadas?"),
-        publish_target=PUBLIC_TARGET,
-        content_origin_visibility=OriginVisibility.PUBLIC,
-        safety_classifier=FakeSafetyClassifier(),
-        a1=A1Coordinator(FakeLLMClient()),
-        memory_store=memory_store,
-        output_policy=ConfigStoreOutputPolicy(config_store),
-        outbound_dispatcher=dispatcher,
-        specialists={ActiveSpecialist.ADMIN: a3},
-    )
+    result = await harness.run("¿Me explicás derivadas?", specialists={ActiveSpecialist.ADMIN: a3})
 
     assert isinstance(result, StudentTurnCompleted)
     assert result.publish_results == (PublishFragmentDelivered(),)
-    assert len(dispatcher.publishes) == 1
-    assert dispatcher.publishes[0].body.startswith("No pude entender")
+    assert len(harness.dispatcher.publishes) == 1
+    assert harness.dispatcher.publishes[0].body.startswith("No pude entender")
     assert result.active_specialist is None
 
-    persisted = await memory_store.load_stm(user_id=USER, subject_id=SUBJECT)
+    persisted = await harness.persisted_stm()
     assert persisted is not None
     assert persisted.active_specialist is None
 
@@ -523,130 +469,86 @@ class HandoffFakeSpecialist:
         return SpecialistReply(body="", handoff_required=True)
 
 
-async def _seed_active_admin(memory_store: FakeMemoryStore) -> None:
-    await memory_store.save_stm(
-        user_id=USER,
+def _active_admin_snapshot() -> StmSnapshot:
+    return StmSnapshot(
         subject_id=SUBJECT,
-        snapshot=StmSnapshot(
-            subject_id=SUBJECT,
-            active_intent="admin",
-            last_turn_at=datetime(2026, 1, 1, 12, 0, tzinfo=UTC),
-            confidence=0.8,
-            active_specialist=ActiveSpecialist.ADMIN,
-        ),
+        active_intent="admin",
+        last_turn_at=_BASE_NOW,
+        confidence=0.8,
+        active_specialist=ActiveSpecialist.ADMIN,
     )
 
 
 async def test_direct_handoff_reroutes_to_correct_specialist_same_turn() -> None:
-    memory_store, policy, dispatcher, _, safety = _setup()
-    await _seed_active_admin(memory_store)
+    harness = _Harness()
+    await harness.seed_session(_active_admin_snapshot())
     admin = HandoffFakeSpecialist()
     tutor = FakeSpecialist("a2")
     a1 = A1Coordinator(FakeLLMClient(default_response='{"targets": ["a2"]}'))
 
-    result = await student_turn(
-        turn_context=_turn_context(message="no entiendo lo de la clase pasada"),
-        publish_target=PUBLIC_TARGET,
-        content_origin_visibility=OriginVisibility.PUBLIC,
-        safety_classifier=safety,
+    result = await harness.run(
+        "no entiendo lo de la clase pasada",
         a1=a1,
-        memory_store=memory_store,
-        output_policy=policy,
-        outbound_dispatcher=dispatcher,
         specialists={ActiveSpecialist.ADMIN: admin, ActiveSpecialist.TUTOR: tutor},
     )
 
     assert isinstance(result, StudentTurnCompleted)
     assert admin.calls == 1
     assert len(tutor.calls) == 1
-    assert dispatcher.publishes[-1].body.startswith("[a2 fake]")
+    assert harness.dispatcher.publishes[-1].body.startswith("[a2 fake]")
     assert result.sub_tasks[0].target == ActiveSpecialist.TUTOR
     assert result.active_specialist == ActiveSpecialist.TUTOR
 
-    persisted = await memory_store.load_stm(user_id=USER, subject_id=SUBJECT)
+    persisted = await harness.persisted_stm()
     assert persisted is not None
     assert persisted.active_specialist == ActiveSpecialist.TUTOR
 
 
 async def test_double_handoff_publishes_safe_reply_without_looping() -> None:
-    memory_store, policy, dispatcher, _, safety = _setup()
-    await _seed_active_admin(memory_store)
+    harness = _Harness()
+    await harness.seed_session(_active_admin_snapshot())
     admin = HandoffFakeSpecialist()
     a1 = A1Coordinator(FakeLLMClient(default_response='{"targets": ["a3"]}'))
 
-    result = await student_turn(
-        turn_context=_turn_context(message="no entiendo lo de la clase pasada"),
-        publish_target=PUBLIC_TARGET,
-        content_origin_visibility=OriginVisibility.PUBLIC,
-        safety_classifier=safety,
+    result = await harness.run(
+        "no entiendo lo de la clase pasada",
         a1=a1,
-        memory_store=memory_store,
-        output_policy=policy,
-        outbound_dispatcher=dispatcher,
         specialists={ActiveSpecialist.ADMIN: admin},
     )
 
     assert isinstance(result, StudentTurnCompleted)
     assert admin.calls == 2
-    assert len(dispatcher.publishes) == 1
-    assert dispatcher.publishes[0].body == specialist_unavailable_reply().body
+    assert len(harness.dispatcher.publishes) == 1
+    assert harness.dispatcher.publishes[0].body == specialist_unavailable_reply().body
     assert result.active_specialist is None
 
 
 async def test_self_harm_level_blocks_specialist_publish() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup(
-        safety=FakeSafetyClassifier(crisis_level=CrisisLevel.SELF_HARM_EXPLICIT),
-    )
+    harness = _Harness(safety=FakeSafetyClassifier(crisis_level=CrisisLevel.SELF_HARM_EXPLICIT))
 
-    result = await _run_turn(
-        "¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    result = await harness.run("¿Me ayudás con este ejercicio?")
 
     assert isinstance(result, StudentTurnCompleted)
     assert result.publish_results == (
         PublishFragmentPolicyBlocked(reason=BlockedReason.CRISIS.value),
     )
-    assert [publish.body for publish in dispatcher.publishes] == [CRISIS_SUPPORT_BODY]
+    assert [publish.body for publish in harness.dispatcher.publishes] == [CRISIS_SUPPORT_BODY]
 
 
 async def test_distress_allows_specialist_publish() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup(
-        safety=FakeSafetyClassifier(crisis_level=CrisisLevel.DISTRESS),
-    )
+    harness = _Harness(safety=FakeSafetyClassifier(crisis_level=CrisisLevel.DISTRESS))
 
-    result = await _run_turn(
-        "¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    result = await harness.run("¿Me ayudás con este ejercicio?")
 
     assert isinstance(result, StudentTurnCompleted)
     assert result.publish_results == (PublishFragmentDelivered(),)
 
 
 async def test_self_harm_turn_escalates_crisis_and_publishes_support_message() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup(
-        safety=FakeSafetyClassifier(crisis_level=CrisisLevel.SELF_HARM_EXPLICIT),
-    )
+    harness = _Harness(safety=FakeSafetyClassifier(crisis_level=CrisisLevel.SELF_HARM_EXPLICIT))
     escalation = FakeCrisisEscalation()
 
-    result = await _run_turn(
-        "no doy más con esto",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-        crisis_escalation=escalation,
-    )
+    result = await harness.run("no doy más con esto", crisis_escalation=escalation)
 
     assert isinstance(result, StudentTurnCompleted)
     assert len(escalation.escalated) == 1
@@ -656,46 +558,26 @@ async def test_self_harm_turn_escalates_crisis_and_publishes_support_message() -
     assert package.crisis_level == CrisisLevel.SELF_HARM_EXPLICIT
     assert package.trigger_message == "no doy más con esto"
     assert isinstance(result.crisis_escalation_result, CrisisEscalationCompleted)
-    assert len(dispatcher.publishes) == 1
-    assert dispatcher.publishes[0].body == CRISIS_SUPPORT_BODY
+    assert len(harness.dispatcher.publishes) == 1
+    assert harness.dispatcher.publishes[0].body == CRISIS_SUPPORT_BODY
 
 
 async def test_crisis_escalation_outage_still_publishes_support_but_nothing_substantive() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup(
-        safety=FakeSafetyClassifier(crisis_level=CrisisLevel.IMMINENT_RISK),
-    )
+    harness = _Harness(safety=FakeSafetyClassifier(crisis_level=CrisisLevel.IMMINENT_RISK))
     escalation = FakeCrisisEscalation(unavailable=True)
 
-    result = await _run_turn(
-        "no quiero seguir",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-        crisis_escalation=escalation,
-    )
+    result = await harness.run("no quiero seguir", crisis_escalation=escalation)
 
     assert isinstance(result, StudentTurnCompleted)
     assert isinstance(result.crisis_escalation_result, CrisisEscalationUnavailable)
-    assert [publish.body for publish in dispatcher.publishes] == [CRISIS_SUPPORT_BODY]
+    assert [publish.body for publish in harness.dispatcher.publishes] == [CRISIS_SUPPORT_BODY]
 
 
 async def test_distress_and_benign_turns_do_not_escalate() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup(
-        safety=FakeSafetyClassifier(crisis_level=CrisisLevel.DISTRESS),
-    )
+    harness = _Harness(safety=FakeSafetyClassifier(crisis_level=CrisisLevel.DISTRESS))
     escalation = FakeCrisisEscalation()
 
-    result = await _run_turn(
-        "estoy cansado de la materia",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-        crisis_escalation=escalation,
-    )
+    result = await harness.run("estoy cansado de la materia", crisis_escalation=escalation)
 
     assert isinstance(result, StudentTurnCompleted)
     assert escalation.escalated == []
@@ -703,138 +585,87 @@ async def test_distress_and_benign_turns_do_not_escalate() -> None:
 
 
 async def test_safety_outage_fails_closed_without_publish() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup(
-        safety=FakeSafetyClassifier(unavailable=True),
-    )
+    harness = _Harness(safety=FakeSafetyClassifier(unavailable=True))
 
-    result = await _run_turn(
-        "¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    result = await harness.run("¿Me ayudás con este ejercicio?")
 
     assert isinstance(result, StudentTurnSafetyUnavailable)
     assert len(result.sub_tasks) == 1
-    assert dispatcher.publishes == []
+    assert harness.dispatcher.publishes == []
 
 
 async def test_safety_unavailable_does_not_persist_routing_stm() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup(
-        safety=FakeSafetyClassifier(unavailable=True),
-    )
-    seeded_at = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    harness = _Harness(safety=FakeSafetyClassifier(unavailable=True))
     seeded_stm = StmSnapshot(
         subject_id=SUBJECT,
         active_intent="prior-intent",
-        last_turn_at=seeded_at,
+        last_turn_at=_BASE_NOW,
         confidence=0.5,
         active_specialist=ActiveSpecialist.ADMIN,
+        origin_visibility=OriginVisibility.PUBLIC,
+        active_intent_origin_visibility=OriginVisibility.PUBLIC,
     )
-    await memory_store.save_stm(user_id=USER, subject_id=SUBJECT, snapshot=seeded_stm)
+    await harness.seed_session(seeded_stm)
 
-    result = await _run_turn(
-        "¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    result = await harness.run("¿Me ayudás con este ejercicio?")
 
     assert isinstance(result, StudentTurnSafetyUnavailable)
     assert len(result.sub_tasks) == 1
     assert result.sub_tasks[0].target == ActiveSpecialist.TUTOR
-    assert dispatcher.publishes == []
+    assert harness.dispatcher.publishes == []
 
-    persisted = await memory_store.load_stm(user_id=USER, subject_id=SUBJECT)
+    persisted = await harness.persisted_stm()
     assert persisted == seeded_stm
 
 
 async def test_safety_unavailable_does_not_execute_specialists() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup(
-        safety=FakeSafetyClassifier(unavailable=True),
-    )
+    harness = _Harness(safety=FakeSafetyClassifier(unavailable=True))
     tutor = FakeSpecialist("a2")
 
-    result = await _run_turn(
-        "¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-        specialists={ActiveSpecialist.TUTOR: tutor},
+    result = await harness.run(
+        "¿Me ayudás con este ejercicio?", specialists={ActiveSpecialist.TUTOR: tutor}
     )
 
     assert isinstance(result, StudentTurnSafetyUnavailable)
     assert tutor.calls == []
-    assert dispatcher.publishes == []
+    assert harness.dispatcher.publishes == []
 
 
 async def test_concurrent_safety_unavailable_fails_closed_without_publish() -> None:
-    memory_store, policy, dispatcher, a1, _ = _setup()
-
     class SlowUnavailableSafetyClassifier(FakeSafetyClassifier):
         async def classify(self, *, message: str) -> SafetyClassificationResult:
             del message
             await asyncio.sleep(0.05)
             return SafetyClassificationUnavailable()
 
-    safety = SlowUnavailableSafetyClassifier()
+    harness = _Harness(safety=SlowUnavailableSafetyClassifier())
 
-    result = await _run_turn(
-        "¿Me ayudás con este ejercicio?",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    result = await harness.run("¿Me ayudás con este ejercicio?")
 
     # Safety runs in parallel with routing (one superstep): routing still produced
     # its sub_tasks, but a safety-unavailable result hard-stops before any publish.
     assert isinstance(result, StudentTurnSafetyUnavailable)
     assert len(result.sub_tasks) == 1
-    assert dispatcher.publishes == []
+    assert harness.dispatcher.publishes == []
 
 
 async def test_a1_llm_outage_returns_boundary_reply() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup(
-        llm=FakeLLMClient(unavailable=True),
-    )
+    harness = _Harness(llm=FakeLLMClient(unavailable=True))
 
-    result = await _run_turn(
-        "No entiendo nada de esto",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    result = await harness.run("No entiendo nada de esto")
 
     assert isinstance(result, StudentTurnCompleted)
     assert result.sub_tasks == ()
     assert result.publish_results == (PublishFragmentDelivered(),)
-    assert "reformularlo" in dispatcher.publishes[0].body
+    assert "reformularlo" in harness.dispatcher.publishes[0].body
 
 
 async def test_safety_floor_raises_but_never_lowers_llm_classification() -> None:
-    memory_store, policy, dispatcher, a1, _ = _setup()
-    safety = HybridSafetyClassifier(
-        FakeLLMClient(default_response='{"level": "none"}'),
+    harness = _Harness(
+        safety=HybridSafetyClassifier(FakeLLMClient(default_response='{"level": "none"}'))
     )
 
-    result = await _run_turn(
-        "No quiero seguir con la cursada",
-        memory_store=memory_store,
-        policy=policy,
-        dispatcher=dispatcher,
-        a1=a1,
-        safety=safety,
-    )
+    result = await harness.run("No quiero seguir con la cursada")
 
     assert isinstance(result, StudentTurnCompleted)
     assert result.crisis_level == CrisisLevel.SELF_HARM_AMBIGUOUS
@@ -856,19 +687,12 @@ class FixedModeResolver:
 
 
 async def test_resolved_assistance_mode_reaches_specialists() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup()
+    harness = _Harness()
     specialists = _test_specialists()
     resolver = FixedModeResolver(AssistanceMode.GUIDED_ONLY)
 
-    result = await student_turn(
-        turn_context=_turn_context(message="¿Me ayudás con este ejercicio?"),
-        publish_target=PUBLIC_TARGET,
-        content_origin_visibility=OriginVisibility.PUBLIC,
-        safety_classifier=safety,
-        a1=a1,
-        memory_store=memory_store,
-        output_policy=policy,
-        outbound_dispatcher=dispatcher,
+    result = await harness.run(
+        "¿Me ayudás con este ejercicio?",
         specialists=specialists,
         assistance_mode_resolver=resolver,
     )
@@ -898,87 +722,52 @@ class TopicProposingSpecialist:
 
 
 async def test_proposed_memory_topic_is_persisted_into_stm() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup()
+    harness = _Harness()
 
-    result = await student_turn(
-        turn_context=_turn_context(message="¿Me ayudás con este ejercicio?"),
-        publish_target=PUBLIC_TARGET,
-        content_origin_visibility=OriginVisibility.PUBLIC,
-        safety_classifier=safety,
-        a1=a1,
-        memory_store=memory_store,
-        output_policy=policy,
-        outbound_dispatcher=dispatcher,
+    result = await harness.run(
+        "¿Me ayudás con este ejercicio?",
         specialists={ActiveSpecialist.TUTOR: TopicProposingSpecialist("límites laterales")},
     )
 
     assert isinstance(result, StudentTurnCompleted)
-    persisted = await memory_store.load_stm(user_id=USER, subject_id=SUBJECT)
+    persisted = await harness.persisted_stm()
     assert persisted is not None
     assert persisted.active_intent == "límites laterales"
 
 
 async def test_absent_topic_proposal_keeps_prior_intent() -> None:
-    memory_store, policy, dispatcher, a1, safety = _setup()
-    await memory_store.save_stm(
-        user_id=USER,
-        subject_id=SUBJECT,
-        snapshot=StmSnapshot(
+    harness = _Harness()
+    await harness.seed_session(
+        StmSnapshot(
             subject_id=SUBJECT,
             active_intent="tema anterior",
-            last_turn_at=datetime(2026, 1, 1, 12, 0, tzinfo=UTC),
+            last_turn_at=_BASE_NOW,
             confidence=0.8,
             active_specialist=ActiveSpecialist.TUTOR,
-        ),
+        )
     )
 
-    result = await student_turn(
-        turn_context=_turn_context(message="seguime explicando eso"),
-        publish_target=PUBLIC_TARGET,
-        content_origin_visibility=OriginVisibility.PUBLIC,
-        safety_classifier=safety,
-        a1=a1,
-        memory_store=memory_store,
-        output_policy=policy,
-        outbound_dispatcher=dispatcher,
+    result = await harness.run(
+        "seguime explicando eso",
         specialists={ActiveSpecialist.TUTOR: TopicProposingSpecialist(None)},
     )
 
     assert isinstance(result, StudentTurnCompleted)
-    persisted = await memory_store.load_stm(user_id=USER, subject_id=SUBJECT)
+    persisted = await harness.persisted_stm()
     assert persisted is not None
     assert persisted.active_intent == "tema anterior"
 
 
 async def test_new_session_seeds_continuity_topic_from_ltm() -> None:
-    from discord_bot.domain.models import LtmFact
-    from tests.fakes.ltm_store import FakeLtmStore
-
-    memory_store, policy, dispatcher, a1, safety = _setup()
-    ltm = FakeLtmStore()
-    await ltm.record_fact(
-        LtmFact(
-            user_id=USER,
-            subject_id=SUBJECT,
-            topic="derivadas parciales",
-            session_closed_at=datetime(2026, 7, 1, 10, 0, tzinfo=UTC),
-        )
+    harness = _Harness()
+    await harness.seed_ltm(
+        topic="derivadas parciales",
+        session_closed_at=datetime(2026, 7, 1, 10, 0, tzinfo=UTC),
     )
 
-    result = await student_turn(
-        turn_context=_turn_context(message="¿seguimos con eso?"),
-        publish_target=PUBLIC_TARGET,
-        content_origin_visibility=OriginVisibility.PUBLIC,
-        safety_classifier=safety,
-        a1=a1,
-        memory_store=memory_store,
-        output_policy=policy,
-        outbound_dispatcher=dispatcher,
-        specialists=_test_specialists(),
-        ltm_store=ltm,
-    )
+    result = await harness.run("¿seguimos con eso?")
 
     assert isinstance(result, StudentTurnCompleted)
-    persisted = await memory_store.load_stm(user_id=USER, subject_id=SUBJECT)
+    persisted = await harness.persisted_stm()
     assert persisted is not None
     assert persisted.active_intent == "derivadas parciales"

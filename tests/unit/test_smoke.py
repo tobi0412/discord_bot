@@ -25,16 +25,36 @@ def test_main_runs_live_client_with_configured_token(
     monkeypatch.setenv("DISCORD_TOKEN", "discord-token")
     monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
     monkeypatch.setenv("LITELLM_MODEL_DEFAULT", "openai/gpt-4o-mini")
-    monkeypatch.setattr(main_module, "build_live_discord_client", lambda settings: client)
+    monkeypatch.setattr(main_module, "build_checkpointer", lambda settings=None: _FakeAsyncCM())
+    monkeypatch.setattr(main_module, "build_store", lambda settings=None: _FakeAsyncCM())
+    monkeypatch.setattr(
+        main_module,
+        "build_live_discord_client",
+        lambda settings, *, saver, store: client,
+    )
 
     main_module.main()
 
     assert client.tokens == ["discord-token"]
 
 
+class _FakeAsyncCM:
+    async def __aenter__(self) -> object:
+        return object()
+
+    async def __aexit__(self, *exc: object) -> bool:
+        return False
+
+
 class _FakeLiveClient:
     def __init__(self) -> None:
         self.tokens: list[str] = []
 
-    def run(self, token: str) -> None:
+    async def __aenter__(self) -> _FakeLiveClient:
+        return self
+
+    async def __aexit__(self, *exc: object) -> bool:
+        return False
+
+    async def start(self, token: str) -> None:
         self.tokens.append(token)

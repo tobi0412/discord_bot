@@ -12,6 +12,7 @@ from discord_bot.domain.ports.config_update_draft_store import ConfigUpdateDraft
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.discord_membership import DiscordMembershipReader
 from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationStore
+from discord_bot.domain.ports.dm_subject_binding import DmSubjectBinding
 from discord_bot.domain.ports.dm_subject_candidate_resolver import DmSubjectCandidateResolver
 from discord_bot.domain.ports.embedding_client import (
     TextEmbeddingClient,
@@ -41,7 +42,6 @@ from discord_bot.domain.ports.llm_client import (
     LlmCompletionSuccess,
     LlmCompletionUnavailable,
 )
-from discord_bot.domain.ports.memory_store import MemoryStore
 from discord_bot.domain.ports.observability import (
     NoopTraceRecorder,
     SpanId,
@@ -80,6 +80,7 @@ from discord_bot.domain.ports.safety_classifier import (
     SafetyClassificationUnavailable,
     SafetyClassifier,
 )
+from discord_bot.domain.ports.student_memory_admin import StudentMemoryAdmin
 from discord_bot.domain.ports.subject_registry import SubjectRegistrationWriter, SubjectRegistry
 from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouterRequest
 from discord_bot.domain.ports.vector_store import VectorStore
@@ -100,6 +101,7 @@ __all__ = [
     "KbStore",
     "KbWriteResult",
     "KbWriteUnavailable",
+    "DmSubjectBinding",
     "DmSubjectCandidateResolver",
     "FeedbackEntryStored",
     "FeedbackStore",
@@ -113,7 +115,6 @@ __all__ = [
     "LlmCompletionResult",
     "LlmCompletionSuccess",
     "LlmCompletionUnavailable",
-    "MemoryStore",
     "NoopTraceRecorder",
     "OutboundDeliveryObserver",
     "OutboundDeliveryRetryPolicy",
@@ -134,6 +135,7 @@ __all__ = [
     "SafetyClassificationResult",
     "SafetyClassificationUnavailable",
     "SafetyClassifier",
+    "StudentMemoryAdmin",
     "SubjectRegistry",
     "SubjectRegistrationWriter",
     "SubjectRouter",

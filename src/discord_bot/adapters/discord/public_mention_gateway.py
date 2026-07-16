@@ -28,14 +28,13 @@ from discord_bot.domain.models import (
     OriginVisibility,
     ParticipantRole,
     Resolved,
-    StmSnapshot,
     SubjectId,
     SubjectRegistration,
     TurnContext,
     UserId,
 )
 from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationStore
-from discord_bot.domain.ports.memory_store import MemoryStore
+from discord_bot.domain.ports.dm_subject_binding import DmSubjectBinding
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatcher,
     OutboundDispatchRequest,
@@ -205,7 +204,7 @@ class StudentMessageGateway:
         subject_registry: SubjectRegistry,
         turn_handler: PublicMentionTurnHandler,
         dm_disambiguation_store: DmDisambiguationStore | None = None,
-        memory_store: MemoryStore | None = None,
+        dm_binding: DmSubjectBinding | None = None,
         outbound_dispatcher: OutboundDispatcher | None = None,
         subject_choice_interpreter: SubjectChoiceInterpreter | None = None,
         crisis_command_handler: CrisisThreadCommandHandler | None = None,
@@ -217,7 +216,7 @@ class StudentMessageGateway:
         self._subject_registry = subject_registry
         self._turn_handler = turn_handler
         self._dm_disambiguation_store = dm_disambiguation_store
-        self._memory_store = memory_store
+        self._dm_binding = dm_binding
         self._outbound_dispatcher = outbound_dispatcher
         self._subject_choice_interpreter = subject_choice_interpreter
         self._crisis_command_handler = crisis_command_handler
@@ -420,7 +419,7 @@ class StudentMessageGateway:
         if not self._dm_ready():
             return False
         assert self._dm_disambiguation_store is not None
-        assert self._memory_store is not None
+        assert self._dm_binding is not None
 
         sanitized_message = message.content.strip()
         if sanitized_message == "":
@@ -437,9 +436,7 @@ class StudentMessageGateway:
                     pending=pending,
                 )
 
-            bound_subject_id = await self._memory_store.load_bound_subject_id(
-                user_id=user_id,
-            )
+            bound_subject_id = await self._dm_binding.bound_subject(user_id=user_id)
             resolution = await self._subject_router.resolve(
                 SubjectRouterRequest(
                     user_id=user_id,
@@ -472,7 +469,7 @@ class StudentMessageGateway:
     def _dm_ready(self) -> bool:
         return (
             self._dm_disambiguation_store is not None
-            and self._memory_store is not None
+            and self._dm_binding is not None
             and self._outbound_dispatcher is not None
             and self._subject_choice_interpreter is not None
         )
@@ -486,7 +483,7 @@ class StudentMessageGateway:
         pending: DmDisambiguationPending,
     ) -> bool:
         assert self._dm_disambiguation_store is not None
-        assert self._memory_store is not None
+        assert self._dm_binding is not None
         assert self._subject_choice_interpreter is not None
 
         candidates = await self._registrations_for_subjects(pending.candidate_subject_ids)
@@ -508,17 +505,6 @@ class StudentMessageGateway:
             return True
 
         await self._dm_disambiguation_store.clear_pending(user_id=user_id)
-        await self._memory_store.save_stm(
-            user_id=user_id,
-            subject_id=choice,
-            snapshot=StmSnapshot(
-                subject_id=choice,
-                active_intent=None,
-                last_turn_at=self._now(),
-                confidence=None,
-                active_specialist=None,
-            ),
-        )
         await self._run_dm_turn(
             message=message,
             user_id=user_id,
@@ -617,6 +603,10 @@ class StudentMessageGateway:
         subject_id: SubjectId,
         sanitized_message: str,
     ) -> None:
+        if self._dm_binding is not None:
+            # Bind (and refresh the 30-min window) on the explicit DM turn — not on the
+            # publicar: transfer early-return, matching the retired open-STM refresh.
+            await self._dm_binding.bind(user_id=user_id, subject_id=subject_id)
         turn_context = TurnContext(
             subject_id=subject_id,
             user_id=user_id,

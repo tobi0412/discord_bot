@@ -4,22 +4,18 @@ Behavior-preserving relocation of the former `student_turn` pipeline: nodes run
 the existing agents with today's hand-parsed JSON (native tool-calling arrives in
 #126/#127). Isolation keys + injected ports ride `Runtime[Context]` (never
 checkpointed, never model-supplied); `TurnState` carries per-turn scratch plus the
-durable STM snapshot. `MemoryStore` stays the STM authority for this slice (#128
-migrates STM onto the checkpointer).
+durable `stm` snapshot channel — STM authority is the checkpointer (#128), and all
+Store/pointer I/O lives in the `graph/memory` session wrapper, not these nodes.
 """
 
 from __future__ import annotations
 
-import contextlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Any, TypedDict, cast
-from uuid import uuid4
+from typing import Annotated, Any, TypedDict
 
-from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
@@ -45,8 +41,6 @@ from discord_bot.domain.models import (
 )
 from discord_bot.domain.ports.assistance_mode_resolver import AssistanceModeResolver
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
-from discord_bot.domain.ports.ltm_store import LtmStore
-from discord_bot.domain.ports.memory_store import MemoryStore
 from discord_bot.domain.ports.observability import TraceEventKind, TraceOutcome, TraceRecorder
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatcher,
@@ -204,13 +198,12 @@ class Context:
     content_origin_visibility: OriginVisibility
     safety_classifier: SafetyClassifier
     a1: A1Coordinator
-    memory_store: MemoryStore
     output_policy: OutputPolicy
     outbound_dispatcher: OutboundDispatcher
     specialists: SpecialistRegistry
+    turn_started_at: datetime
     crisis_escalation: CrisisEscalation | None = None
     assistance_mode_resolver: AssistanceModeResolver | None = None
-    ltm_store: LtmStore | None = None
     trace_recorder: TraceRecorder | None = None
 
 
@@ -233,6 +226,7 @@ class TurnState(TypedDict, total=False):
     # per-turn scratch (reset by begin_turn)
     message: str
     seed_stm: StmSnapshot | None
+    routing_stm: StmSnapshot | None
     safety_available: bool
     crisis_level: CrisisLevel
     routing: AgentRoutingResult | None
@@ -260,45 +254,30 @@ class _WorkerInput(TypedDict):
 # --- nodes ------------------------------------------------------------------
 
 
-async def _load_stm(
-    *,
-    memory_store: MemoryStore,
-    user_id: UserId,
-    subject_id: SubjectId,
-    seed_stm: StmSnapshot | None,
-    ltm_store: LtmStore | None,
-) -> StmSnapshot:
-    loaded = await memory_store.load_stm(user_id=user_id, subject_id=subject_id)
-    if loaded is not None:
-        return loaded
-    if seed_stm is not None:
-        return seed_stm
-    continuity_topic: str | None = None
-    if ltm_store is not None:
-        fact = await ltm_store.latest_topic(user_id=user_id, subject_id=subject_id)
-        if fact is not None:
-            continuity_topic = fact.topic
-    return StmSnapshot(
-        subject_id=subject_id,
-        active_intent=continuity_topic,
-        last_turn_at=None,
-        confidence=None,
-        active_specialist=None,
-    )
-
-
 async def begin_turn(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:
-    """Load STM (MemoryStore authority + LTM fallback) and scrub per-turn scratch."""
-    ctx = runtime.context
-    stm = await _load_stm(
-        memory_store=ctx.memory_store,
-        user_id=ctx.user_id,
-        subject_id=ctx.subject_id,
-        seed_stm=state.get("seed_stm"),
-        ltm_store=ctx.ltm_store,
-    )
+    """Seed STM from the checkpoint (session reuse) or wrapper (new session); scrub scratch.
+
+    STM is the durable ``stm`` checkpoint channel: on session reuse it survives from
+    the prior turn; on a new session the wrapper supplies ``seed_stm`` (LTM continuity
+    topic). All Store/checkpointer I/O lives in the session wrapper, not this node.
+    """
+    checkpoint_stm = state.get("stm")
+    seed_stm = state.get("seed_stm")
+    routing_stm = seed_stm or checkpoint_stm
+    if routing_stm is None:
+        routing_stm = StmSnapshot(
+            subject_id=runtime.context.subject_id,
+            active_intent=None,
+            last_turn_at=None,
+            confidence=None,
+            active_specialist=None,
+            origin_visibility=runtime.context.origin_visibility,
+            active_intent_origin_visibility=None,
+        )
+    durable_stm = checkpoint_stm or routing_stm
     return {
-        "stm": stm,
+        "stm": durable_stm,
+        "routing_stm": routing_stm,
         "safety_available": True,
         "crisis_level": CrisisLevel.NONE,
         "routing": None,
@@ -343,7 +322,11 @@ async def a1_router(state: TurnState, runtime: Runtime[Context]) -> dict[str, An
     async def _op() -> AgentRoutingResult:
         if rerouted:
             return await route_via_a1(message=message, a1=ctx.a1)
-        return await _route_first_pass(stm=state.get("stm"), message=message, a1=ctx.a1)
+        return await _route_first_pass(
+            stm=state.get("routing_stm"),
+            message=message,
+            a1=ctx.a1,
+        )
 
     routing = await observe_async(
         recorder,
@@ -532,9 +515,15 @@ async def publish(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]
 
 
 async def update_session_state(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:
-    """Resolve active_specialist + topic and persist STM (MemoryStore authority)."""
+    """Resolve active_specialist + topic and write the durable STM checkpoint channel.
+
+    STM authority is the checkpointer now: returning the ``stm`` channel persists it
+    for the session thread (the wrapper mirrors ``last_turn_at``/``active_intent`` onto
+    the pointer post-turn). Skipped entirely when safety is unavailable (hard-stop
+    before this node = no STM save).
+    """
     ctx = runtime.context
-    stm = state.get("stm")
+    stm = state.get("routing_stm") or state.get("stm")
     executions = state.get("executions", ())
     current = None if state.get("rerouted", False) else (stm.active_specialist if stm else None)
     updated_specialist = _resolve_active_specialist(
@@ -550,18 +539,22 @@ async def update_session_state(state: TurnState, runtime: Runtime[Context]) -> d
         ),
         None,
     )
-    await ctx.memory_store.save_stm(
-        user_id=ctx.user_id,
-        subject_id=ctx.subject_id,
-        snapshot=StmSnapshot(
+    return {
+        "active_specialist": updated_specialist,
+        "stm": StmSnapshot(
             subject_id=ctx.subject_id,
             active_intent=proposed_topic or (stm.active_intent if stm else None),
-            last_turn_at=datetime.now(UTC),
+            last_turn_at=ctx.turn_started_at,
             confidence=stm.confidence if stm else None,
             active_specialist=updated_specialist,
+            origin_visibility=ctx.origin_visibility,
+            active_intent_origin_visibility=(
+                ctx.origin_visibility
+                if proposed_topic is not None
+                else (stm.active_intent_origin_visibility if stm else None)
+            ),
         ),
-    )
-    return {"active_specialist": updated_specialist}
+    }
 
 
 # --- trace outcome helpers --------------------------------------------------
@@ -637,27 +630,3 @@ def build_turn_graph(
 
 async def _gate_passthrough(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:
     return {}
-
-
-_CHECKPOINTER: BaseCheckpointSaver[Any] = InMemorySaver()
-TURN_GRAPH: CompiledStateGraph[TurnState, Context, TurnState, TurnState] = build_turn_graph(
-    _CHECKPOINTER
-)
-
-
-async def run_turn(initial: TurnState, context: Context) -> TurnState:
-    """Invoke the compiled turn_graph on a fresh thread; delete it afterwards.
-
-    STM authority is `MemoryStore` for this slice, so no cross-turn checkpoint
-    continuity is needed — a unique per-invoke `thread_id` keeps invocations
-    isolated (and tests hermetic), and the thread is deleted so the in-memory
-    saver does not accumulate.
-    """
-    thread_id = uuid4().hex
-    config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
-    try:
-        result = await TURN_GRAPH.ainvoke(initial, config=config, context=context)
-    finally:
-        with contextlib.suppress(Exception):
-            await _CHECKPOINTER.adelete_thread(thread_id)
-    return cast(TurnState, result)

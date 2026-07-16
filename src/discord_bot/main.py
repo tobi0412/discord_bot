@@ -6,11 +6,12 @@ import argparse
 import asyncio
 import sys
 from contextlib import AbstractAsyncContextManager
-from datetime import timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.store.base import BaseStore
 from langgraph.store.postgres.aio import AsyncPostgresStore
 from pydantic import ValidationError
 from sqlalchemy import create_engine
@@ -54,7 +55,6 @@ from discord_bot.adapters.persistence.sqlalchemy_follow_up_store import (
     SqlAlchemyFollowUpStore,
 )
 from discord_bot.adapters.persistence.sqlalchemy_kb_store import SqlAlchemyKbStore
-from discord_bot.adapters.persistence.sqlalchemy_ltm_store import SqlAlchemyLtmStore
 from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
     SqlAlchemySubjectRegistry,
 )
@@ -67,20 +67,15 @@ from discord_bot.domain.models import (
     ConfigUpdateConfirmationRequest,
     GuildId,
     GuildProvisioningBlocked,
-    OriginVisibility,
     SubjectId,
     TeacherIngestRequest,
     TeacherIngestResult,
-    TurnContext,
     UserId,
 )
-from discord_bot.domain.ports.assistance_mode_resolver import AssistanceModeResolver
 from discord_bot.domain.ports.config_store import ConfigStore
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.embedding_client import TextEmbeddingClient
 from discord_bot.domain.ports.llm_client import LLMClient
-from discord_bot.domain.ports.ltm_store import LtmStore
-from discord_bot.domain.ports.memory_store import MemoryStore
 from discord_bot.domain.ports.observability import NoopTraceRecorder, TraceRecorder
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatcher,
@@ -97,8 +92,13 @@ from discord_bot.graph.agents.a4_follow_up import A4FollowUpAgent
 from discord_bot.graph.agents.a5_feedback import A5FeedbackAgent
 from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.graph.agents.specialist import SpecialistRegistry
-from discord_bot.graph.pipeline.student_turn import student_turn
+from discord_bot.graph.memory.dm_binding import StoreDmSubjectBinding
+from discord_bot.graph.memory.memory_admin import CheckpointerStudentMemoryAdmin
+from discord_bot.graph.memory.opportunity_source import StoreFollowUpOpportunitySource
+from discord_bot.graph.memory.session_memory import SessionMemory
+from discord_bot.graph.memory.session_turn import SessionTurnRunner
 from discord_bot.graph.pipeline.teacher_ingest import teacher_ingest
+from discord_bot.graph.pipeline.turn_graph import build_turn_graph
 from discord_bot.graph.publishing.dm_transfer import (
     dm_transfer_reply_body,
     transfer_dm_fragment,
@@ -110,10 +110,6 @@ from discord_bot.infrastructure.dm_subject_candidate_resolver import (
 from discord_bot.infrastructure.in_memory_subject_router import InMemorySubjectRouter
 from discord_bot.infrastructure.logging_outbound_delivery_observer import (
     LoggingOutboundDeliveryObserver,
-)
-from discord_bot.infrastructure.memory_store import (
-    DEFAULT_SESSION_INACTIVITY_TIMEOUT,
-    InProcessMemoryStore,
 )
 from discord_bot.infrastructure.outbound_delivery_retry import BoundedOutboundDeliveryRetryPolicy
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
@@ -181,18 +177,6 @@ def build_outbound_dispatcher(
         subject_registry=subject_registry,
         retry_policy=BoundedOutboundDeliveryRetryPolicy(),
         delivery_observer=LoggingOutboundDeliveryObserver(),
-    )
-
-
-def build_memory_store(
-    *,
-    session_inactivity_timeout: timedelta = DEFAULT_SESSION_INACTIVITY_TIMEOUT,
-    ltm_store: LtmStore | None = None,
-) -> InProcessMemoryStore:
-    """Construct the runtime MemoryStore (volatile STM over persistent LTM)."""
-    return InProcessMemoryStore(
-        session_inactivity_timeout=session_inactivity_timeout,
-        ltm_store=ltm_store,
     )
 
 
@@ -309,8 +293,18 @@ def build_a6_curator(
     )
 
 
-def build_live_discord_client(settings: AppSettings | None = None) -> StudentMentionDiscordClient:
-    """Wire the live Discord client and public mention gateway."""
+def build_live_discord_client(
+    settings: AppSettings | None = None,
+    *,
+    saver: BaseCheckpointSaver[Any],
+    store: BaseStore,
+) -> StudentMentionDiscordClient:
+    """Wire the live Discord client and public mention gateway.
+
+    The (already-opened) async checkpointer + Store are injected by the entrypoint;
+    STM rides the checkpointer and LTM / DM binding ride the Store via the session
+    wrapper and the ``graph/memory`` units.
+    """
     resolved = settings or load_settings()
     trace_recorder = build_trace_recorder(resolved)
     llm_client = build_llm_client(resolved, trace_recorder=trace_recorder)
@@ -322,9 +316,15 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
     config_store = SqlAlchemyConfigStore(session)
     safety_classifier = HybridSafetyClassifier(llm_client)
     a1 = A1Coordinator(llm_client)
-    ltm_store = SqlAlchemyLtmStore(session)
-    memory_store = build_memory_store(ltm_store=ltm_store)
     output_policy = build_output_policy(config_store=config_store)
+
+    turn_graph = build_turn_graph(saver)
+    session_memory = SessionMemory(store=store, saver=saver)
+    dm_binding = StoreDmSubjectBinding(store=store)
+    opportunity_source = StoreFollowUpOpportunitySource(store=store)
+    memory_admin = CheckpointerStudentMemoryAdmin(
+        session_memory=session_memory, dm_binding=dm_binding
+    )
 
     client = StudentMentionDiscordClient(
         intents=public_mention_intents(),
@@ -379,7 +379,7 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
     )
     follow_up_store = SqlAlchemyFollowUpStore(session)
     follow_up_agent = A4FollowUpAgent(
-        opportunity_source=ltm_store,
+        opportunity_source=opportunity_source,
         follow_up_store=follow_up_store,
         crisis_case_store=crisis_case_store,
         outbound_dispatcher=outbound_dispatcher,
@@ -402,20 +402,20 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
             ),
         ),
         subject_registry=subject_registry,
-        turn_handler=_StudentTurnHandler(
+        turn_handler=SessionTurnRunner(
+            graph=turn_graph,
+            session_memory=session_memory,
             safety_classifier=safety_classifier,
             a1=a1,
-            memory_store=memory_store,
             output_policy=output_policy,
             outbound_dispatcher=outbound_dispatcher,
             specialists=specialists,
             crisis_escalation=crisis_escalation,
             assistance_mode_resolver=ConfigStoreOutputPolicy(config_store),
-            ltm_store=ltm_store,
             trace_recorder=trace_recorder,
         ),
         dm_disambiguation_store=dm_disambiguation_store,
-        memory_store=memory_store,
+        dm_binding=dm_binding,
         outbound_dispatcher=outbound_dispatcher,
         subject_choice_interpreter=a1,
         crisis_command_handler=crisis_escalation,
@@ -433,7 +433,7 @@ def build_live_discord_client(settings: AppSettings | None = None) -> StudentMen
     )
     client.memory_command_gateway = MemoryCommandGateway(
         subject_registry=subject_registry,
-        memory_store=memory_store,
+        admin=memory_admin,
         follow_up_store=follow_up_store,
     )
     client.slash_guild_ids_provider = _RegisteredGuildIdsProvider(subject_registry)
@@ -534,58 +534,6 @@ class _GuildJoinHandler:
         )
 
 
-class _StudentTurnHandler:
-    """Adapter-local callable that invokes the student_turn application pipeline."""
-
-    def __init__(
-        self,
-        *,
-        safety_classifier: SafetyClassifier,
-        a1: A1Coordinator,
-        memory_store: MemoryStore,
-        output_policy: OutputPolicy,
-        outbound_dispatcher: OutboundDispatcher,
-        specialists: SpecialistRegistry,
-        crisis_escalation: CrisisEscalation | None = None,
-        assistance_mode_resolver: AssistanceModeResolver | None = None,
-        ltm_store: LtmStore | None = None,
-        trace_recorder: TraceRecorder | None = None,
-    ) -> None:
-        self._safety_classifier = safety_classifier
-        self._a1 = a1
-        self._memory_store = memory_store
-        self._output_policy = output_policy
-        self._outbound_dispatcher = outbound_dispatcher
-        self._specialists = specialists
-        self._crisis_escalation = crisis_escalation
-        self._assistance_mode_resolver = assistance_mode_resolver
-        self._ltm_store = ltm_store
-        self._trace_recorder = trace_recorder
-
-    async def __call__(
-        self,
-        *,
-        turn_context: TurnContext,
-        publish_target: PublishTarget,
-        content_origin_visibility: OriginVisibility,
-    ) -> object:
-        return await student_turn(
-            turn_context=turn_context,
-            publish_target=publish_target,
-            content_origin_visibility=content_origin_visibility,
-            safety_classifier=self._safety_classifier,
-            a1=self._a1,
-            memory_store=self._memory_store,
-            output_policy=self._output_policy,
-            outbound_dispatcher=self._outbound_dispatcher,
-            specialists=self._specialists,
-            crisis_escalation=self._crisis_escalation,
-            assistance_mode_resolver=self._assistance_mode_resolver,
-            ltm_store=self._ltm_store,
-            trace_recorder=self._trace_recorder,
-        )
-
-
 def rebuild_kb_index_main() -> None:
     """Rebuild one subject's vector index from canonical KB Store contents."""
     parser = argparse.ArgumentParser(
@@ -632,11 +580,22 @@ def migrate_main() -> None:
     asyncio.run(setup_langgraph_schema(migrations.database_url_from_env()))
 
 
+async def _run_live_bot(settings: AppSettings) -> None:
+    """Open the async checkpointer + Store once, build the client, and run it.
+
+    The connections stay open for the whole process lifetime (STM/LTM/DM binding
+    all ride them) and close on shutdown when the ``async with`` blocks exit.
+    """
+    async with build_checkpointer(settings) as saver, build_store(settings) as store:
+        client = build_live_discord_client(settings, saver=saver, store=store)
+        async with client:
+            await client.start(settings.discord_token)
+
+
 def main() -> None:
     """Run the live Discord bot."""
     settings = load_settings()
-    client = build_live_discord_client(settings)
-    client.run(settings.discord_token)
+    asyncio.run(_run_live_bot(settings))
 
 
 def run() -> int:
