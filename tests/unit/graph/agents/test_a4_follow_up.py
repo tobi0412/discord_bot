@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, time, timedelta
 
+from langchain_core.messages import AIMessage
+from langgraph.store.memory import InMemoryStore
+
 from discord_bot.domain.models import (
     CrisisCase,
     CrisisCaseId,
@@ -17,9 +20,10 @@ from discord_bot.domain.models import (
     SubjectRegistration,
     UserId,
 )
-from discord_bot.graph.agents.a4_follow_up import A4FollowUpAgent
+from discord_bot.graph.agents.a4 import A4FollowUpAgent
+from tests.fakes.chat_model import FakeChatModel
 from tests.fakes.crisis_case_store import FakeCrisisCaseStore
-from tests.fakes.follow_up import FakeFollowUpOpportunitySource, FakeFollowUpStore
+from tests.fakes.follow_up import FakeFollowUpStore
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 
 SUBJECT = SubjectId("algebra")
@@ -51,10 +55,15 @@ def _registration(
     )
 
 
-def _opportunity(*, days_ago: int = 3, topic: str | None = "límites") -> FollowUpOpportunity:
+def _opportunity(
+    *,
+    days_ago: int = 3,
+    topic: str | None = "límites",
+    subject_id: SubjectId = SUBJECT,
+) -> FollowUpOpportunity:
     return FollowUpOpportunity(
         user_id=STUDENT,
-        subject_id=SUBJECT,
+        subject_id=subject_id,
         topic=topic,
         session_closed_at=NOW - timedelta(days=days_ago),
     )
@@ -65,15 +74,28 @@ def _agent(
     opportunities: tuple[FollowUpOpportunity, ...],
     store: FakeFollowUpStore | None = None,
     crisis_store: FakeCrisisCaseStore | None = None,
+    chat_model: FakeChatModel | None = None,
     now: datetime = NOW,
 ) -> tuple[A4FollowUpAgent, FakeFollowUpStore, FakeOutboundDispatcher]:
+    memory_store = InMemoryStore()
+    for index, opportunity in enumerate(opportunities):
+        memory_store.put(
+            ("ltm", str(opportunity.subject_id), str(opportunity.user_id)),
+            f"session-{index}",
+            {
+                "topic": opportunity.topic,
+                "session_closed_at": opportunity.session_closed_at.isoformat(),
+                "origin_visibility": "public",
+            },
+        )
     follow_up_store = store or FakeFollowUpStore()
     dispatcher = FakeOutboundDispatcher()
     agent = A4FollowUpAgent(
-        opportunity_source=FakeFollowUpOpportunitySource(opportunities),
+        store=memory_store,
         follow_up_store=follow_up_store,
         crisis_case_store=crisis_store or FakeCrisisCaseStore(),
         outbound_dispatcher=dispatcher,
+        chat_model=chat_model,
         now=lambda: now,
     )
     return agent, follow_up_store, dispatcher
@@ -213,6 +235,18 @@ async def test_sessions_outside_two_to_five_day_window_are_skipped() -> None:
     assert dispatcher.publishes == []
 
 
+async def test_store_search_is_partitioned_by_scheduler_subject() -> None:
+    agent, store, dispatcher = _agent(
+        opportunities=(_opportunity(subject_id=SubjectId("geometry"), topic="triángulos"),),
+    )
+    await _opt_in(store)
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 0
+    assert dispatcher.publishes == []
+
+
 async def test_at_most_one_dm_per_student_per_cycle() -> None:
     agent, store, dispatcher = _agent(
         opportunities=(_opportunity(topic="límites"), _opportunity(topic="series")),
@@ -241,20 +275,13 @@ async def test_most_recent_topic_bearing_opportunity_is_selected() -> None:
     assert "series" in dispatcher.publishes[0].body
 
 
-async def test_llm_drafted_body_is_used_with_opt_out_note_appended() -> None:
-    from tests.fakes.llm_client import FakeLLMClient
-
-    store = FakeFollowUpStore()
-    dispatcher = FakeOutboundDispatcher()
-    agent = A4FollowUpAgent(
-        opportunity_source=FakeFollowUpOpportunitySource((_opportunity(),)),
-        follow_up_store=store,
-        crisis_case_store=FakeCrisisCaseStore(),
-        outbound_dispatcher=dispatcher,
-        llm_client=FakeLLMClient(
-            default_response="¿Cómo venís con límites? Si querés repasamos algo puntual."
-        ),
-        now=lambda: NOW,
+async def test_chat_model_draft_is_used_with_opt_out_note_appended() -> None:
+    chat_model = FakeChatModel(
+        [AIMessage(content="¿Cómo venís con límites? Si querés repasamos algo puntual.")]
+    )
+    agent, store, dispatcher = _agent(
+        opportunities=(_opportunity(),),
+        chat_model=chat_model,
     )
     await _opt_in(store)
 
@@ -264,20 +291,13 @@ async def test_llm_drafted_body_is_used_with_opt_out_note_appended() -> None:
     body = dispatcher.publishes[0].body
     assert body.startswith("¿Cómo venís con límites?")
     assert "/seguimiento-desactivar" in body
+    assert len(chat_model.invocations) == 1
 
 
-async def test_llm_outage_falls_back_to_template() -> None:
-    from tests.fakes.llm_client import FakeLLMClient
-
-    store = FakeFollowUpStore()
-    dispatcher = FakeOutboundDispatcher()
-    agent = A4FollowUpAgent(
-        opportunity_source=FakeFollowUpOpportunitySource((_opportunity(),)),
-        follow_up_store=store,
-        crisis_case_store=FakeCrisisCaseStore(),
-        outbound_dispatcher=dispatcher,
-        llm_client=FakeLLMClient(unavailable=True),
-        now=lambda: NOW,
+async def test_chat_model_outage_falls_back_to_template() -> None:
+    agent, store, dispatcher = _agent(
+        opportunities=(_opportunity(),),
+        chat_model=FakeChatModel([RuntimeError("model unavailable")]),
     )
     await _opt_in(store)
 
@@ -289,18 +309,10 @@ async def test_llm_outage_falls_back_to_template() -> None:
     assert "/seguimiento-desactivar" in body
 
 
-async def test_overlong_llm_draft_falls_back_to_template() -> None:
-    from tests.fakes.llm_client import FakeLLMClient
-
-    store = FakeFollowUpStore()
-    dispatcher = FakeOutboundDispatcher()
-    agent = A4FollowUpAgent(
-        opportunity_source=FakeFollowUpOpportunitySource((_opportunity(),)),
-        follow_up_store=store,
-        crisis_case_store=FakeCrisisCaseStore(),
-        outbound_dispatcher=dispatcher,
-        llm_client=FakeLLMClient(default_response="x" * 1000),
-        now=lambda: NOW,
+async def test_overlong_chat_model_draft_falls_back_to_template() -> None:
+    agent, store, dispatcher = _agent(
+        opportunities=(_opportunity(),),
+        chat_model=FakeChatModel([AIMessage(content="x" * 1000)]),
     )
     await _opt_in(store)
 

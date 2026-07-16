@@ -1,9 +1,13 @@
-"""A4 follow-up agent — opt-in proactive continuity DMs."""
+"""A4 plain scheduled component — opt-in proactive continuity DMs."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.store.base import BaseStore
 
 from discord_bot.domain.models import (
     AssistanceMode,
@@ -12,24 +16,16 @@ from discord_bot.domain.models import (
     UserId,
 )
 from discord_bot.domain.ports.crisis_case_store import CrisisCaseStore
-from discord_bot.domain.ports.follow_up_opportunity_source import (
-    FollowUpOpportunitySource,
-)
 from discord_bot.domain.ports.follow_up_store import FollowUpStore
-from discord_bot.domain.ports.llm_client import (
-    LLMClient,
-    LlmCompletionRequest,
-    LlmCompletionUnavailable,
-)
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatchDelivered,
     OutboundDispatcher,
     OutboundDispatchRequest,
     PublishTarget,
 )
+from discord_bot.graph.agents.a4.opportunities import list_follow_up_opportunities
+from discord_bot.graph.agents.a4.predicates import _in_quiet_hours, _select_relevant
 
-MIN_DAYS_AFTER_SESSION = 2
-MAX_DAYS_AFTER_SESSION = 5
 DEFAULT_CONTACT_INTERVAL = timedelta(days=7)
 MAX_DRAFT_CHARS = 600
 
@@ -52,19 +48,19 @@ class A4FollowUpAgent:
     def __init__(
         self,
         *,
-        opportunity_source: FollowUpOpportunitySource,
+        store: BaseStore,
         follow_up_store: FollowUpStore,
         crisis_case_store: CrisisCaseStore,
         outbound_dispatcher: OutboundDispatcher,
-        llm_client: LLMClient | None = None,
+        chat_model: BaseChatModel | None = None,
         now: Callable[[], datetime] | None = None,
         contact_interval: timedelta = DEFAULT_CONTACT_INTERVAL,
     ) -> None:
-        self._opportunity_source = opportunity_source
+        self._store = store
         self._follow_up_store = follow_up_store
         self._crisis_case_store = crisis_case_store
         self._outbound_dispatcher = outbound_dispatcher
-        self._llm_client = llm_client
+        self._chat_model = chat_model
         self._now = now or (lambda: datetime.now(UTC))
         self._contact_interval = contact_interval
 
@@ -78,7 +74,8 @@ class A4FollowUpAgent:
         ):
             return 0
 
-        opportunities = await self._opportunity_source.list_follow_up_opportunities(
+        opportunities = await list_follow_up_opportunities(
+            self._store,
             subject_id=registration.subject_id,
             now=now,
         )
@@ -143,56 +140,22 @@ class A4FollowUpAgent:
         return isinstance(result, OutboundDispatchDelivered)
 
     async def _draft_body(self, opportunity: FollowUpOpportunity) -> str:
-        if self._llm_client is None:
+        if self._chat_model is None:
             return _follow_up_body(opportunity)
         topic = opportunity.topic or "lo que estuviste trabajando"
-        completion = await self._llm_client.complete(
-            LlmCompletionRequest(
-                prompt=f"Tema consultado: {topic}",
-                system=_DRAFT_SYSTEM,
-                logical_caller="a4.follow_up_draft",
+        try:
+            response = await self._chat_model.ainvoke(
+                [
+                    SystemMessage(content=_DRAFT_SYSTEM),
+                    HumanMessage(content=f"Tema consultado: {topic}"),
+                ]
             )
-        )
-        if isinstance(completion, LlmCompletionUnavailable):
+        except Exception:
             return _follow_up_body(opportunity)
-        draft = completion.content.strip()
+        draft = response.content.strip() if isinstance(response.content, str) else ""
         if not draft or len(draft) > MAX_DRAFT_CHARS:
             return _follow_up_body(opportunity)
         return f"{draft}\n{OPT_OUT_NOTE}"
-
-
-def _select_relevant(
-    opportunities: tuple[FollowUpOpportunity, ...],
-    *,
-    now: datetime,
-) -> tuple[FollowUpOpportunity, ...]:
-    """Keep one in-window opportunity per student: most recent, topic first."""
-    best: dict[UserId, FollowUpOpportunity] = {}
-    for opportunity in opportunities:
-        if not _in_window(opportunity=opportunity, now=now):
-            continue
-        current = best.get(opportunity.user_id)
-        if current is None or _relevance_key(opportunity) > _relevance_key(current):
-            best[opportunity.user_id] = opportunity
-    return tuple(best.values())
-
-
-def _relevance_key(opportunity: FollowUpOpportunity) -> tuple[bool, datetime]:
-    return (opportunity.topic is not None, opportunity.session_closed_at)
-
-
-def _in_window(*, opportunity: FollowUpOpportunity, now: datetime) -> bool:
-    elapsed = now - opportunity.session_closed_at
-    return (
-        timedelta(days=MIN_DAYS_AFTER_SESSION) <= elapsed <= timedelta(days=MAX_DAYS_AFTER_SESSION)
-    )
-
-
-def _in_quiet_hours(*, now: datetime, start: time, end: time) -> bool:
-    current = now.timetz().replace(tzinfo=None)
-    if start <= end:
-        return start <= current < end
-    return current >= start or current < end
 
 
 def _follow_up_body(opportunity: FollowUpOpportunity) -> str:

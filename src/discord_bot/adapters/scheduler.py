@@ -6,7 +6,6 @@ import asyncio
 import logging
 from collections.abc import Callable
 from datetime import UTC, date, datetime
-from typing import Protocol
 
 from discord_bot.domain.models import (
     AssistanceMode,
@@ -15,7 +14,9 @@ from discord_bot.domain.models import (
     SubjectRegistration,
     UserId,
 )
+from discord_bot.domain.ports.digest_builder import DigestBuilder
 from discord_bot.domain.ports.digest_delivery_log import DigestDeliveryLog
+from discord_bot.domain.ports.follow_up_cycle_runner import FollowUpCycleRunner
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatcher,
     OutboundDispatchRequest,
@@ -28,20 +29,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_TICK_INTERVAL_SECONDS = 3600.0
 
 SCHEDULER_USER = UserId("scheduler")
-
-
-class FollowUpCycleRunner(Protocol):
-    """Runs one A4 follow-up cycle for a subject registration."""
-
-    async def run_cycle(self, *, registration: SubjectRegistration) -> int:
-        """Evaluate opportunities and return how many DMs were sent."""
-
-
-class DigestBuilder(Protocol):
-    """Builds the anonymized feedback digest body for one subject."""
-
-    async def build(self, *, subject_id: SubjectId) -> str:
-        """Return the teacher-facing digest body."""
 
 
 class PeriodicAgentScheduler:

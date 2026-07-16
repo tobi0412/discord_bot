@@ -20,6 +20,7 @@ from discord_bot.domain.models import (
     TeacherIngestResult,
     UserId,
 )
+from discord_bot.domain.ports.digest_builder import DigestBuilder
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatchDelivered,
     OutboundDispatcher,
@@ -62,13 +63,6 @@ class TeacherIngestHandler(Protocol):
         """Run teacher_ingest for one normalized request."""
 
 
-class FeedbackDigestBuilder(Protocol):
-    """Builds the anonymized feedback digest body for one subject."""
-
-    async def build(self, *, subject_id: SubjectId) -> str:
-        """Return the teacher-facing digest body."""
-
-
 class TeacherCommandGateway:
     """Validate Discord teacher commands and route them into teacher_ingest."""
 
@@ -78,7 +72,7 @@ class TeacherCommandGateway:
         subject_registry: SubjectRegistry,
         ingest_handler: TeacherIngestHandler,
         outbound_dispatcher: OutboundDispatcher,
-        feedback_digest_builder: FeedbackDigestBuilder | None = None,
+        feedback_digest_builder: DigestBuilder | None = None,
     ) -> None:
         self._subject_registry = subject_registry
         self._ingest_handler = ingest_handler

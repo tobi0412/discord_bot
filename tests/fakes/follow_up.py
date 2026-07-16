@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime
 
 from discord_bot.domain.models import (
-    FollowUpOpportunity,
     FollowUpPreferences,
     SubjectId,
     UserId,
@@ -70,22 +69,3 @@ class FakeFollowUpStore:
 
     async def reset_preferences(self, *, user_id: UserId, subject_id: SubjectId) -> None:
         self._preferences.pop((user_id, subject_id), None)
-
-
-class FakeFollowUpOpportunitySource:
-    """Returns scripted opportunities per subject."""
-
-    def __init__(self, opportunities: tuple[FollowUpOpportunity, ...] = ()) -> None:
-        self.opportunities = list(opportunities)
-
-    async def list_follow_up_opportunities(
-        self,
-        *,
-        subject_id: SubjectId,
-        now: datetime,
-    ) -> tuple[FollowUpOpportunity, ...]:
-        return tuple(
-            opportunity
-            for opportunity in self.opportunities
-            if opportunity.subject_id == subject_id
-        )

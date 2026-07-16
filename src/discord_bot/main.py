@@ -59,6 +59,7 @@ from discord_bot.adapters.persistence.sqlalchemy_kb_store import SqlAlchemyKbSto
 from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
     SqlAlchemySubjectRegistry,
 )
+from discord_bot.adapters.scheduler import PeriodicAgentScheduler
 from discord_bot.application.feedback_digest import FeedbackDigestService
 from discord_bot.application.kb_indexing import KbIndexRebuilt, KbVectorIndexRebuild
 from discord_bot.application.subject_provisioning import SubjectProvisioningService
@@ -88,13 +89,12 @@ from discord_bot.domain.ports.subject_registry import SubjectRegistry
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.agents.a2_tutor import A2TutorAgent
 from discord_bot.graph.agents.a3_admin import A3AdminAgent
-from discord_bot.graph.agents.a4_follow_up import A4FollowUpAgent
+from discord_bot.graph.agents.a4 import A4FollowUpAgent
 from discord_bot.graph.agents.a5_feedback import A5FeedbackAgent
 from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.graph.agents.specialist import SpecialistRegistry
 from discord_bot.graph.memory.dm_binding import StoreDmSubjectBinding
 from discord_bot.graph.memory.memory_admin import CheckpointerStudentMemoryAdmin
-from discord_bot.graph.memory.opportunity_source import StoreFollowUpOpportunitySource
 from discord_bot.graph.memory.session_memory import SessionMemory
 from discord_bot.graph.memory.session_turn import SessionTurnRunner
 from discord_bot.graph.pipeline.teacher_ingest import teacher_ingest
@@ -114,7 +114,6 @@ from discord_bot.infrastructure.logging_outbound_delivery_observer import (
 from discord_bot.infrastructure.outbound_delivery_retry import BoundedOutboundDeliveryRetryPolicy
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
-from discord_bot.infrastructure.scheduler import PeriodicAgentScheduler
 from discord_bot.settings import AppSettings, KbIndexRebuildSettings
 
 
@@ -297,7 +296,6 @@ def build_live_discord_client(
     turn_graph = build_turn_graph(saver)
     session_memory = SessionMemory(store=store, saver=saver)
     dm_binding = StoreDmSubjectBinding(store=store)
-    opportunity_source = StoreFollowUpOpportunitySource(store=store)
     memory_admin = CheckpointerStudentMemoryAdmin(
         session_memory=session_memory, dm_binding=dm_binding
     )
@@ -355,11 +353,11 @@ def build_live_discord_client(
     )
     follow_up_store = SqlAlchemyFollowUpStore(session)
     follow_up_agent = A4FollowUpAgent(
-        opportunity_source=opportunity_source,
+        store=store,
         follow_up_store=follow_up_store,
         crisis_case_store=crisis_case_store,
         outbound_dispatcher=outbound_dispatcher,
-        llm_client=llm_client,
+        chat_model=chat_model,
     )
     scheduler = PeriodicAgentScheduler(
         subject_registry=subject_registry,

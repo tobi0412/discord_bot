@@ -236,13 +236,9 @@ _Avoid_: safety_handler, emergency_flow
 Shared builder that loads the sanitized inbound `message`, visibility, STM, and role checks before a pipeline runs agent work. Carries `subject_id` when resolved; `None` during DM disambiguation before a subject is chosen.
 _Avoid_: request_context, TurnDTO
 
-**follow_up_queue**:
-Postgres-backed rows with `run_at` for eligible A4 DMs. Enqueued on session close; claimed by `Scheduler` ticks. Deferred to next allowed window when inside per-subject quiet hours.
-_Avoid_: cron table, reminder jobs
-
 **Scheduler**:
-In-process infrastructure port that ticks on an interval, claims due `follow_up_queue` rows, runs A4, and dispatches via `OutboundDispatcher`. Same process as the Discord bot in v1.
-_Avoid_: celery, separate worker (until scale requires it)
+Name for the in-process periodic driving adapter at `adapters/scheduler.py`; its domain-facing seams are `FollowUpCycleRunner` and `DigestBuilder`.
+_Avoid_: infrastructure port, celery, separate worker
 
 ## Publishing and policy
 

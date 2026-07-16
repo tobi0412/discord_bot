@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, time
 
+from discord_bot.adapters.scheduler import PeriodicAgentScheduler
 from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
@@ -14,7 +15,6 @@ from discord_bot.domain.models import (
     SubjectRegistration,
 )
 from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
-from discord_bot.infrastructure.scheduler import PeriodicAgentScheduler
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 
 SUBJECT = SubjectId("algebra")

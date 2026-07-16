@@ -10,6 +10,7 @@ from discord_bot.domain.ports.config_store_writer import (
 )
 from discord_bot.domain.ports.config_update_draft_store import ConfigUpdateDraftStore
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
+from discord_bot.domain.ports.digest_builder import DigestBuilder
 from discord_bot.domain.ports.discord_membership import DiscordMembershipReader
 from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationStore
 from discord_bot.domain.ports.dm_subject_binding import DmSubjectBinding
@@ -26,7 +27,7 @@ from discord_bot.domain.ports.feedback_store import (
     FeedbackWriteResult,
     FeedbackWriteUnavailable,
 )
-from discord_bot.domain.ports.follow_up_opportunity_source import FollowUpOpportunitySource
+from discord_bot.domain.ports.follow_up_cycle_runner import FollowUpCycleRunner
 from discord_bot.domain.ports.follow_up_store import FollowUpStore
 from discord_bot.domain.ports.guild_provisioning import GuildProvisioningGateway
 from discord_bot.domain.ports.kb_store import (
@@ -83,6 +84,7 @@ __all__ = [
     "ConfigStoreWriter",
     "ConfigUpdateDraftStore",
     "CrisisEscalation",
+    "DigestBuilder",
     "DiscordMembershipReader",
     "DmDisambiguationStore",
     "KbMaterialWritten",
@@ -95,7 +97,7 @@ __all__ = [
     "FeedbackStore",
     "FeedbackWriteResult",
     "FeedbackWriteUnavailable",
-    "FollowUpOpportunitySource",
+    "FollowUpCycleRunner",
     "FollowUpStore",
     "GuildProvisioningGateway",
     "LLMClient",

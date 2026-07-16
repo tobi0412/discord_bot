@@ -8,18 +8,31 @@ from typing import Any
 from langchain_core.messages import AIMessage
 
 
+def _scripted_response(
+    *,
+    responses: list[AIMessage | Exception],
+    invocations: list[object],
+    messages: object,
+) -> AIMessage:
+    invocations.append(messages)
+    if not responses:
+        raise RuntimeError("No scripted chat-model response remains")
+    response = responses.pop(0)
+    if isinstance(response, Exception):
+        raise response
+    return response
+
+
 class _BoundFakeChatModel:
     def __init__(self, model: FakeToolCallingChatModel) -> None:
         self._model = model
 
     async def ainvoke(self, messages: object) -> AIMessage:
-        self._model.invocations.append(messages)
-        if not self._model.responses:
-            raise RuntimeError("No scripted chat-model response remains")
-        response = self._model.responses.pop(0)
-        if isinstance(response, Exception):
-            raise response
-        return response
+        return _scripted_response(
+            responses=self._model.responses,
+            invocations=self._model.invocations,
+            messages=messages,
+        )
 
 
 class FakeToolCallingChatModel:
@@ -40,6 +53,21 @@ class FakeToolCallingChatModel:
         del kwargs
         self.bindings.append((tuple(tools), tool_choice))
         return _BoundFakeChatModel(self)
+
+
+class FakeChatModel:
+    """Records plain invocations and returns scripted ``AIMessage`` responses."""
+
+    def __init__(self, responses: Sequence[AIMessage | Exception]) -> None:
+        self.responses = list(responses)
+        self.invocations: list[object] = []
+
+    async def ainvoke(self, messages: object) -> AIMessage:
+        return _scripted_response(
+            responses=self.responses,
+            invocations=self.invocations,
+            messages=messages,
+        )
 
 
 def tool_call(name: str, arguments: dict[str, object], *, call_id: str = "call-1") -> AIMessage:
