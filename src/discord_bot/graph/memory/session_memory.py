@@ -18,6 +18,7 @@ from langgraph.store.base import BaseStore, Item
 
 from discord_bot.domain.memory_visibility import memory_origin_is_visible
 from discord_bot.domain.models import OriginVisibility, StmSnapshot, SubjectId, UserId
+from discord_bot.domain.session_resolver import SessionPointer
 
 _SESSION_NS = "session"
 _LTM_NS = "ltm"
@@ -43,13 +44,11 @@ async def search_all(store: BaseStore, prefix: tuple[str, ...]) -> list[Item]:
 
 
 @dataclass(frozen=True, slots=True)
-class SessionPointer:
-    """Out-of-band mirror of the fields the resolver + close-fact need before invoke."""
+class SessionPointerRef:
+    """Typed coordinates for one pointer in the Store session namespace."""
 
-    session_token: str
-    last_turn_at: datetime
-    active_intent: str | None
-    origin_visibility: OriginVisibility
+    user_id: UserId
+    subject_id: SubjectId
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +81,20 @@ class SessionMemory:
 
     async def delete_pointer(self, *, user_id: UserId, subject_id: SubjectId) -> None:
         await self._store.adelete(_pointer_ns(user_id, subject_id), _POINTER_KEY)
+
+    async def list_pointer_refs(self) -> tuple[SessionPointerRef, ...]:
+        """List every valid session-pointer coordinate across subjects and users."""
+        refs: list[SessionPointerRef] = []
+        for item in await search_all(self._store, (_SESSION_NS,)):
+            if len(item.namespace) != 3 or item.key != _POINTER_KEY:
+                continue
+            refs.append(
+                SessionPointerRef(
+                    user_id=UserId(item.namespace[1]),
+                    subject_id=SubjectId(item.namespace[2]),
+                )
+            )
+        return tuple(refs)
 
     # --- long-term memory ----------------------------------------------------
 
@@ -173,12 +186,15 @@ class SessionMemory:
     async def close_session(
         self, *, user_id: UserId, subject_id: SubjectId, pointer: SessionPointer
     ) -> None:
-        """Close-fact -> delete_thread -> delete pointer (pointer last = retry marker).
+        """Stabilize marker, then fact -> thread -> pointer (pointer deleted last).
 
         Topic-conditional (fact only when an active_intent exists) and idempotent by
         the stable session_closed_at key. If the fact-write raises, nothing is deleted.
         Shared verbatim with the retention sweep (#131).
         """
+        # Persist the reconciled close marker first so a final pointer-delete failure
+        # retries with the same fact key even after the checkpoint is gone.
+        await self.put_pointer(user_id=user_id, subject_id=subject_id, pointer=pointer)
         if pointer.active_intent:
             await self.record_close_fact(
                 user_id=user_id,

@@ -56,6 +56,38 @@ class FixedDigestBuilder:
         return f"digest de {subject_id}"
 
 
+class RecordingSweepRunner:
+    def __init__(self, events: list[str]) -> None:
+        self._events = events
+
+    async def run_sweep(self) -> int:
+        self._events.append("sweep")
+        return 0
+
+
+class FailingSweepRunner:
+    async def run_sweep(self) -> int:
+        raise RuntimeError("store unavailable")
+
+
+class OrderedFollowUpRunner:
+    def __init__(self, events: list[str]) -> None:
+        self._events = events
+
+    async def run_cycle(self, *, registration: SubjectRegistration) -> int:
+        self._events.append(f"follow-up:{registration.subject_id}")
+        return 0
+
+
+class OrderedDigestBuilder:
+    def __init__(self, events: list[str]) -> None:
+        self._events = events
+
+    async def build(self, *, subject_id: SubjectId) -> str:
+        self._events.append(f"digest:{subject_id}")
+        return "digest"
+
+
 def _scheduler(
     *, now: datetime
 ) -> tuple[PeriodicAgentScheduler, RecordingFollowUpRunner, FakeOutboundDispatcher]:
@@ -73,6 +105,37 @@ def _scheduler(
 
 async def test_tick_runs_follow_up_cycle_per_registered_subject() -> None:
     scheduler, runner, _ = _scheduler(now=DIGEST_TIME.replace(hour=9))
+
+    await scheduler.tick()
+
+    assert runner.cycles == [SUBJECT]
+
+
+async def test_tick_runs_global_sweep_before_follow_up_and_digest() -> None:
+    events: list[str] = []
+    scheduler = PeriodicAgentScheduler(
+        subject_registry=InMemorySubjectRegistry(registrations={SUBJECT: _registration()}),
+        retention_sweep_runner=RecordingSweepRunner(events),
+        follow_up_runner=OrderedFollowUpRunner(events),
+        digest_builder=OrderedDigestBuilder(events),
+        outbound_dispatcher=FakeOutboundDispatcher(),
+        now=lambda: DIGEST_TIME,
+    )
+
+    await scheduler.tick()
+
+    assert events == ["sweep", "follow-up:algebra", "digest:algebra"]
+
+
+async def test_sweep_failure_does_not_stop_follow_up() -> None:
+    runner = RecordingFollowUpRunner()
+    scheduler = PeriodicAgentScheduler(
+        subject_registry=InMemorySubjectRegistry(registrations={SUBJECT: _registration()}),
+        retention_sweep_runner=FailingSweepRunner(),
+        follow_up_runner=runner,
+        outbound_dispatcher=FakeOutboundDispatcher(),
+        now=lambda: DIGEST_TIME,
+    )
 
     await scheduler.tick()
 

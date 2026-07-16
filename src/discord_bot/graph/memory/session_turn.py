@@ -10,7 +10,7 @@ unit-testable with ``InMemorySaver`` + ``InMemoryStore`` while ``main`` stays wi
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
@@ -35,14 +35,15 @@ from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.session_resolver import (
     DEFAULT_SESSION_INACTIVITY_TIMEOUT,
+    SessionPointer,
     SessionReuse,
+    reconcile_session_pointer,
     resolve_session,
 )
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.agents.specialist import SpecialistRegistry
 from discord_bot.graph.memory.session_memory import (
     SessionMemory,
-    SessionPointer,
     session_thread_id,
 )
 from discord_bot.graph.pipeline.turn_graph import Context, TurnState
@@ -144,7 +145,10 @@ class SessionTurnRunner:
             if pointer is not None
             else None
         )
-        effective_pointer = _reconcile_pointer(pointer=pointer, checkpoint_stm=checkpoint_stm)
+        effective_pointer = reconcile_session_pointer(
+            pointer=pointer,
+            checkpoint_stm=checkpoint_stm,
+        )
         decision = resolve_session(
             session_token=effective_pointer.session_token if effective_pointer else None,
             last_turn_at=effective_pointer.last_turn_at if effective_pointer else None,
@@ -304,27 +308,6 @@ class SessionTurnRunner:
                 origin_visibility=topic_visibility,
             ),
         )
-
-
-def _reconcile_pointer(
-    *,
-    pointer: SessionPointer | None,
-    checkpoint_stm: StmSnapshot | None,
-) -> SessionPointer | None:
-    """Prefer checkpointed STM when a pointer write failed after graph persistence."""
-    if pointer is None or checkpoint_stm is None:
-        return pointer
-    topic_visibility = (
-        checkpoint_stm.active_intent_origin_visibility
-        or checkpoint_stm.origin_visibility
-        or OriginVisibility.DM
-    )
-    return replace(
-        pointer,
-        last_turn_at=checkpoint_stm.last_turn_at or pointer.last_turn_at,
-        active_intent=checkpoint_stm.active_intent,
-        origin_visibility=topic_visibility,
-    )
 
 
 def _checkpoint_visibility(

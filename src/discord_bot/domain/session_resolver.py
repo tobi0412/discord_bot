@@ -12,7 +12,40 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from discord_bot.domain.models import OriginVisibility, StmSnapshot
+
 DEFAULT_SESSION_INACTIVITY_TIMEOUT = timedelta(minutes=30)
+
+
+@dataclass(frozen=True, slots=True)
+class SessionPointer:
+    """Out-of-band session fields needed before selecting a checkpoint thread."""
+
+    session_token: str
+    last_turn_at: datetime
+    active_intent: str | None
+    origin_visibility: OriginVisibility
+
+
+def reconcile_session_pointer(
+    *,
+    pointer: SessionPointer | None,
+    checkpoint_stm: StmSnapshot | None,
+) -> SessionPointer | None:
+    """Prefer checkpointed state when persistence outpaced the session pointer."""
+    if pointer is None or checkpoint_stm is None:
+        return pointer
+    topic_visibility = (
+        checkpoint_stm.active_intent_origin_visibility
+        or checkpoint_stm.origin_visibility
+        or OriginVisibility.DM
+    )
+    return SessionPointer(
+        session_token=pointer.session_token,
+        last_turn_at=checkpoint_stm.last_turn_at or pointer.last_turn_at,
+        active_intent=checkpoint_stm.active_intent,
+        origin_visibility=topic_visibility,
+    )
 
 
 @dataclass(frozen=True, slots=True)

@@ -22,6 +22,7 @@ from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatchRequest,
     PublishTarget,
 )
+from discord_bot.domain.ports.retention_sweep_runner import RetentionSweepRunner
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,7 @@ class PeriodicAgentScheduler:
         self,
         *,
         subject_registry: SubjectRegistry,
+        retention_sweep_runner: RetentionSweepRunner | None = None,
         follow_up_runner: FollowUpCycleRunner | None = None,
         digest_builder: DigestBuilder | None = None,
         outbound_dispatcher: OutboundDispatcher,
@@ -46,6 +48,7 @@ class PeriodicAgentScheduler:
         tick_interval_seconds: float = DEFAULT_TICK_INTERVAL_SECONDS,
     ) -> None:
         self._subject_registry = subject_registry
+        self._retention_sweep_runner = retention_sweep_runner
         self._follow_up_runner = follow_up_runner
         self._digest_builder = digest_builder
         self._outbound_dispatcher = outbound_dispatcher
@@ -65,10 +68,19 @@ class PeriodicAgentScheduler:
 
     async def tick(self) -> None:
         """Run one scheduler pass over every registered subject."""
+        await self._run_retention_sweep()
         registrations = await self._subject_registry.list_subject_registrations()
         for registration in registrations:
             await self._run_follow_up(registration)
             await self._maybe_publish_digest(registration)
+
+    async def _run_retention_sweep(self) -> None:
+        if self._retention_sweep_runner is None:
+            return
+        try:
+            await self._retention_sweep_runner.run_sweep()
+        except Exception:
+            logger.exception("retention sweep failed")
 
     async def _run_follow_up(self, registration: SubjectRegistration) -> None:
         if self._follow_up_runner is None:

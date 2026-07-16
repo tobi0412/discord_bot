@@ -95,6 +95,7 @@ from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.graph.agents.specialist import SpecialistRegistry
 from discord_bot.graph.memory.dm_binding import StoreDmSubjectBinding
 from discord_bot.graph.memory.memory_admin import CheckpointerStudentMemoryAdmin
+from discord_bot.graph.memory.retention_sweep import SessionRetentionSweep
 from discord_bot.graph.memory.session_memory import SessionMemory
 from discord_bot.graph.memory.session_turn import SessionTurnRunner
 from discord_bot.graph.pipeline.teacher_ingest import teacher_ingest
@@ -362,6 +363,9 @@ def build_live_discord_client(
     scheduler = PeriodicAgentScheduler(
         subject_registry=subject_registry,
         digest_delivery_log=SqlAlchemyDigestDeliveryLog(session),
+        retention_sweep_runner=SessionRetentionSweep(
+            session_memory=session_memory,
+        ),
         follow_up_runner=follow_up_agent,
         digest_builder=feedback_digest_service,
         outbound_dispatcher=outbound_dispatcher,

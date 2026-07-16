@@ -63,6 +63,7 @@ from discord_bot.domain.ports.output_policy import (
     OutputPolicyResult,
     OutputPolicyUnavailable,
 )
+from discord_bot.domain.ports.retention_sweep_runner import RetentionSweepRunner
 from discord_bot.domain.ports.safety_classifier import (
     SafetyClassification,
     SafetyClassificationResult,
@@ -120,6 +121,7 @@ __all__ = [
     "OutputPolicyResult",
     "OutputPolicyUnavailable",
     "PublishTarget",
+    "RetentionSweepRunner",
     "SafetyClassification",
     "SafetyClassificationResult",
     "SafetyClassificationUnavailable",

@@ -198,9 +198,26 @@ async def test_close_session_aborts_all_deletes_when_fact_write_fails() -> None:
             await super().aput(namespace, key, value, **kw)
 
     store = _LtmWriteFails()
-    mem = SessionMemory(store=store, saver=InMemorySaver())
+    saver = InMemorySaver()
+    mem = SessionMemory(store=store, saver=saver)
     pointer = _pointer()
     await mem.put_pointer(user_id=_USER, subject_id=_SUBJECT, pointer=pointer)
+    snapshot = StmSnapshot(
+        subject_id=_SUBJECT,
+        active_intent="límites",
+        last_turn_at=_NOW,
+        confidence=None,
+        active_specialist=None,
+        origin_visibility=OriginVisibility.PUBLIC,
+        active_intent_origin_visibility=OriginVisibility.PUBLIC,
+    )
+    await write_stm_checkpoint(
+        saver,
+        user_id=_USER,
+        subject_id=_SUBJECT,
+        session_token=pointer.session_token,
+        snapshot=snapshot,
+    )
     try:
         await mem.close_session(user_id=_USER, subject_id=_SUBJECT, pointer=pointer)
     except RuntimeError:
@@ -208,6 +225,41 @@ async def test_close_session_aborts_all_deletes_when_fact_write_fails() -> None:
     else:  # pragma: no cover - the fact write must raise
         raise AssertionError("expected the failing fact write to propagate")
     # pointer deleted last = retry marker: it must survive when the fact write fails
+    assert await mem.get_pointer(user_id=_USER, subject_id=_SUBJECT) == pointer
+    assert (
+        await mem.read_stm(
+            user_id=_USER,
+            subject_id=_SUBJECT,
+            session_token=pointer.session_token,
+        )
+        == snapshot
+    )
+
+
+async def test_close_session_keeps_pointer_when_checkpoint_delete_fails() -> None:
+    class _CheckpointDeleteFails(InMemorySaver):
+        async def adelete_thread(self, thread_id: str) -> None:
+            raise RuntimeError(f"cannot delete {thread_id}")
+
+    mem = SessionMemory(store=InMemoryStore(), saver=_CheckpointDeleteFails())
+    pointer = _pointer()
+    await mem.put_pointer(user_id=_USER, subject_id=_SUBJECT, pointer=pointer)
+
+    try:
+        await mem.close_session(user_id=_USER, subject_id=_SUBJECT, pointer=pointer)
+    except RuntimeError:
+        pass
+    else:  # pragma: no cover - checkpoint deletion must raise
+        raise AssertionError("expected checkpoint deletion to fail")
+
+    assert (
+        await mem.latest_topic(
+            user_id=_USER,
+            subject_id=_SUBJECT,
+            target_visibility=OriginVisibility.DM,
+        )
+        == "límites"
+    )
     assert await mem.get_pointer(user_id=_USER, subject_id=_SUBJECT) == pointer
 
 
