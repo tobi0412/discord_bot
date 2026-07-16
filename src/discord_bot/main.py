@@ -308,6 +308,7 @@ def build_live_discord_client(
     resolved = settings or load_settings()
     trace_recorder = build_trace_recorder(resolved)
     llm_client = build_llm_client(resolved, trace_recorder=trace_recorder)
+    chat_model = build_chat_model(settings=resolved)
     embedding_client = build_embedding_client(resolved.litellm_embedding_model)
     engine = create_engine(resolved.database_url)
     session = Session(engine)
@@ -348,8 +349,8 @@ def build_live_discord_client(
     feedback_store = SqlAlchemyFeedbackStore(session)
     specialists: SpecialistRegistry = {
         ActiveSpecialist.TUTOR: A2TutorAgent(
+            chat_model=chat_model,
             kb_store=SqlAlchemyKbStore(session),
-            llm_client=llm_client,
             vector_store=PgVectorVectorStore(session) if embedding_client is not None else None,
             embedding_client=embedding_client,
         ),

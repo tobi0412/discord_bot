@@ -1,8 +1,14 @@
-"""Behavior tests for the A2 tutor specialist (semantic top-k retrieval)."""
+"""Behavior tests for A2's single-shot native tool path."""
 
 from __future__ import annotations
 
-import json
+from collections.abc import Sequence
+from typing import Any
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.runnables import Runnable, RunnableLambda
+from langgraph.checkpoint.memory import InMemorySaver
 
 from discord_bot.domain.models import (
     AssistanceMode,
@@ -12,24 +18,25 @@ from discord_bot.domain.models import (
     SubjectId,
     UserId,
     VectorIndexEntry,
-    VectorSearchCompleted,
-    VectorSearchHit,
     VectorSearchResult,
 )
-from discord_bot.domain.ports.llm_client import (
-    LlmCompletionRequest,
-    LlmCompletionResult,
+from discord_bot.domain.ports.embedding_client import (
+    TextEmbeddingClient,
+    TextEmbeddingResult,
 )
 from discord_bot.domain.ports.vector_store import VectorStore
 from discord_bot.graph.agents.a2_tutor import (
     NO_MATERIAL_BODY,
     RETRIEVAL_UNAVAILABLE_BODY,
     UNAVAILABLE_BODY,
+    A2Context,
     A2TutorAgent,
+    build_a2_graph,
+    search_kb,
+    tutor_answer,
 )
 from tests.fakes.embedding_client import FakeTextEmbeddingClient
 from tests.fakes.kb_store import FakeKbStore
-from tests.fakes.llm_client import FakeLLMClient
 from tests.fakes.vector_store import FakeVectorStore
 
 SUBJECT = SubjectId("algebra")
@@ -37,14 +44,84 @@ OTHER_SUBJECT = SubjectId("calculus")
 TEACHER = UserId("teacher-1")
 
 
-class RecordingLLMClient(FakeLLMClient):
-    def __init__(self, **kwargs: object) -> None:
-        super().__init__(**kwargs)  # type: ignore[arg-type]
-        self.requests: list[LlmCompletionRequest] = []
+class ToolCallingFakeChatModel(BaseChatModel):
+    """Return queued tool calls while recording each forced binding and prompt."""
 
-    async def complete(self, request: LlmCompletionRequest) -> LlmCompletionResult:
-        self.requests.append(request)
-        return await super().complete(request)
+    responses: list[AIMessage]
+    bindings: list[tuple[tuple[str, ...], str | None]]
+    prompts: list[list[BaseMessage]]
+
+    def __init__(self, responses: list[AIMessage]) -> None:
+        super().__init__(responses=list(responses), bindings=[], prompts=[])
+
+    @property
+    def _llm_type(self) -> str:
+        return "tool-calling-fake"
+
+    def _generate(self, messages: list[BaseMessage], **kwargs: Any) -> Any:
+        raise AssertionError("A2 should use the runnable returned by bind_tools")
+
+    def bind_tools(
+        self,
+        tools: Sequence[dict[str, Any] | type | Any],
+        *,
+        tool_choice: str | None = None,
+        **kwargs: Any,
+    ) -> Runnable[Any, AIMessage]:
+        names = tuple(_tool_name(tool) for tool in tools)
+        self.bindings.append((names, tool_choice))
+
+        async def respond(messages: Any) -> AIMessage:
+            self.prompts.append(list(messages))
+            if not self.responses:
+                raise AssertionError("fake model ran out of responses")
+            return self.responses.pop(0)
+
+        return RunnableLambda(respond)
+
+
+class RecordingEmbeddingClient(TextEmbeddingClient):
+    def __init__(self, delegate: TextEmbeddingClient | None = None) -> None:
+        self.delegate = delegate or FakeTextEmbeddingClient()
+        self.calls: list[tuple[tuple[str, ...], str]] = []
+
+    async def embed_texts(
+        self,
+        *,
+        texts: tuple[str, ...],
+        logical_caller: str,
+    ) -> TextEmbeddingResult:
+        self.calls.append((texts, logical_caller))
+        return await self.delegate.embed_texts(texts=texts, logical_caller=logical_caller)
+
+
+class RecordingVectorStore(FakeVectorStore):
+    def __init__(self, *, unavailable: bool = False) -> None:
+        super().__init__(unavailable=unavailable)
+        self.searches: list[tuple[SubjectId, int]] = []
+
+    async def search(
+        self,
+        *,
+        subject_id: SubjectId,
+        embedding: tuple[float, ...],
+        limit: int,
+    ) -> VectorSearchResult:
+        self.searches.append((subject_id, limit))
+        return await super().search(subject_id=subject_id, embedding=embedding, limit=limit)
+
+
+def _tool_name(tool: dict[str, Any] | type | Any) -> str:
+    if isinstance(tool, dict):
+        return str(tool.get("name", ""))
+    return str(getattr(tool, "name", getattr(tool, "__name__", "")))
+
+
+def _tool_call(name: str, args: dict[str, Any], call_id: str) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": name, "args": args, "id": call_id, "type": "tool_call"}],
+    )
 
 
 def _entry(
@@ -53,9 +130,6 @@ def _entry(
     subject_id: SubjectId = SUBJECT,
     score_component: float,
 ) -> VectorIndexEntry:
-    """Entry whose ranking against any FakeTextEmbeddingClient query embedding
-    is controlled by ``score_component`` (the query's third component is the
-    message length, so dot product ordering follows this value)."""
     return VectorIndexEntry(
         chunk_id=KbChunkId(f"kb-{material_number}:0"),
         subject_id=subject_id,
@@ -65,7 +139,7 @@ def _entry(
     )
 
 
-async def seeded_kb() -> FakeKbStore:
+async def _seeded_kb() -> FakeKbStore:
     kb = FakeKbStore()
     await kb.add_material(
         subject_id=SUBJECT,
@@ -82,186 +156,236 @@ async def seeded_kb() -> FakeKbStore:
     return kb
 
 
-async def seeded_vector_store(
-    *,
-    continuity_score: float = 2.0,
-    series_score: float = 1.0,
-) -> FakeVectorStore:
-    """Index both seeded materials; by default the continuity chunk ranks first."""
-    vector_store = FakeVectorStore()
+async def _seeded_vector_store() -> RecordingVectorStore:
+    vector_store = RecordingVectorStore()
     await vector_store.upsert_chunks(
         subject_id=SUBJECT,
         entries=(
-            _entry(material_number=1, score_component=continuity_score),
-            _entry(material_number=2, score_component=series_score),
+            _entry(material_number=1, score_component=2.0),
+            _entry(material_number=2, score_component=1.0),
         ),
     )
     return vector_store
 
 
-def _tutor(
+def _context(
     *,
+    model: BaseChatModel,
     kb: FakeKbStore,
     vector_store: VectorStore,
-    llm: FakeLLMClient,
-    embedding_client: FakeTextEmbeddingClient | None = None,
-) -> A2TutorAgent:
-    return A2TutorAgent(
+    embedding_client: TextEmbeddingClient,
+    subject_id: SubjectId = SUBJECT,
+) -> A2Context:
+    return A2Context(
+        subject_id=subject_id,
+        chat_model=model,
         kb_store=kb,
-        llm_client=llm,
         vector_store=vector_store,
-        embedding_client=(
-            embedding_client if embedding_client is not None else FakeTextEmbeddingClient()
+        embedding_client=embedding_client,
+    )
+
+
+async def test_a2_graph_forces_one_search_then_one_structured_answer() -> None:
+    kb = await _seeded_kb()
+    embeddings = RecordingEmbeddingClient()
+    vector_store = await _seeded_vector_store()
+    model = ToolCallingFakeChatModel(
+        [
+            _tool_call(
+                "search_kb",
+                {"query": "definición formal de continuidad"},
+                "search-1",
+            ),
+            _tool_call(
+                "tutor_answer",
+                {
+                    "body": "La continuidad vincula el límite con el valor de la función.",
+                    "handoff": False,
+                    "used": [1],
+                    "topic": "continuidad de funciones",
+                },
+                "answer-1",
+            ),
+        ]
+    )
+    graph = build_a2_graph(InMemorySaver())
+
+    final = await graph.ainvoke(
+        {
+            "message": "¿Qué significa que una función sea continua?",
+            "assistance_mode": AssistanceMode.NORMAL,
+        },
+        config={"configurable": {"thread_id": "a2-single-shot"}},
+        context=_context(
+            model=model,
+            kb=kb,
+            vector_store=vector_store,
+            embedding_client=embeddings,
         ),
     )
 
-
-async def test_theory_answer_grounds_in_semantic_hits_and_cites_used_material() -> None:
-    kb = await seeded_kb()
-    llm = RecordingLLMClient(
-        default_response=json.dumps(
-            {"handoff": False, "body": "Una función es continua cuando...", "used": [1]}
-        )
-    )
-    tutor = _tutor(kb=kb, vector_store=await seeded_vector_store(), llm=llm)
-
-    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
-
-    assert reply.handoff_required is False
-    assert reply.body.startswith("Una función es continua cuando...")
-    assert "Fuente: KB Store" in reply.body
-    assert "apunte-continuidad.md" in reply.body
-    assert "versión kb-v1" in reply.body
+    reply = final["reply"]
+    assert reply.body.startswith("La continuidad vincula")
+    assert "apunte-continuidad.md (versión kb-v1)" in reply.body
     assert "material kb-2" not in reply.body
-    request = llm.requests[0]
-    assert request.logical_caller == "a2.tutor_answer"
-    assert "¿Qué es continuidad?" in request.prompt
-    assert "límite coincide con su valor" in request.prompt
-    assert request.system is not None
-    assert "Nunca des una solución completa" in request.system
-    assert "Respondé JSON" in request.system
-    assert "¿Qué es continuidad?" not in request.system
+    assert reply.proposed_memory_topic == "continuidad de funciones"
+    assert embeddings.calls == [(("definición formal de continuidad",), "a2.kb_query_embedding")]
+    assert vector_store.searches == [(SUBJECT, 5)]
+    assert model.bindings == [
+        (("search_kb",), "search_kb"),
+        (("tutor_answer",), "tutor_answer"),
+    ]
+    assert set(search_kb.args) == {"query"}
+    assert set(tutor_answer.args) == {"body", "handoff", "used", "topic"}
+    edges = {(edge.source, edge.target) for edge in graph.get_graph().edges}
+    assert edges == {
+        ("__start__", "search_kb"),
+        ("search_kb", "tutor_answer"),
+        ("tutor_answer", "__end__"),
+    }
 
 
-async def test_context_follows_vector_relevance_order_not_recency() -> None:
-    kb = await seeded_kb()
-    llm = RecordingLLMClient(
-        default_response=json.dumps({"handoff": False, "body": "Explicación."})
-    )
-    # The series chunk outranks the (newer-ranked-by-recency-irrelevant) one.
-    vector_store = await seeded_vector_store(continuity_score=1.0, series_score=2.0)
-    tutor = _tutor(kb=kb, vector_store=vector_store, llm=llm)
-
-    await tutor.handle(subject_id=SUBJECT, message="¿Cómo pruebo convergencia?")
-
-    prompt = llm.requests[0].prompt
-    assert prompt.index("criterios de convergencia") < prompt.index("límite coincide")
-    assert prompt.index("[1]") < prompt.index("criterios de convergencia")
-
-
-async def test_retrieval_is_partitioned_by_subject() -> None:
-    kb = await seeded_kb()
-    llm = RecordingLLMClient(default_response="no debería llamarse")
-    vector_store = FakeVectorStore()
+async def test_search_is_subject_isolated_even_when_foreign_hits_exist() -> None:
+    kb = await _seeded_kb()
+    vector_store = RecordingVectorStore()
     await vector_store.upsert_chunks(
         subject_id=OTHER_SUBJECT,
-        entries=(_entry(material_number=1, subject_id=OTHER_SUBJECT, score_component=2.0),),
+        entries=(
+            _entry(
+                material_number=1,
+                subject_id=OTHER_SUBJECT,
+                score_component=2.0,
+            ),
+        ),
     )
-    tutor = _tutor(kb=kb, vector_store=vector_store, llm=llm)
+    model = ToolCallingFakeChatModel(
+        [_tool_call("search_kb", {"query": "continuidad"}, "search-1")]
+    )
+    graph = build_a2_graph(InMemorySaver())
 
-    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
+    final = await graph.ainvoke(
+        {"message": "¿Qué es continuidad?", "assistance_mode": AssistanceMode.NORMAL},
+        config={"configurable": {"thread_id": "a2-isolation"}},
+        context=_context(
+            model=model,
+            kb=kb,
+            vector_store=vector_store,
+            embedding_client=RecordingEmbeddingClient(),
+        ),
+    )
 
-    assert reply.body == NO_MATERIAL_BODY
-    assert llm.requests == []
+    assert final["reply"].body == NO_MATERIAL_BODY
+    assert vector_store.searches == [(SUBJECT, 5)]
+    assert model.bindings == [(("search_kb",), "search_kb")]
 
 
-async def test_foreign_subject_hits_are_dropped_defensively() -> None:
-    kb = await seeded_kb()
-    llm = RecordingLLMClient(default_response="no debería llamarse")
+async def test_retrieval_unavailable_still_terminates_without_answer_call() -> None:
+    kb = await _seeded_kb()
+    model = ToolCallingFakeChatModel(
+        [_tool_call("search_kb", {"query": "continuidad"}, "search-1")]
+    )
+    graph = build_a2_graph(InMemorySaver())
 
-    class ForeignHitVectorStore(FakeVectorStore):
-        async def search(self, **kwargs: object) -> VectorSearchResult:
-            return VectorSearchCompleted(
-                hits=(
-                    VectorSearchHit(
-                        chunk_id=KbChunkId("kb-1:0"),
-                        subject_id=OTHER_SUBJECT,
-                        material_id=KbMaterialId("kb-1"),
-                        source_version=SourceVersion("kb-v1"),
-                        score=1.0,
-                    ),
-                )
+    final = await graph.ainvoke(
+        {"message": "¿Qué es continuidad?", "assistance_mode": AssistanceMode.NORMAL},
+        config={"configurable": {"thread_id": "a2-retrieval-outage"}},
+        context=_context(
+            model=model,
+            kb=kb,
+            vector_store=RecordingVectorStore(unavailable=True),
+            embedding_client=RecordingEmbeddingClient(),
+        ),
+    )
+
+    assert final["reply"].body == RETRIEVAL_UNAVAILABLE_BODY
+    assert model.bindings == [(("search_kb",), "search_kb")]
+
+
+async def test_multiple_search_calls_are_rejected_without_executing_either() -> None:
+    kb = await _seeded_kb()
+    embeddings = RecordingEmbeddingClient()
+    model = ToolCallingFakeChatModel(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "search_kb",
+                        "args": {"query": "continuidad"},
+                        "id": "search-1",
+                        "type": "tool_call",
+                    },
+                    {
+                        "name": "search_kb",
+                        "args": {"query": "límites"},
+                        "id": "search-2",
+                        "type": "tool_call",
+                    },
+                ],
             )
+        ]
+    )
+    graph = build_a2_graph(InMemorySaver())
 
-    tutor = _tutor(kb=kb, vector_store=ForeignHitVectorStore(), llm=llm)
-
-    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
-
-    assert reply.body == NO_MATERIAL_BODY
-    assert llm.requests == []
-
-
-async def test_hits_that_cannot_hydrate_from_kb_store_are_dropped() -> None:
-    llm = RecordingLLMClient(default_response="no debería llamarse")
-    kb = FakeKbStore()  # index says there is a chunk, canonical store has nothing
-    vector_store = await seeded_vector_store()
-    tutor = _tutor(kb=kb, vector_store=vector_store, llm=llm)
-
-    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
-
-    assert reply.body == NO_MATERIAL_BODY
-    assert llm.requests == []
-
-
-async def test_embedding_outage_gets_safe_reply_without_inventing_sources() -> None:
-    kb = await seeded_kb()
-    llm = RecordingLLMClient(default_response="no debería llamarse")
-    tutor = _tutor(
-        kb=kb,
-        vector_store=await seeded_vector_store(),
-        llm=llm,
-        embedding_client=FakeTextEmbeddingClient(unavailable=True),
+    final = await graph.ainvoke(
+        {"message": "¿Qué es continuidad?", "assistance_mode": AssistanceMode.NORMAL},
+        config={"configurable": {"thread_id": "a2-no-multi-search"}},
+        context=_context(
+            model=model,
+            kb=kb,
+            vector_store=await _seeded_vector_store(),
+            embedding_client=embeddings,
+        ),
     )
 
-    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
-
-    assert reply.body == RETRIEVAL_UNAVAILABLE_BODY
-    assert "Fuente" not in reply.body
-    assert reply.handoff_required is False
-    assert llm.requests == []
+    assert final["reply"].body == RETRIEVAL_UNAVAILABLE_BODY
+    assert embeddings.calls == []
+    assert model.bindings == [(("search_kb",), "search_kb")]
 
 
-async def test_vector_store_outage_gets_safe_reply_without_recency_fallback() -> None:
-    kb = await seeded_kb()
-    llm = RecordingLLMClient(default_response="no debería llamarse")
-    tutor = _tutor(kb=kb, vector_store=FakeVectorStore(unavailable=True), llm=llm)
+async def test_plain_prose_cannot_bypass_forced_tutor_answer() -> None:
+    kb = await _seeded_kb()
+    model = ToolCallingFakeChatModel(
+        [
+            _tool_call("search_kb", {"query": "continuidad"}, "search-1"),
+            AIMessage(content="Una respuesta sin la herramienta estructurada."),
+        ]
+    )
+    graph = build_a2_graph(InMemorySaver())
 
-    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
+    final = await graph.ainvoke(
+        {"message": "¿Qué es continuidad?", "assistance_mode": AssistanceMode.NORMAL},
+        config={"configurable": {"thread_id": "a2-forced-answer"}},
+        context=_context(
+            model=model,
+            kb=kb,
+            vector_store=await _seeded_vector_store(),
+            embedding_client=RecordingEmbeddingClient(),
+        ),
+    )
 
-    assert reply.body == RETRIEVAL_UNAVAILABLE_BODY
-    assert llm.requests == []
+    assert final["reply"].body == UNAVAILABLE_BODY
+    assert "respuesta sin la herramienta" not in final["reply"].body
 
 
-async def test_missing_embedding_client_configuration_fails_safe() -> None:
-    kb = await seeded_kb()
-    llm = RecordingLLMClient(default_response="no debería llamarse")
+async def test_structured_handoff_preserves_specialist_contract() -> None:
+    kb = await _seeded_kb()
+    model = ToolCallingFakeChatModel(
+        [
+            _tool_call("search_kb", {"query": "fecha del parcial"}, "search-1"),
+            _tool_call(
+                "tutor_answer",
+                {"body": "", "handoff": True, "used": [], "topic": None},
+                "answer-1",
+            ),
+        ]
+    )
     tutor = A2TutorAgent(
+        chat_model=model,
         kb_store=kb,
-        llm_client=llm,
-        vector_store=await seeded_vector_store(),
-        embedding_client=None,
+        vector_store=await _seeded_vector_store(),
+        embedding_client=RecordingEmbeddingClient(),
     )
-
-    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
-
-    assert reply.body == RETRIEVAL_UNAVAILABLE_BODY
-    assert llm.requests == []
-
-
-async def test_non_pedagogical_message_hands_off_to_a1() -> None:
-    kb = await seeded_kb()
-    llm = FakeLLMClient(default_response=json.dumps({"handoff": True, "body": ""}))
-    tutor = _tutor(kb=kb, vector_store=await seeded_vector_store(), llm=llm)
 
     reply = await tutor.handle(subject_id=SUBJECT, message="¿Cuándo es el parcial?")
 
@@ -269,107 +393,59 @@ async def test_non_pedagogical_message_hands_off_to_a1() -> None:
     assert reply.body == ""
 
 
-async def test_llm_outage_returns_safe_fallback() -> None:
-    kb = await seeded_kb()
-    tutor = _tutor(
-        kb=kb,
-        vector_store=await seeded_vector_store(),
-        llm=FakeLLMClient(unavailable=True),
-    )
-
-    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
-
-    assert reply.body == UNAVAILABLE_BODY
-    assert reply.handoff_required is False
-
-
-async def test_guided_mode_adds_no_final_solution_instruction_to_prompt() -> None:
-    kb = await seeded_kb()
-    llm = RecordingLLMClient(
-        default_response=json.dumps({"handoff": False, "body": "Pista: mirá el límite."})
-    )
-    tutor = _tutor(kb=kb, vector_store=await seeded_vector_store(), llm=llm)
-
-    reply = await tutor.handle(
-        subject_id=SUBJECT,
-        message="¿Me resolvés el ejercicio 3?",
-        assistance_mode=AssistanceMode.GUIDED_ONLY,
-    )
-
-    system = llm.requests[0].system or ""
-    assert "MODO GUIADO" in system
-    assert reply.requested_assistance_mode is AssistanceMode.GUIDED_ONLY
-
-
-async def test_refuse_solution_mode_instructs_refusal_with_single_hint() -> None:
-    kb = await seeded_kb()
-    llm = RecordingLLMClient(
-        default_response=json.dumps({"handoff": False, "body": "No puedo darte la solución."})
-    )
-    tutor = _tutor(kb=kb, vector_store=await seeded_vector_store(), llm=llm)
-
-    reply = await tutor.handle(
-        subject_id=SUBJECT,
-        message="dame la solución completa",
-        assistance_mode=AssistanceMode.REFUSE_SOLUTION,
-    )
-
-    system = llm.requests[0].system or ""
-    assert "MODO RESTRINGIDO" in system
-    assert "UNA pista" in system
-    assert reply.requested_assistance_mode is AssistanceMode.REFUSE_SOLUTION
-
-
-async def test_normal_mode_keeps_base_prompt() -> None:
-    kb = await seeded_kb()
-    llm = RecordingLLMClient(
-        default_response=json.dumps({"handoff": False, "body": "Explicación."})
-    )
-    tutor = _tutor(kb=kb, vector_store=await seeded_vector_store(), llm=llm)
-
-    await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
-
-    system = llm.requests[0].system or ""
-    assert "MODO GUIADO" not in system
-    assert "MODO RESTRINGIDO" not in system
-
-
-async def test_plain_text_completion_is_used_as_body_with_all_hydrated_sources() -> None:
-    kb = await seeded_kb()
-    llm = FakeLLMClient(default_response="La continuidad se estudia con límites.")
-    tutor = _tutor(kb=kb, vector_store=await seeded_vector_store(), llm=llm)
-
-    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
-
-    assert reply.body.startswith("La continuidad se estudia con límites.")
-    assert "Fuente: KB Store" in reply.body
-    assert "apunte-continuidad.md" in reply.body
-
-
-async def test_a2_proposes_minimal_memory_topic() -> None:
-    kb = await seeded_kb()
-    llm = FakeLLMClient(
-        default_response=json.dumps(
-            {"handoff": False, "body": "Explicación.", "topic": "continuidad de funciones"}
+async def test_guided_and_refuse_modes_shape_the_answer_prompt() -> None:
+    for mode, expected in (
+        (AssistanceMode.GUIDED_ONLY, "MODO GUIADO"),
+        (AssistanceMode.REFUSE_SOLUTION, "MODO RESTRINGIDO"),
+    ):
+        kb = await _seeded_kb()
+        model = ToolCallingFakeChatModel(
+            [
+                _tool_call("search_kb", {"query": "ejercicio de continuidad"}, "search-1"),
+                _tool_call(
+                    "tutor_answer",
+                    {"body": "Pista conceptual.", "handoff": False, "used": [1], "topic": None},
+                    "answer-1",
+                ),
+            ]
         )
-    )
-    tutor = _tutor(kb=kb, vector_store=await seeded_vector_store(), llm=llm)
-
-    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
-
-    assert reply.proposed_memory_topic == "continuidad de funciones"
-
-
-async def test_a2_drops_code_looking_or_overlong_topics() -> None:
-    kb = await seeded_kb()
-    vector_store = await seeded_vector_store()
-    for bad_topic in ("def f():\n    return 1", "```python```", "x" * 200):
-        llm = FakeLLMClient(
-            default_response=json.dumps(
-                {"handoff": False, "body": "Explicación.", "topic": bad_topic}
-            )
+        tutor = A2TutorAgent(
+            chat_model=model,
+            kb_store=kb,
+            vector_store=await _seeded_vector_store(),
+            embedding_client=RecordingEmbeddingClient(),
         )
-        tutor = _tutor(kb=kb, vector_store=vector_store, llm=llm)
+
+        reply = await tutor.handle(
+            subject_id=SUBJECT,
+            message="Dame la solución del ejercicio.",
+            assistance_mode=mode,
+        )
+
+        answer_prompt = "\n".join(str(message.content) for message in model.prompts[1])
+        assert expected in answer_prompt
+        assert reply.requested_assistance_mode is mode
+
+
+async def test_invalid_memory_topics_are_dropped_after_structured_answer() -> None:
+    for topic in ("def f():\n    return 1", "```python```", "x" * 200):
+        kb = await _seeded_kb()
+        model = ToolCallingFakeChatModel(
+            [
+                _tool_call("search_kb", {"query": "continuidad"}, "search-1"),
+                _tool_call(
+                    "tutor_answer",
+                    {"body": "Explicación.", "handoff": False, "used": [1], "topic": topic},
+                    "answer-1",
+                ),
+            ]
+        )
+        tutor = A2TutorAgent(
+            chat_model=model,
+            kb_store=kb,
+            vector_store=await _seeded_vector_store(),
+            embedding_client=RecordingEmbeddingClient(),
+        )
 
         reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
 

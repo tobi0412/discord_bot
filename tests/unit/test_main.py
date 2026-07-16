@@ -148,6 +148,8 @@ def _settings() -> AppSettings:
         discord_token="discord-token",
         database_url="sqlite:///:memory:",
         litellm_model_default="openai/gpt-4o-mini",
+        litellm_base_url="https://litellm.example/v1",
+        litellm_api_key="sk-proxy-test",
     )
 
 
