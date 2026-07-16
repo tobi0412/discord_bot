@@ -16,7 +16,6 @@ from typing import cast
 
 from langgraph.graph.state import CompiledStateGraph
 
-from discord_bot.application.observability import observe_async, trace_recorder_or_noop
 from discord_bot.domain.memory_visibility import memory_origin_is_visible
 from discord_bot.domain.models import (
     ActiveSpecialist,
@@ -31,7 +30,6 @@ from discord_bot.domain.models import (
 )
 from discord_bot.domain.ports.assistance_mode_resolver import AssistanceModeResolver
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
-from discord_bot.domain.ports.observability import TraceEventKind, TraceOutcome, TraceRecorder
 from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher, PublishTarget
 from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
@@ -94,7 +92,6 @@ class SessionTurnRunner:
         specialists: SpecialistRegistry | None = None,
         crisis_escalation: CrisisEscalation | None = None,
         assistance_mode_resolver: AssistanceModeResolver | None = None,
-        trace_recorder: TraceRecorder | None = None,
         now: Callable[[], datetime] | None = None,
         timeout: timedelta = DEFAULT_SESSION_INACTIVITY_TIMEOUT,
     ) -> None:
@@ -107,7 +104,6 @@ class SessionTurnRunner:
         self._specialists = specialists
         self._crisis_escalation = crisis_escalation
         self._assistance_mode_resolver = assistance_mode_resolver
-        self._trace_recorder = trace_recorder
         self._now = now or (lambda: datetime.now(UTC))
         self._timeout = timeout
 
@@ -119,24 +115,10 @@ class SessionTurnRunner:
         content_origin_visibility: OriginVisibility,
     ) -> StudentTurnResult:
         """Classify safety, route agents, publish fragments, and persist session STM."""
-        recorder = trace_recorder_or_noop(self._trace_recorder)
-        return await observe_async(
-            recorder,
-            kind=TraceEventKind.STUDENT_TURN,
-            name="student_turn",
-            subject_id=turn_context.subject_id,
-            user_id=turn_context.user_id,
-            attributes={
-                "origin_visibility": turn_context.origin_visibility.value,
-                "role": turn_context.role.value,
-                "has_subject": turn_context.subject_id is not None,
-            },
-            operation=lambda: self._run(
-                turn_context=turn_context,
-                publish_target=publish_target,
-                content_origin_visibility=content_origin_visibility,
-            ),
-            outcome_from_result=_trace_outcome,
+        return await self._run(
+            turn_context=turn_context,
+            publish_target=publish_target,
+            content_origin_visibility=content_origin_visibility,
         )
 
     async def _run(
@@ -251,7 +233,6 @@ class SessionTurnRunner:
             turn_started_at=now,
             crisis_escalation=self._crisis_escalation,
             assistance_mode_resolver=self._assistance_mode_resolver,
-            trace_recorder=self._trace_recorder,
         )
         initial: TurnState = {"message": turn_context.message, "seed_stm": seed_stm}
         final = cast(
@@ -259,7 +240,12 @@ class SessionTurnRunner:
             await self._graph.ainvoke(
                 initial,
                 config={
-                    "configurable": {"thread_id": session_thread_id(user_id, subject_id, token)}
+                    "configurable": {"thread_id": session_thread_id(user_id, subject_id, token)},
+                    "metadata": {
+                        "user_id": str(user_id),
+                        "subject_id": str(subject_id),
+                        "origin_visibility": turn_context.origin_visibility.value,
+                    },
                 },
                 context=context,
             ),
@@ -318,14 +304,6 @@ class SessionTurnRunner:
                 origin_visibility=topic_visibility,
             ),
         )
-
-
-def _trace_outcome(result: StudentTurnResult) -> TraceOutcome:
-    if isinstance(result, StudentTurnSafetyUnavailable):
-        return TraceOutcome.UNAVAILABLE
-    if isinstance(result, StudentTurnSubjectUnresolved):
-        return TraceOutcome.SKIPPED
-    return TraceOutcome.OK
 
 
 def _reconcile_pointer(

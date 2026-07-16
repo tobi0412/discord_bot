@@ -77,7 +77,6 @@ from discord_bot.domain.ports.config_store import ConfigStore
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.embedding_client import TextEmbeddingClient
 from discord_bot.domain.ports.llm_client import LLMClient
-from discord_bot.domain.ports.observability import NoopTraceRecorder, TraceRecorder
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatcher,
     OutboundDispatchRequest,
@@ -116,11 +115,6 @@ from discord_bot.infrastructure.outbound_delivery_retry import BoundedOutboundDe
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
 from discord_bot.infrastructure.scheduler import PeriodicAgentScheduler
-from discord_bot.infrastructure.trace_observability import (
-    JsonlTraceRecorder,
-    LoggingTraceRecorder,
-    ObservedLLMClient,
-)
 from discord_bot.settings import AppSettings, KbIndexRebuildSettings
 
 
@@ -140,31 +134,12 @@ def load_settings() -> AppSettings:
         raise RuntimeError("Invalid application settings") from exc
 
 
-def build_trace_recorder(settings: AppSettings | None = None) -> TraceRecorder:
-    """Construct the runtime trace recorder."""
-    resolved = settings or load_settings()
-    if not resolved.observability_enabled:
-        return NoopTraceRecorder()
-    if resolved.observability_recorder == "jsonl":
-        return JsonlTraceRecorder(resolved.observability_trace_path)
-    return LoggingTraceRecorder()
-
-
 def build_llm_client(
     settings: AppSettings | None = None,
-    *,
-    trace_recorder: TraceRecorder | None = None,
 ) -> LLMClient:
     """Construct the production LLMClient from environment configuration."""
     resolved = settings or load_settings()
-    client = LiteLLMClient(model_alias=resolved.litellm_model_default)
-    if not resolved.observability_enabled:
-        return client
-    return ObservedLLMClient(
-        inner=client,
-        trace_recorder=trace_recorder or build_trace_recorder(resolved),
-        model_alias=resolved.litellm_model_default,
-    )
+    return LiteLLMClient(model_alias=resolved.litellm_model_default)
 
 
 def build_outbound_dispatcher(
@@ -307,8 +282,7 @@ def build_live_discord_client(
     wrapper and the ``graph/memory`` units.
     """
     resolved = settings or load_settings()
-    trace_recorder = build_trace_recorder(resolved)
-    llm_client = build_llm_client(resolved, trace_recorder=trace_recorder)
+    llm_client = build_llm_client(resolved)
     chat_model = build_chat_model(settings=resolved)
     embedding_client = build_embedding_client(resolved.litellm_embedding_model)
     engine = create_engine(resolved.database_url)
@@ -414,7 +388,6 @@ def build_live_discord_client(
             specialists=specialists,
             crisis_escalation=crisis_escalation,
             assistance_mode_resolver=ConfigStoreOutputPolicy(config_store),
-            trace_recorder=trace_recorder,
         ),
         dm_disambiguation_store=dm_disambiguation_store,
         dm_binding=dm_binding,

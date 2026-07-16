@@ -21,11 +21,11 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Send
 
-from discord_bot.application.observability import observe_async, trace_recorder_or_noop
 from discord_bot.domain.models import (
     ActiveSpecialist,
     AssistanceMode,
     ChannelMetadata,
+    CrisisEscalationFailed,
     CrisisEscalationResult,
     CrisisEscalationUnavailable,
     CrisisLevel,
@@ -41,10 +41,12 @@ from discord_bot.domain.models import (
 )
 from discord_bot.domain.ports.assistance_mode_resolver import AssistanceModeResolver
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
-from discord_bot.domain.ports.observability import TraceEventKind, TraceOutcome, TraceRecorder
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatcher,
+    OutboundDispatchFailed,
     OutboundDispatchRequest,
+    OutboundDispatchResult,
+    OutboundDispatchUnavailable,
     PublishTarget,
 )
 from discord_bot.domain.ports.output_policy import OutputPolicy
@@ -55,8 +57,19 @@ from discord_bot.domain.ports.safety_classifier import (
 from discord_bot.domain.specialist_reply import specialist_unavailable_reply
 from discord_bot.graph.agents.a1_coordinator import A1BoundaryReply, A1Coordinator
 from discord_bot.graph.agents.specialist import SpecialistRegistry
+from discord_bot.graph.langsmith_observability import (
+    ObservabilityOutcome,
+    attach_run_metadata,
+    worst_observability_outcome,
+)
 from discord_bot.graph.publishing.publish_fragment import (
+    PublishFragmentDelivered,
+    PublishFragmentDeliveryFailed,
+    PublishFragmentDispatchUnavailable,
+    PublishFragmentPolicyBlocked,
+    PublishFragmentPolicyUnavailable,
     PublishFragmentResult,
+    PublishFragmentSkipped,
     publish_fragment,
 )
 
@@ -204,7 +217,6 @@ class Context:
     turn_started_at: datetime
     crisis_escalation: CrisisEscalation | None = None
     assistance_mode_resolver: AssistanceModeResolver | None = None
-    trace_recorder: TraceRecorder | None = None
 
 
 # --- state ------------------------------------------------------------------
@@ -297,15 +309,19 @@ async def begin_turn(state: TurnState, runtime: Runtime[Context]) -> dict[str, A
 async def safety_node(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:
     """Classify safety in parallel with routing."""
     ctx = runtime.context
-    recorder = trace_recorder_or_noop(ctx.trace_recorder)
-    result = await observe_async(
-        recorder,
-        kind=TraceEventKind.SAFETY,
-        name="safety_monitor",
-        subject_id=ctx.subject_id,
-        user_id=ctx.user_id,
-        operation=lambda: ctx.safety_classifier.classify(message=state["message"]),
-        outcome_from_result=_safety_trace_outcome,
+    result = await ctx.safety_classifier.classify(message=state["message"])
+    crisis_level = (
+        CrisisLevel.NONE
+        if isinstance(result, SafetyClassificationUnavailable)
+        else result.crisis_level
+    )
+    attach_run_metadata(
+        crisis_level=crisis_level,
+        outcome=(
+            ObservabilityOutcome.UNAVAILABLE
+            if isinstance(result, SafetyClassificationUnavailable)
+            else ObservabilityOutcome.OK
+        ),
     )
     if isinstance(result, SafetyClassificationUnavailable):
         return {"safety_available": False, "crisis_level": CrisisLevel.NONE}
@@ -315,7 +331,6 @@ async def safety_node(state: TurnState, runtime: Runtime[Context]) -> dict[str, 
 async def a1_router(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:
     """Route to A1 or the active specialist (first pass); full A1 on the reroute pass."""
     ctx = runtime.context
-    recorder = trace_recorder_or_noop(ctx.trace_recorder)
     message = state["message"]
     rerouted = state.get("rerouted", False)
 
@@ -328,14 +343,13 @@ async def a1_router(state: TurnState, runtime: Runtime[Context]) -> dict[str, An
             a1=ctx.a1,
         )
 
-    routing = await observe_async(
-        recorder,
-        kind=TraceEventKind.ROUTING,
-        name="agent_routing",
-        subject_id=ctx.subject_id,
-        user_id=ctx.user_id,
-        operation=_op,
-        outcome_from_result=_routing_trace_outcome,
+    routing = await _op()
+    attach_run_metadata(
+        outcome=(
+            ObservabilityOutcome.SKIPPED
+            if isinstance(routing, AgentRoutingBoundary)
+            else ObservabilityOutcome.OK
+        )
     )
     sub_tasks, proposed = _sub_tasks_from_routing(routing)
     updates: dict[str, Any] = {
@@ -357,14 +371,23 @@ def gate_route(state: TurnState) -> str:
 async def assistance(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:
     """Resolve assistance_mode once (idempotent across the reroute loop)."""
     if state.get("assistance_mode") is not None:
+        attach_run_metadata(
+            assistance_mode=state["assistance_mode"],
+            outcome=ObservabilityOutcome.SKIPPED,
+        )
         return {}
     resolver = runtime.context.assistance_mode_resolver
     if resolver is None:
+        attach_run_metadata(
+            assistance_mode=AssistanceMode.NORMAL,
+            outcome=ObservabilityOutcome.OK,
+        )
         return {"assistance_mode": AssistanceMode.NORMAL}
     mode = await resolver.resolve_assistance_mode(
         subject_id=runtime.context.subject_id,
         inbound_message=state["message"],
     )
+    attach_run_metadata(assistance_mode=mode, outcome=ObservabilityOutcome.OK)
     return {"assistance_mode": mode}
 
 
@@ -383,11 +406,14 @@ def fan_out(state: TurnState) -> list[Send] | str:
 def _make_worker(target: ActiveSpecialist) -> Any:
     async def _worker(payload: _WorkerInput, runtime: Runtime[Context]) -> dict[str, Any]:
         ctx = runtime.context
-        recorder = trace_recorder_or_noop(ctx.trace_recorder)
         task = payload["task"]
         assistance_mode = payload["assistance_mode"]
         specialist = ctx.specialists.get(target)
         if specialist is None:
+            attach_run_metadata(
+                assistance_mode=assistance_mode,
+                outcome=ObservabilityOutcome.UNAVAILABLE,
+            )
             return {
                 "executions": (
                     SpecialistExecution(
@@ -395,16 +421,18 @@ def _make_worker(target: ActiveSpecialist) -> Any:
                     ),
                 )
             }
-        reply = await observe_async(
-            recorder,
-            kind=TraceEventKind.SPECIALIST,
-            name=f"specialist.{target.value}",
+        reply = await specialist.handle(
             subject_id=ctx.subject_id,
-            attributes={"target": target.value, "assistance_mode": assistance_mode.value},
-            operation=lambda: specialist.handle(
-                subject_id=ctx.subject_id, message=task.message, assistance_mode=assistance_mode
+            message=task.message,
+            assistance_mode=assistance_mode,
+        )
+        attach_run_metadata(
+            assistance_mode=assistance_mode,
+            outcome=(
+                ObservabilityOutcome.SKIPPED
+                if reply.handoff_required and not reply.body.strip()
+                else ObservabilityOutcome.OK
             ),
-            outcome_from_result=_specialist_trace_outcome,
         )
         return {"executions": (SpecialistExecution(task=task, reply=reply, registered=True),)}
 
@@ -464,6 +492,10 @@ async def crisis_escalation(state: TurnState, runtime: Runtime[Context]) -> dict
     ctx = runtime.context
     crisis_level = state.get("crisis_level", CrisisLevel.NONE)
     if crisis_level not in CRISIS_ESCALATION_LEVELS:
+        attach_run_metadata(
+            crisis_level=crisis_level,
+            outcome=ObservabilityOutcome.SKIPPED,
+        )
         return {}
     if ctx.crisis_escalation is None:
         result: CrisisEscalationResult = CrisisEscalationUnavailable()
@@ -479,7 +511,7 @@ async def crisis_escalation(state: TurnState, runtime: Runtime[Context]) -> dict
             session_transcript=state["message"],
         )
         result = await ctx.crisis_escalation.escalate(package)
-    await ctx.outbound_dispatcher.dispatch(
+    dispatch_result = await ctx.outbound_dispatcher.dispatch(
         OutboundDispatchRequest(
             body=CRISIS_SUPPORT_BODY,
             assistance_mode=AssistanceMode.NORMAL,
@@ -487,6 +519,10 @@ async def crisis_escalation(state: TurnState, runtime: Runtime[Context]) -> dict
             subject_id=ctx.subject_id,
             user_id=ctx.user_id,
         )
+    )
+    attach_run_metadata(
+        crisis_level=crisis_level,
+        outcome=_crisis_observability_outcome(result, dispatch_result),
     )
     return {"crisis_escalation_result": result}
 
@@ -508,9 +544,13 @@ async def publish(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]
                 crisis_level=crisis_level,
                 output_policy=ctx.output_policy,
                 outbound_dispatcher=ctx.outbound_dispatcher,
-                trace_recorder=ctx.trace_recorder,
             )
         )
+    attach_run_metadata(
+        assistance_mode=state.get("assistance_mode"),
+        crisis_level=crisis_level,
+        outcome=_publish_observability_outcome(results),
+    )
     return {"publish_results": tuple(results)}
 
 
@@ -557,25 +597,57 @@ async def update_session_state(state: TurnState, runtime: Runtime[Context]) -> d
     }
 
 
-# --- trace outcome helpers --------------------------------------------------
+def _crisis_observability_outcome(
+    escalation_result: CrisisEscalationResult,
+    dispatch_result: OutboundDispatchResult,
+) -> ObservabilityOutcome:
+    return worst_observability_outcome(
+        (
+            _crisis_escalation_result_outcome(escalation_result),
+            _outbound_dispatch_result_outcome(dispatch_result),
+        )
+    )
 
 
-def _safety_trace_outcome(result: object) -> TraceOutcome:
-    if isinstance(result, SafetyClassificationUnavailable):
-        return TraceOutcome.UNAVAILABLE
-    return TraceOutcome.OK
+def _crisis_escalation_result_outcome(
+    result: CrisisEscalationResult,
+) -> ObservabilityOutcome:
+    if isinstance(result, CrisisEscalationFailed):
+        return ObservabilityOutcome.FAILED
+    if isinstance(result, CrisisEscalationUnavailable):
+        return ObservabilityOutcome.UNAVAILABLE
+    return ObservabilityOutcome.OK
 
 
-def _routing_trace_outcome(result: AgentRoutingResult) -> TraceOutcome:
-    if isinstance(result, AgentRoutingBoundary):
-        return TraceOutcome.SKIPPED
-    return TraceOutcome.OK
+def _outbound_dispatch_result_outcome(
+    result: OutboundDispatchResult,
+) -> ObservabilityOutcome:
+    if isinstance(result, OutboundDispatchFailed):
+        return ObservabilityOutcome.FAILED
+    if isinstance(result, OutboundDispatchUnavailable):
+        return ObservabilityOutcome.UNAVAILABLE
+    return ObservabilityOutcome.OK
 
 
-def _specialist_trace_outcome(reply: SpecialistReply) -> TraceOutcome:
-    if reply.handoff_required and not reply.body.strip():
-        return TraceOutcome.SKIPPED
-    return TraceOutcome.OK
+def _publish_observability_outcome(
+    results: list[PublishFragmentResult],
+) -> ObservabilityOutcome:
+    outcomes: list[ObservabilityOutcome] = []
+    for result in results:
+        if isinstance(result, PublishFragmentDeliveryFailed):
+            outcomes.append(ObservabilityOutcome.FAILED)
+        elif isinstance(
+            result,
+            PublishFragmentPolicyUnavailable | PublishFragmentDispatchUnavailable,
+        ):
+            outcomes.append(ObservabilityOutcome.UNAVAILABLE)
+        elif isinstance(result, PublishFragmentPolicyBlocked):
+            outcomes.append(ObservabilityOutcome.BLOCKED)
+        elif isinstance(result, PublishFragmentDelivered):
+            outcomes.append(ObservabilityOutcome.OK)
+        elif isinstance(result, PublishFragmentSkipped):
+            outcomes.append(ObservabilityOutcome.SKIPPED)
+    return worst_observability_outcome(outcomes)
 
 
 # --- graph builder ----------------------------------------------------------

@@ -33,7 +33,12 @@ Required to start the bot:
 | `LITELLM_MODEL_DEFAULT` | LiteLLM alias, e.g. `openai/gpt-5-mini` |
 | Provider API key | `OPENAI_API_KEY` (or the key for your chosen provider) |
 
-Optional: `A3_HUMAN_REFERRAL`, `OBSERVABILITY_ENABLED`, `OBSERVABILITY_RECORDER`, `OBSERVABILITY_TRACE_PATH`. See [`.env.example`](.env.example). `DISCORD_GUILD_ID` is a local note only — runtime routing uses `subject_registry`.
+Optional: `A3_HUMAN_REFERRAL`, the LiteLLM proxy settings, and LangSmith's
+`LANGSMITH_API_KEY` / `LANGSMITH_PROJECT`. Tracing is environment-driven; local
+and CI runs keep `LANGSMITH_TRACING=false`, while inputs and outputs remain hidden
+globally with `LANGSMITH_HIDE_INPUTS=true` and `LANGSMITH_HIDE_OUTPUTS=true`.
+See [`.env.example`](.env.example). `DISCORD_GUILD_ID` is a local note only —
+runtime routing uses `subject_registry`.
 
 **Secrets:** never commit `.env` or live credentials. Copy [`.env.example`](.env.example) locally; team-shared dev secrets go through a secure channel, not the repo.
 

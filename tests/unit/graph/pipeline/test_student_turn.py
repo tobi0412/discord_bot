@@ -34,7 +34,6 @@ from discord_bot.domain.models import (
     TurnContext,
     UserId,
 )
-from discord_bot.domain.ports.observability import TraceEventKind, TraceEventPhase, TraceRecorder
 from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
 from discord_bot.domain.ports.output_policy import BlockedReason
 from discord_bot.domain.ports.safety_classifier import (
@@ -59,18 +58,12 @@ from discord_bot.graph.publishing.publish_fragment import (
 )
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
-from discord_bot.infrastructure.trace_observability import (
-    JsonlTraceReader,
-    JsonlTraceRecorder,
-    QueryableTraceSpan,
-)
 from tests.fakes.chat_model import FakeToolCallingChatModel, tool_call
 from tests.fakes.config_store import FakeConfigStore
 from tests.fakes.crisis_escalation import FakeCrisisEscalation
 from tests.fakes.llm_client import FakeLLMClient
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 from tests.fakes.safety_classifier import FakeSafetyClassifier
-from tests.fakes.trace_recorder import FakeTraceRecorder
 from tests.unit.graph.memory._helpers import write_stm_checkpoint
 
 SUBJECT = SubjectId("algebra")
@@ -164,7 +157,6 @@ class _Harness:
         specialists: SpecialistRegistry | None = None,
         crisis_escalation: FakeCrisisEscalation | None = None,
         assistance_mode_resolver: object | None = None,
-        trace_recorder: TraceRecorder | None = None,
         advance_minutes: int = 1,
     ) -> StudentTurnResult:
         runner = SessionTurnRunner(
@@ -177,7 +169,6 @@ class _Harness:
             specialists=specialists if specialists is not None else _test_specialists(),
             crisis_escalation=crisis_escalation,
             assistance_mode_resolver=assistance_mode_resolver,  # type: ignore[arg-type]
-            trace_recorder=trace_recorder,
             now=lambda: self._clock[0],
         )
         result = await runner(
@@ -248,76 +239,6 @@ async def test_benign_new_conversation_routes_tutor_sub_task() -> None:
     assert result.publish_results == (PublishFragmentDelivered(),)
     assert len(harness.dispatcher.publishes) == 1
     assert result.active_specialist == ActiveSpecialist.TUTOR
-
-
-async def test_student_turn_records_trace_tree_for_publishable_fragment() -> None:
-    harness = _Harness()
-    trace_recorder = FakeTraceRecorder()
-
-    result = await harness.run("¿Me ayudás con este ejercicio?", trace_recorder=trace_recorder)
-
-    assert isinstance(result, StudentTurnCompleted)
-    finished = [event for event in trace_recorder.events if event.phase == TraceEventPhase.FINISHED]
-    assert {event.kind for event in finished} >= {
-        TraceEventKind.STUDENT_TURN,
-        TraceEventKind.SAFETY,
-        TraceEventKind.ROUTING,
-        TraceEventKind.SPECIALIST,
-        TraceEventKind.OUTPUT_POLICY,
-        TraceEventKind.OUTBOUND_DISPATCH,
-    }
-    assert {event.trace_id for event in trace_recorder.events} == {
-        trace_recorder.events[0].trace_id
-    }
-    assert all("¿Me ayudás" not in str(event.attributes) for event in trace_recorder.events)
-
-
-async def test_student_turn_jsonl_trace_can_be_inspected_as_span_tree(tmp_path) -> None:
-    harness = _Harness()
-    trace_path = tmp_path / "agent-traces.jsonl"
-    sensitive_message = (
-        "¿Me ayudás con este ejercicio? ```python\nsecret_api_key = 'abc'\n``` transcript privado"
-    )
-
-    result = await harness.run(sensitive_message, trace_recorder=JsonlTraceRecorder(trace_path))
-
-    assert isinstance(result, StudentTurnCompleted)
-    reader = JsonlTraceReader(trace_path)
-    tree = reader.span_tree(reader.trace_ids()[0])
-    names = _trace_span_names(tree)
-
-    assert names >= {
-        "student_turn",
-        "safety_monitor",
-        "agent_routing",
-        "specialist.a2",
-        "output_policy.evaluate",
-        "outbound_dispatcher.dispatch",
-    }
-    raw_trace = trace_path.read_text(encoding="utf-8")
-    assert "¿Me ayudás" not in raw_trace
-    assert "secret_api_key" not in raw_trace
-    assert "transcript privado" not in raw_trace
-
-
-async def test_trace_recorder_failure_does_not_block_publication() -> None:
-    harness = _Harness()
-
-    result = await harness.run(
-        "¿Me ayudás con este ejercicio?", trace_recorder=FakeTraceRecorder(fail=True)
-    )
-
-    assert isinstance(result, StudentTurnCompleted)
-    assert result.publish_results == (PublishFragmentDelivered(),)
-    assert len(harness.dispatcher.publishes) == 1
-
-
-def _trace_span_names(spans: tuple[QueryableTraceSpan, ...]) -> set[str]:
-    names: set[str] = set()
-    for span in spans:
-        names.add(span.name)
-        names.update(_trace_span_names(span.children))
-    return names
 
 
 async def test_admin_question_runs_a3_through_policy_and_dispatcher() -> None:

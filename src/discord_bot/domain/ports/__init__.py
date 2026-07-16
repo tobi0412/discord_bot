@@ -42,18 +42,6 @@ from discord_bot.domain.ports.llm_client import (
     LlmCompletionSuccess,
     LlmCompletionUnavailable,
 )
-from discord_bot.domain.ports.observability import (
-    NoopTraceRecorder,
-    SpanId,
-    TraceAttributes,
-    TraceContext,
-    TraceEvent,
-    TraceEventKind,
-    TraceEventPhase,
-    TraceId,
-    TraceOutcome,
-    TraceRecorder,
-)
 from discord_bot.domain.ports.outbound_delivery_observer import OutboundDeliveryObserver
 from discord_bot.domain.ports.outbound_delivery_retry import OutboundDeliveryRetryPolicy
 from discord_bot.domain.ports.outbound_dispatcher import (
@@ -115,7 +103,6 @@ __all__ = [
     "LlmCompletionResult",
     "LlmCompletionSuccess",
     "LlmCompletionUnavailable",
-    "NoopTraceRecorder",
     "OutboundDeliveryObserver",
     "OutboundDeliveryRetryPolicy",
     "OutboundDispatchDelivered",
@@ -144,14 +131,5 @@ __all__ = [
     "TextEmbeddingResult",
     "TextEmbeddingUnavailable",
     "TextEmbeddingsCreated",
-    "SpanId",
-    "TraceAttributes",
-    "TraceContext",
-    "TraceEvent",
-    "TraceEventKind",
-    "TraceEventPhase",
-    "TraceId",
-    "TraceOutcome",
-    "TraceRecorder",
     "VectorStore",
 ]
