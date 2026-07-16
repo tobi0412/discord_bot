@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from unittest.mock import patch
 
 from discord_bot.domain.models import (
     ActiveSpecialist,
@@ -34,15 +33,13 @@ from discord_bot.domain.ports.safety_classifier import (
 from discord_bot.domain.specialist_reply import specialist_unavailable_reply
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.agents.a3_admin import A3AdminAgent
-from discord_bot.graph.pipeline import student_turn as student_turn_module
-from discord_bot.graph.pipeline.agent_routing import AgentRoutingResult, route_agent_turn
 from discord_bot.graph.pipeline.student_turn import (
-    CRISIS_SUPPORT_BODY,
     StudentTurnCompleted,
     StudentTurnResult,
     StudentTurnSafetyUnavailable,
     student_turn,
 )
+from discord_bot.graph.pipeline.turn_graph import CRISIS_SUPPORT_BODY
 from discord_bot.graph.publishing.publish_fragment import (
     PublishFragmentDelivered,
     PublishFragmentPolicyBlocked,
@@ -778,37 +775,30 @@ async def test_safety_unavailable_does_not_execute_specialists() -> None:
 
 
 async def test_concurrent_safety_unavailable_fails_closed_without_publish() -> None:
-    call_order: list[str] = []
     memory_store, policy, dispatcher, a1, _ = _setup()
 
     class SlowUnavailableSafetyClassifier(FakeSafetyClassifier):
         async def classify(self, *, message: str) -> SafetyClassificationResult:
             del message
             await asyncio.sleep(0.05)
-            call_order.append("safety_done")
             return SafetyClassificationUnavailable()
 
     safety = SlowUnavailableSafetyClassifier()
 
-    async def tracked_route(*, turn_context: TurnContext, a1: A1Coordinator) -> AgentRoutingResult:
-        result = await route_agent_turn(turn_context=turn_context, a1=a1)
-        call_order.append("routing")
-        return result
+    result = await _run_turn(
+        "¿Me ayudás con este ejercicio?",
+        memory_store=memory_store,
+        policy=policy,
+        dispatcher=dispatcher,
+        a1=a1,
+        safety=safety,
+    )
 
-    with patch.object(student_turn_module, "route_agent_turn", side_effect=tracked_route):
-        result = await _run_turn(
-            "¿Me ayudás con este ejercicio?",
-            memory_store=memory_store,
-            policy=policy,
-            dispatcher=dispatcher,
-            a1=a1,
-            safety=safety,
-        )
-
+    # Safety runs in parallel with routing (one superstep): routing still produced
+    # its sub_tasks, but a safety-unavailable result hard-stops before any publish.
     assert isinstance(result, StudentTurnSafetyUnavailable)
     assert len(result.sub_tasks) == 1
     assert dispatcher.publishes == []
-    assert call_order.index("routing") < call_order.index("safety_done")
 
 
 async def test_a1_llm_outage_returns_boundary_reply() -> None:
