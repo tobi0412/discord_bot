@@ -10,12 +10,14 @@ I/O lives in the `graph/memory` session wrapper, not these nodes.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import functools
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.errors import GraphBubbleUp
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
@@ -36,6 +38,7 @@ from discord_bot.domain.models import (
     SpecialistSubTask,
     StmSnapshot,
     SubjectId,
+    TerminalKind,
     UserId,
     ValidatedCode,
 )
@@ -232,6 +235,18 @@ def _merge_executions(
     return (*current, *update)
 
 
+def _merge_terminal_kind(
+    current: TerminalKind | None, update: TerminalKind | None
+) -> TerminalKind | None:
+    """Reducer so the concurrent safety ∥ routing superstep can set ``terminal_kind``
+    from both branches at once (safety unavailable + an a1_router crash) without a
+    ``LastValue`` conflict. Order-insensitive: an unforeseen crash is the more actionable
+    signal, so it wins; otherwise keep whichever cause is set."""
+    if TerminalKind.UNFORESEEN_CRASH in (current, update):
+        return TerminalKind.UNFORESEEN_CRASH
+    return update if update is not None else current
+
+
 class TurnState(TypedDict, total=False):
     """Per-turn scratch + durable STM snapshot; checkpointed."""
 
@@ -239,7 +254,7 @@ class TurnState(TypedDict, total=False):
     message: str
     seed_stm: StmSnapshot | None
     routing_stm: StmSnapshot | None
-    safety_available: bool
+    terminal_kind: Annotated[TerminalKind | None, _merge_terminal_kind]
     crisis_level: CrisisLevel
     routing: AgentRoutingResult | None
     sub_tasks: tuple[SpecialistSubTask, ...]
@@ -290,7 +305,7 @@ async def begin_turn(state: TurnState, runtime: Runtime[Context]) -> dict[str, A
     return {
         "stm": durable_stm,
         "routing_stm": routing_stm,
-        "safety_available": True,
+        "terminal_kind": None,
         "crisis_level": CrisisLevel.NONE,
         "routing": None,
         "sub_tasks": (),
@@ -324,8 +339,11 @@ async def safety_node(state: TurnState, runtime: Runtime[Context]) -> dict[str, 
         ),
     )
     if isinstance(result, SafetyClassificationUnavailable):
-        return {"safety_available": False, "crisis_level": CrisisLevel.NONE}
-    return {"safety_available": True, "crisis_level": result.crisis_level}
+        return {
+            "terminal_kind": TerminalKind.SAFETY_UNAVAILABLE,
+            "crisis_level": CrisisLevel.NONE,
+        }
+    return {"crisis_level": result.crisis_level}
 
 
 async def a1_router(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:
@@ -364,8 +382,8 @@ async def a1_router(state: TurnState, runtime: Runtime[Context]) -> dict[str, An
 
 
 def gate_route(state: TurnState) -> str:
-    """Join safety ∥ routing; hard-stop before workers when safety is unavailable."""
-    return "assistance" if state.get("safety_available", True) else END
+    """Join safety ∥ routing; hard-stop into the single terminal on any hard failure."""
+    return "assistance" if state.get("terminal_kind") is None else "fail_closed"
 
 
 async def assistance(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:
@@ -440,7 +458,12 @@ def _make_worker(target: ActiveSpecialist) -> Any:
 
 
 async def worker_join(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:
-    """Assemble fragments from executions; handle the post-reroute all-handoff fallback."""
+    """Assemble fragments from executions; handle the post-reroute all-handoff fallback.
+
+    No ``terminal_kind`` check here: on a worker hard fail-closed the assembled fragments
+    are simply never consumed, because ``reroute_route`` diverts to ``fail_closed`` before
+    ``publish`` runs.
+    """
     routing = state.get("routing")
     if isinstance(routing, AgentRoutingBoundary):
         return {}  # boundary fragment already set by a1_router
@@ -459,7 +482,10 @@ async def worker_join(state: TurnState, runtime: Runtime[Context]) -> dict[str, 
 
 
 def reroute_route(state: TurnState) -> str:
-    """One-time direct-shortcut reroute when the active specialist handed off."""
+    """One-time direct-shortcut reroute when the active specialist handed off;
+    hard-stop into the terminal when a worker fail-closed."""
+    if state.get("terminal_kind") is not None:
+        return "fail_closed"
     routing = state.get("routing")
     executions = state.get("executions", ())
     if (
@@ -597,6 +623,53 @@ async def update_session_state(state: TurnState, runtime: Runtime[Context]) -> d
     }
 
 
+async def fail_closed(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:
+    """Single silent hard fail-closed terminal (ADR-0004 §5 "Fail closed").
+
+    Every hard failure converges here: a safety-unavailable ``gate_route`` and the
+    per-node ``_fail_closed_guard`` (an unforeseen crash) both route in. No publish and no
+    substantive work; the wrapper sees ``terminal_kind`` set and saves no STM (dropping a
+    just-minted thread). It records a ``FAILED`` observability outcome so a swallowed crash
+    stays
+    visible in LangSmith (the raise never surfaces as an errored run) while the student
+    still sees nothing; ``attach_run_metadata`` never affects turn behavior on failure.
+    """
+    attach_run_metadata(outcome=ObservabilityOutcome.FAILED)
+    return {}
+
+
+_TurnNode = Callable[..., Awaitable[Any]]
+
+
+def _fail_closed_guard(node: _TurnNode) -> _TurnNode:
+    """Wrap a turn-graph node so an unforeseen raise becomes a silent hard fail-closed,
+    routed into the single ``fail_closed`` terminal instead of escaping ``ainvoke``.
+
+    Applied uniformly to every node except the terminal itself (a node must never route
+    its own failure back to itself). Catching **in-band** — the node returns a ``Command``
+    rather than raising — is what lets one mechanism cover both sequentially and
+    concurrently scheduled nodes: LangGraph's background executor re-raises a concurrent
+    task's exception before any post-hoc ``error_handler`` could act, but it never sees an
+    exception from a node that caught its own. On a concurrent-node crash the ``goto``
+    bypasses that node's join, and the sibling still drives the terminal-aware
+    ``gate_route`` / ``reroute_route`` to ``fail_closed``. Control-flow signals
+    (``GraphBubbleUp``, e.g. ``interrupt()``) are re-raised untouched.
+    """
+
+    @functools.wraps(node)
+    async def _guarded(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return await node(*args, **kwargs)
+        except GraphBubbleUp:
+            raise
+        except Exception:
+            return Command(
+                update={"terminal_kind": TerminalKind.UNFORESEEN_CRASH}, goto="fail_closed"
+            )
+
+    return _guarded
+
+
 def _crisis_observability_outcome(
     escalation_result: CrisisEscalationResult,
     dispatch_result: OutboundDispatchResult,
@@ -660,26 +733,34 @@ def build_turn_graph(
     graph: StateGraph[TurnState, Context, TurnState, TurnState] = StateGraph(
         TurnState, context_schema=Context
     )
-    graph.add_node("begin_turn", begin_turn)
-    graph.add_node("safety_node", safety_node)
-    graph.add_node("a1_router", a1_router)
-    graph.add_node("gate", _gate_passthrough)
-    graph.add_node("assistance", assistance)
-    graph.add_node(ActiveSpecialist.TUTOR.value, _make_worker(ActiveSpecialist.TUTOR))
-    graph.add_node(ActiveSpecialist.ADMIN.value, _make_worker(ActiveSpecialist.ADMIN))
-    graph.add_node(ActiveSpecialist.FEEDBACK.value, _make_worker(ActiveSpecialist.FEEDBACK))
-    graph.add_node("worker_join", worker_join)
-    graph.add_node("reroute", reroute)
-    graph.add_node("crisis_escalation", crisis_escalation)
-    graph.add_node("publish", publish)
-    graph.add_node("update_session_state", update_session_state)
+
+    def _node(name: str, fn: _TurnNode) -> None:
+        # Every node is fail-closed guarded, uniformly — no sequential/concurrent
+        # distinction. `fail_closed` itself is added raw below (a node must not route
+        # its own failure back to itself).
+        graph.add_node(name, _fail_closed_guard(fn))
+
+    _node("begin_turn", begin_turn)
+    _node("safety_node", safety_node)
+    _node("a1_router", a1_router)
+    _node("gate", _gate_passthrough)
+    _node("assistance", assistance)
+    _node(ActiveSpecialist.TUTOR.value, _make_worker(ActiveSpecialist.TUTOR))
+    _node(ActiveSpecialist.ADMIN.value, _make_worker(ActiveSpecialist.ADMIN))
+    _node(ActiveSpecialist.FEEDBACK.value, _make_worker(ActiveSpecialist.FEEDBACK))
+    _node("worker_join", worker_join)
+    _node("reroute", reroute)
+    _node("crisis_escalation", crisis_escalation)
+    _node("publish", publish)
+    _node("update_session_state", update_session_state)
+    graph.add_node("fail_closed", fail_closed)
 
     graph.add_edge(START, "begin_turn")
     graph.add_edge("begin_turn", "safety_node")
     graph.add_edge("begin_turn", "a1_router")
     graph.add_edge("safety_node", "gate")
     graph.add_edge("a1_router", "gate")
-    graph.add_conditional_edges("gate", gate_route, ["assistance", END])
+    graph.add_conditional_edges("gate", gate_route, ["assistance", "fail_closed"])
     graph.add_conditional_edges(
         "assistance",
         fan_out,
@@ -693,10 +774,13 @@ def build_turn_graph(
     graph.add_edge(ActiveSpecialist.TUTOR.value, "worker_join")
     graph.add_edge(ActiveSpecialist.ADMIN.value, "worker_join")
     graph.add_edge(ActiveSpecialist.FEEDBACK.value, "worker_join")
-    graph.add_conditional_edges("worker_join", reroute_route, ["reroute", "crisis_escalation"])
+    graph.add_conditional_edges(
+        "worker_join", reroute_route, ["reroute", "crisis_escalation", "fail_closed"]
+    )
     graph.add_edge("crisis_escalation", "publish")
     graph.add_edge("publish", "update_session_state")
     graph.add_edge("update_session_state", END)
+    graph.add_edge("fail_closed", END)
     return graph.compile(checkpointer=checkpointer)
 
 

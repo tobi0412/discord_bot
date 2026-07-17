@@ -25,6 +25,7 @@ from discord_bot.domain.models import (
     SpecialistSubTask,
     StmSnapshot,
     SubjectId,
+    TerminalKind,
     TurnContext,
     UserId,
 )
@@ -69,12 +70,24 @@ class StudentTurnSafetyUnavailable:
 
 
 @dataclass(frozen=True, slots=True)
+class StudentTurnFailClosed:
+    """A node raised unexpectedly; the graph backstop hard fail-closed with no publish
+    and no STM save. Best-effort ``sub_tasks`` reflect whatever routing produced before
+    the crash (often empty)."""
+
+    sub_tasks: tuple[SpecialistSubTask, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class StudentTurnSubjectUnresolved:
     """Turn cannot run without a resolved subject_id."""
 
 
 StudentTurnResult = (
-    StudentTurnCompleted | StudentTurnSafetyUnavailable | StudentTurnSubjectUnresolved
+    StudentTurnCompleted
+    | StudentTurnSafetyUnavailable
+    | StudentTurnFailClosed
+    | StudentTurnSubjectUnresolved
 )
 
 
@@ -255,7 +268,8 @@ class SessionTurnRunner:
             ),
         )
 
-        if final.get("safety_available", True):
+        terminal_kind = final.get("terminal_kind")
+        if terminal_kind is None:
             await self._persist_pointer(
                 user_id=user_id,
                 subject_id=subject_id,
@@ -271,8 +285,10 @@ class SessionTurnRunner:
                 user_id=user_id, subject_id=subject_id, session_token=token
             )
 
-        if not final.get("safety_available", True):
+        if terminal_kind is TerminalKind.SAFETY_UNAVAILABLE:
             return StudentTurnSafetyUnavailable(sub_tasks=final.get("sub_tasks", ()))
+        if terminal_kind is TerminalKind.UNFORESEEN_CRASH:
+            return StudentTurnFailClosed(sub_tasks=final.get("sub_tasks", ()))
         return StudentTurnCompleted(
             crisis_level=final.get("crisis_level", CrisisLevel.NONE),
             sub_tasks=final.get("sub_tasks", ()),

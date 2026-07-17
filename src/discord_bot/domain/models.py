@@ -50,6 +50,19 @@ class CrisisLevel(StrEnum):
     IMMINENT_RISK = "imminent_risk"
 
 
+class TerminalKind(StrEnum):
+    """Cause carried into the turn graph's single hard fail-closed terminal.
+
+    Every hard failure converges on the ``fail_closed`` node with one of these set; the
+    turn stops before publish and saves no STM. An unforeseen node raise is caught in-band
+    by a uniform per-node guard (the graph layer's ``_fail_closed_guard``) that routes it
+    here rather than letting it escape the graph.
+    """
+
+    SAFETY_UNAVAILABLE = "safety_unavailable"
+    UNFORESEEN_CRASH = "unforeseen_crash"
+
+
 @dataclass(frozen=True, slots=True)
 class CrisisCase:
     """Active crisis case partitioned by user_id + subject_id."""

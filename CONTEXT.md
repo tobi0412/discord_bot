@@ -307,8 +307,13 @@ Post-draft rejection when fragment body violates assigned `assistance_mode`. The
 _Avoid_: body redaction, LLM grading, blocking normal conceptual explanations
 
 **Fail closed**:
-When `SafetyClassifier`, `OutputPolicy`, or `OutboundDispatcher` cannot run, do not publish a substantive answer.
-_Avoid_: graceful degradation, best-effort reply
+Any failure on the turn path routes to one silent `fail_closed` terminal — never a
+raised exception, never a graceful/apology message. Two kinds. **Hard**: the
+`SafetyClassifier` is unavailable, or any node crashes unforeseeably — the turn stops
+before publishing and saves no STM (the state is not trusted). **Soft**: `OutputPolicy`
+or `OutboundDispatcher` is expectedly unavailable — the turn completes and saves STM, but
+nothing substantive is published.
+_Avoid_: graceful degradation, best-effort reply, node raising to signal failure
 
 **SafetyClassifier**:
 Infrastructure port in `infrastructure/` — not logic inside the A1 agent class. Invoked by **`safety_monitor`** on every inbound student message, in parallel with **`agent_routing`**. Hybrid: deterministic rules first, **`LLMClient`** for ambiguous cases; **`safety_escalation_floor`** may only raise the level. Returns `Unavailable` (fail closed) when the LLM leg cannot run.

@@ -99,11 +99,17 @@ LangGraph does not cover.
 - **`turn_graph`** — the **student request→response path only**. Nodes and edges:
   `begin_turn` (scrub per-turn channels, leave STM channels) → `safety_node` ∥
   `a1_router` (parallel superstep, replacing `asyncio.gather`) → `gate` (join;
-  reads `safety_available`) → `assistance_mode` → `Send` fan-out to the `a2`/`a3`/`a5`
+  reads `terminal_kind`) → `assistance_mode` → `Send` fan-out to the `a2`/`a3`/`a5`
   worker subgraphs → `worker_join` → a **guarded one-time reroute** (the direct-shortcut
   handoff) → `crisis_escalation` (always runs, no-ops unless crisis) → `policy`
   (`OutputPolicy` over the candidates) → **`dispatch` (the SOLE Discord writer)** →
-  `update_session_state` (writes durable STM channels) → `END`. `TurnState` is a
+  `update_session_state` (writes durable STM channels) → `END`. Every **hard** failure —
+  an unavailable `SafetyClassifier` or any unforeseen node raise — converges on one silent
+  `fail_closed` terminal via `terminal_kind` (#133): a uniform per-node guard catches every
+  node's raise in-band and routes it there (catching in-band is what covers concurrently
+  scheduled nodes — `safety_node ∥ a1_router`, parallel workers — that LangGraph's executor
+  re-raises before any post-hoc `error_handler` could act); the terminal saves no STM.
+  `TurnState` is a
   plain `TypedDict` with **durable STM channels** exempt from the `begin_turn` scrub
   vs **per-turn scratch** reset each message; the `executions` channel uses a
   reset-aware reducer. Agent subgraphs return *candidate* replies only — no

@@ -34,20 +34,31 @@ from discord_bot.domain.models import (
     TurnContext,
     UserId,
 )
-from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
-from discord_bot.domain.ports.output_policy import BlockedReason
+from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundDispatchRequest,
+    OutboundDispatchResult,
+    PublishTarget,
+)
+from discord_bot.domain.ports.output_policy import (
+    BlockedReason,
+    OutputPolicy,
+    OutputPolicyRequest,
+    OutputPolicyResult,
+    OutputPolicyUnavailable,
+)
 from discord_bot.domain.ports.safety_classifier import (
     SafetyClassificationResult,
     SafetyClassificationUnavailable,
 )
 from discord_bot.domain.specialist_reply import specialist_unavailable_reply
-from discord_bot.graph.agents.a1_coordinator import A1Coordinator
+from discord_bot.graph.agents.a1_coordinator import A1Coordinator, A1Result
 from discord_bot.graph.agents.a3_admin import A3AdminAgent
 from discord_bot.graph.agents.specialist import SpecialistRegistry
 from discord_bot.graph.memory.session_memory import SessionMemory, SessionPointer
 from discord_bot.graph.memory.session_turn import (
     SessionTurnRunner,
     StudentTurnCompleted,
+    StudentTurnFailClosed,
     StudentTurnResult,
     StudentTurnSafetyUnavailable,
 )
@@ -55,6 +66,7 @@ from discord_bot.graph.pipeline.turn_graph import CRISIS_SUPPORT_BODY, build_tur
 from discord_bot.graph.publishing.publish_fragment import (
     PublishFragmentDelivered,
     PublishFragmentPolicyBlocked,
+    PublishFragmentPolicyUnavailable,
 )
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
@@ -138,10 +150,12 @@ class _Harness:
         safety: FakeSafetyClassifier | HybridSafetyClassifier | None = None,
         chat_model: FakeToolCallingChatModel | None = None,
         config_store: FakeConfigStore | None = None,
+        output_policy: OutputPolicy | None = None,
+        dispatcher: FakeOutboundDispatcher | None = None,
     ) -> None:
         self.config_store = config_store or _seeded_config_store()
-        self.policy = ConfigStoreOutputPolicy(self.config_store)
-        self.dispatcher = FakeOutboundDispatcher()
+        self.policy: OutputPolicy = output_policy or ConfigStoreOutputPolicy(self.config_store)
+        self.dispatcher = dispatcher or FakeOutboundDispatcher()
         self.a1 = A1Coordinator(chat_model or FakeToolCallingChatModel([]))
         self.safety = safety or FakeSafetyClassifier()
         self.saver = InMemorySaver()
@@ -573,6 +587,201 @@ async def test_concurrent_safety_unavailable_fails_closed_without_publish() -> N
     assert isinstance(result, StudentTurnSafetyUnavailable)
     assert len(result.sub_tasks) == 1
     assert harness.dispatcher.publishes == []
+
+
+# --- #133: hard fail-closed on an unforeseen node raise (per-node fail-closed guard) -
+#
+# Distinct from a *returning*-``Unavailable`` port (soft/expected): a raising port or
+# node has no graceful path, so the graph's uniform per-node guard routes it to the
+# single ``fail_closed`` terminal — no publish, no STM save — surfaced as
+# StudentTurnFailClosed.
+
+
+class RaisingSafetyClassifier(FakeSafetyClassifier):
+    async def classify(self, *, message: str) -> SafetyClassificationResult:
+        del message
+        raise RuntimeError("safety boom")
+
+
+class RaisingOutputPolicy:
+    async def evaluate(self, request: OutputPolicyRequest) -> OutputPolicyResult:
+        del request
+        raise RuntimeError("policy boom")
+
+
+class RaisingOutboundDispatcher(FakeOutboundDispatcher):
+    async def dispatch(self, request: OutboundDispatchRequest) -> OutboundDispatchResult:
+        del request
+        raise RuntimeError("dispatch boom")
+
+
+class RaisingA1Coordinator(A1Coordinator):
+    async def route(self, *, message: str) -> A1Result:
+        del message
+        raise RuntimeError("a1 boom")
+
+
+class RaisingSpecialist:
+    async def handle(
+        self,
+        *,
+        subject_id: SubjectId,
+        message: str,
+        assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+    ) -> SpecialistReply:
+        del subject_id, message, assistance_mode
+        raise RuntimeError("tutor boom")
+
+
+class RaisingAssistanceModeResolver:
+    async def resolve_assistance_mode(
+        self, *, subject_id: SubjectId, inbound_message: str
+    ) -> AssistanceMode:
+        del subject_id, inbound_message
+        raise RuntimeError("assistance boom")
+
+
+class UnavailableOutputPolicy:
+    async def evaluate(self, request: OutputPolicyRequest) -> OutputPolicyResult:
+        del request
+        return OutputPolicyUnavailable()
+
+
+async def test_raising_safety_classifier_fails_closed_without_publish() -> None:
+    harness = _Harness(safety=RaisingSafetyClassifier())
+
+    result = await harness.run("¿Me ayudás con este ejercicio?")
+
+    assert isinstance(result, StudentTurnFailClosed)
+    assert harness.dispatcher.publishes == []
+    assert await harness.persisted_stm() is None  # new session: thread dropped, no pointer
+
+
+async def test_raising_output_policy_fails_closed_without_publish() -> None:
+    harness = _Harness(output_policy=RaisingOutputPolicy())
+
+    result = await harness.run("¿Me ayudás con este ejercicio?")
+
+    assert isinstance(result, StudentTurnFailClosed)
+    assert harness.dispatcher.publishes == []
+    assert await harness.persisted_stm() is None
+
+
+async def test_raising_outbound_dispatcher_fails_closed() -> None:
+    harness = _Harness(dispatcher=RaisingOutboundDispatcher())
+
+    result = await harness.run("¿Me ayudás con este ejercicio?")
+
+    assert isinstance(result, StudentTurnFailClosed)
+    assert await harness.persisted_stm() is None
+
+
+async def test_raising_specialist_worker_fails_closed_without_publish() -> None:
+    harness = _Harness()
+
+    result = await harness.run(
+        "¿Me ayudás con este ejercicio?",
+        specialists={ActiveSpecialist.TUTOR: RaisingSpecialist()},  # type: ignore[dict-item]
+    )
+
+    assert isinstance(result, StudentTurnFailClosed)
+    assert harness.dispatcher.publishes == []
+    assert await harness.persisted_stm() is None
+
+
+async def test_raising_a1_router_fails_closed_without_publish() -> None:
+    # a1_router runs concurrently with safety_node; the uniform per-node guard catches
+    # its raise in-band (the case a post-hoc error_handler could not, since the executor
+    # re-raises a concurrent task's exception first).
+    harness = _Harness()
+
+    result = await harness.run(
+        "¿Me ayudás con este ejercicio?",
+        a1=RaisingA1Coordinator(FakeToolCallingChatModel([])),
+    )
+
+    assert isinstance(result, StudentTurnFailClosed)
+    assert harness.dispatcher.publishes == []
+    assert await harness.persisted_stm() is None
+
+
+async def test_concurrent_safety_unavailable_and_a1_crash_fails_closed() -> None:
+    # safety_node (returns Unavailable → SAFETY_UNAVAILABLE) and a1_router (crashes →
+    # UNFORESEEN_CRASH) both write terminal_kind in the same safety ∥ routing superstep.
+    # The reducer resolves the concurrent write (crash wins) instead of raising an
+    # InvalidUpdateError out of the graph.
+    harness = _Harness(safety=FakeSafetyClassifier(unavailable=True))
+
+    result = await harness.run(
+        "¿Me ayudás con este ejercicio?",
+        a1=RaisingA1Coordinator(FakeToolCallingChatModel([])),
+    )
+
+    assert isinstance(result, StudentTurnFailClosed)
+    assert harness.dispatcher.publishes == []
+    assert await harness.persisted_stm() is None
+
+
+async def test_one_of_parallel_workers_raising_sinks_whole_turn() -> None:
+    # Two concurrent workers (ADMIN ∥ TUTOR); one raises. Q4: a worker crash silently
+    # sinks the whole turn — no fragment publishes, even the sibling's.
+    harness = _Harness()
+
+    result = await harness.run(
+        "¿Cuándo es el examen? ¿Me ayudás con este ejercicio?",
+        specialists={
+            ActiveSpecialist.ADMIN: FakeSpecialist("a3"),
+            ActiveSpecialist.TUTOR: RaisingSpecialist(),  # type: ignore[dict-item]
+        },
+    )
+
+    assert isinstance(result, StudentTurnFailClosed)
+    assert harness.dispatcher.publishes == []
+    assert await harness.persisted_stm() is None
+
+
+async def test_raising_arbitrary_node_fails_closed_without_publish() -> None:
+    # The `assistance` node calls the resolver; a raise there is an arbitrary-node crash
+    # on the routing path (not one of the safety/policy/dispatch seams).
+    harness = _Harness()
+
+    result = await harness.run(
+        "¿Me ayudás con este ejercicio?",
+        assistance_mode_resolver=RaisingAssistanceModeResolver(),
+    )
+
+    assert isinstance(result, StudentTurnFailClosed)
+    assert harness.dispatcher.publishes == []
+    assert await harness.persisted_stm() is None
+
+
+async def test_policy_unavailable_completes_and_saves_stm_without_publish() -> None:
+    # Soft fail-closed: a *returning*-Unavailable policy is expected — the turn completes
+    # and saves STM; only the substantive fragment is withheld.
+    harness = _Harness(output_policy=UnavailableOutputPolicy())
+
+    result = await harness.run("¿Me ayudás con este ejercicio?")
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert result.publish_results == (PublishFragmentPolicyUnavailable(),)
+    assert harness.dispatcher.publishes == []
+    assert await harness.persisted_stm() is not None
+
+
+async def test_crisis_with_dispatcher_down_suppresses_even_support() -> None:
+    # Soft fail-closed on the crisis path: dispatcher unavailable → even the support
+    # message is withheld, yet the turn completes (escalation still recorded).
+    harness = _Harness(
+        safety=FakeSafetyClassifier(crisis_level=CrisisLevel.IMMINENT_RISK),
+        dispatcher=FakeOutboundDispatcher(unavailable=True),
+    )
+    escalation = FakeCrisisEscalation()
+
+    result = await harness.run("no quiero seguir", crisis_escalation=escalation)
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert len(escalation.escalated) == 1
+    assert harness.dispatcher.publishes == []  # unavailable → nothing delivered, incl. support
 
 
 async def test_a1_llm_outage_returns_boundary_reply() -> None:
