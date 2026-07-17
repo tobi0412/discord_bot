@@ -7,6 +7,7 @@ from typing import cast
 import discord
 from discord import app_commands
 from tests.fakes.dm_subject_binding import FakeDmSubjectBinding
+from tests.fakes.dm_subject_candidate_resolver import FakeDmSubjectCandidateResolver
 from tests.fakes.subject_registry import make_subject_registration, make_subject_registry
 
 from discord_bot.adapters.discord.bot_runner import StudentMentionDiscordClient
@@ -15,9 +16,11 @@ from discord_bot.adapters.discord.subject_switch_command_gateway import (
     SUBJECT_SWITCH_NO_ELIGIBLE_REPLY,
     SUBJECT_SWITCH_PROMPT,
     SUBJECT_SWITCH_REJECTED_REPLY,
-    SUBJECT_SWITCH_TRUNCATED_PROMPT,
     SubjectSwitchCommandGateway,
+    _PageButton,
+    _SubjectSwitchView,
     register_subject_switch_command,
+    subject_switch_prompt,
 )
 from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
 from discord_bot.adapters.discord.teacher_slash_commands import register_feedback_commands
@@ -27,16 +30,6 @@ STUDENT_A = UserId("student-a")
 STUDENT_B = UserId("student-b")
 ALGEBRA = SubjectId("algebra")
 STRUCTURES = SubjectId("structures")
-
-
-class FakeDmSubjectCandidateResolver:
-    """Records eligibility per user for gateway tests."""
-
-    def __init__(self, eligible: dict[UserId, tuple[SubjectId, ...]] | None = None) -> None:
-        self._eligible = eligible or {}
-
-    async def eligible_subjects(self, user_id: UserId) -> tuple[SubjectId, ...]:
-        return self._eligible.get(user_id, ())
 
 
 def _gateway(
@@ -198,8 +191,14 @@ def test_subject_switch_command_excluded_from_guild_copy() -> None:
 
 
 class _FakeResponse:
+    def __init__(self) -> None:
+        self.edits: list[tuple[str, object]] = []
+
     async def defer(self, *, ephemeral: bool = False) -> None:
         del ephemeral
+
+    async def edit_message(self, *, content: str, view: object = None) -> None:
+        self.edits.append((content, view))
 
 
 class _FakeFollowup:
@@ -256,7 +255,7 @@ async def test_command_replies_without_view_when_no_eligible_subjects() -> None:
     assert view is None
 
 
-async def test_command_flags_truncation_when_over_the_select_cap() -> None:
+async def test_command_pages_when_over_the_select_cap() -> None:
     subject_ids = tuple(SubjectId(f"subject-{index:02d}") for index in range(30))
     registry = make_subject_registry(
         registrations={
@@ -279,8 +278,29 @@ async def test_command_flags_truncation_when_over_the_select_cap() -> None:
     await command.callback(interaction)  # type: ignore[arg-type]
 
     content, view = interaction.followup.sent[-1]
-    assert content == SUBJECT_SWITCH_TRUNCATED_PROMPT
-    assert view is not None
+    assert content == subject_switch_prompt(page=1, page_count=2)
+    assert isinstance(view, _SubjectSwitchView)
+    assert view.page_count == 2
+    assert len(view.children) == 3  # select + prev + next
+    select = view.children[0]
+    assert isinstance(select, discord.ui.Select)
+    assert len(select.options) == 25
+    assert select.options[0].value == "subject-00"
+
+    next_button = view.children[2]
+    assert isinstance(next_button, _PageButton)
+    page_click = _FakeInteraction(str(STUDENT_A))
+    await next_button.callback(page_click)  # type: ignore[arg-type]
+
+    assert page_click.response.edits
+    edited_content, edited_view = page_click.response.edits[-1]
+    assert edited_content == subject_switch_prompt(page=2, page_count=2)
+    assert edited_view is view
+    assert view.page == 2
+    paged_select = view.children[0]
+    assert isinstance(paged_select, discord.ui.Select)
+    assert len(paged_select.options) == 5
+    assert paged_select.options[-1].value == "subject-29"
 
 
 async def test_setup_hook_global_sync_publishes_only_the_dm_only_command() -> None:

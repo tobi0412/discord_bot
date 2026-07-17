@@ -23,16 +23,23 @@ SUBJECT_SWITCH_REJECTED_REPLY = (
     "para ver tus opciones actuales."
 )
 SUBJECT_SWITCH_PROMPT = "Elegí la materia para tus DMs:"
-SUBJECT_SWITCH_TRUNCATED_PROMPT = (
-    f"Tenés muchas materias habilitadas; te muestro las primeras {_MAX_SELECT_OPTIONS} "
-    "en orden alfabético. Elegí una para tus DMs:"
-)
+
+
+def subject_switch_prompt(*, page: int, page_count: int) -> str:
+    """Prompt copy for the select; includes page markers when Discord needs paging."""
+    if page_count <= 1:
+        return SUBJECT_SWITCH_PROMPT
+    return f"Elegí la materia para tus DMs (página {page} de {page_count}):"
 
 
 def _display_sort_key(display_name: SubjectDisplayName) -> str:
     """Order by the visible name, ignoring case and accents (e.g. 'Á' sorts as 'a')."""
     normalized = unicodedata.normalize("NFKD", str(display_name))
     return "".join(ch for ch in normalized if not unicodedata.combining(ch)).casefold()
+
+
+def _page_count(option_count: int) -> int:
+    return max(1, (option_count + _MAX_SELECT_OPTIONS - 1) // _MAX_SELECT_OPTIONS)
 
 
 class SubjectSwitchCommandGateway:
@@ -68,16 +75,19 @@ class SubjectSwitchCommandGateway:
     async def bind(self, *, user_id: str, subject_id: str) -> str:
         """Bind the user's DMs to `subject_id`, re-validated against eligibility."""
         target = SubjectId(subject_id)
-        eligible = await self.eligible_options(user_id)
-        display_name = next((name for sid, name in eligible if sid == target), None)
-        if display_name is None:
+        uid = UserId(user_id)
+        eligible = await self._dm_candidate_resolver.eligible_subjects(uid)
+        if target not in eligible:
             return SUBJECT_SWITCH_REJECTED_REPLY
-        await self._dm_binding.bind(user_id=UserId(user_id), subject_id=target)
-        return f"Listo: a partir de ahora tus mensajes por DM van a {display_name}."
+        registration = await self._subject_registry.registration_for_subject(target)
+        if registration is None:
+            return SUBJECT_SWITCH_REJECTED_REPLY
+        await self._dm_binding.bind(user_id=uid, subject_id=target)
+        return f"Listo: a partir de ahora tus mensajes por DM van a {registration.display_name}."
 
 
 class _SubjectSwitchSelect(discord.ui.Select["_SubjectSwitchView"]):
-    """Dumb glue: renders `eligible_options` and forwards the pick to `bind`."""
+    """Dumb glue: renders one page of `eligible_options` and forwards the pick to `bind`."""
 
     def __init__(
         self,
@@ -89,7 +99,7 @@ class _SubjectSwitchSelect(discord.ui.Select["_SubjectSwitchView"]):
             placeholder="Elegí una materia",
             options=[
                 discord.SelectOption(label=str(display_name), value=str(subject_id))
-                for subject_id, display_name in options[:_MAX_SELECT_OPTIONS]
+                for subject_id, display_name in options
             ],
         )
         self._gateway = gateway
@@ -102,8 +112,31 @@ class _SubjectSwitchSelect(discord.ui.Select["_SubjectSwitchView"]):
         await interaction.response.send_message(reply, ephemeral=True)
 
 
+class _PageButton(discord.ui.Button["_SubjectSwitchView"]):
+    """Flip the select to the previous or next page of eligible subjects."""
+
+    def __init__(self, *, label: str, delta: int, disabled: bool) -> None:
+        super().__init__(
+            label=label,
+            style=discord.ButtonStyle.secondary,
+            disabled=disabled,
+        )
+        self._delta = delta
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        # Component ACK/edit stays in the Discord adapter (same as other slash
+        # gateways' interaction.response / followup). OutboundDispatcher is the
+        # sole writer for policy-approved agent/substantive publishes; its
+        # edit-target path does not carry discord.ui.View payloads.
+        view = self.view
+        if not isinstance(view, _SubjectSwitchView):
+            return
+        view.turn_page(self._delta)
+        await interaction.response.edit_message(content=view.prompt(), view=view)
+
+
 class _SubjectSwitchView(discord.ui.View):
-    """Dumb glue: hosts the single subject-select component."""
+    """Hosts a paged subject select so every eligible subject stays reachable."""
 
     def __init__(
         self,
@@ -112,7 +145,42 @@ class _SubjectSwitchView(discord.ui.View):
         options: tuple[SubjectOption, ...],
     ) -> None:
         super().__init__(timeout=180)
-        self.add_item(_SubjectSwitchSelect(gateway=gateway, options=options))
+        self._gateway = gateway
+        self._options = options
+        self._page = 0
+        self._rebuild()
+
+    @property
+    def page(self) -> int:
+        return self._page + 1
+
+    @property
+    def page_count(self) -> int:
+        return _page_count(len(self._options))
+
+    def prompt(self) -> str:
+        return subject_switch_prompt(page=self.page, page_count=self.page_count)
+
+    def turn_page(self, delta: int) -> None:
+        self._page = min(max(self._page + delta, 0), self.page_count - 1)
+        self._rebuild()
+
+    def _page_options(self) -> tuple[SubjectOption, ...]:
+        start = self._page * _MAX_SELECT_OPTIONS
+        return self._options[start : start + _MAX_SELECT_OPTIONS]
+
+    def _rebuild(self) -> None:
+        self.clear_items()
+        self.add_item(_SubjectSwitchSelect(gateway=self._gateway, options=self._page_options()))
+        if self.page_count > 1:
+            self.add_item(_PageButton(label="Anterior", delta=-1, disabled=self._page == 0))
+            self.add_item(
+                _PageButton(
+                    label="Siguiente",
+                    delta=1,
+                    disabled=self._page >= self.page_count - 1,
+                )
+            )
 
 
 def register_subject_switch_command(
@@ -139,11 +207,6 @@ def register_subject_switch_command(
             await interaction.followup.send(SUBJECT_SWITCH_NO_ELIGIBLE_REPLY, ephemeral=True)
             return
         view = _SubjectSwitchView(gateway=gateway, options=options)
-        prompt = (
-            SUBJECT_SWITCH_TRUNCATED_PROMPT
-            if len(options) > _MAX_SELECT_OPTIONS
-            else SUBJECT_SWITCH_PROMPT
-        )
-        await interaction.followup.send(prompt, view=view, ephemeral=True)
+        await interaction.followup.send(view.prompt(), view=view, ephemeral=True)
 
     tree.add_command(cambiar_materia)
