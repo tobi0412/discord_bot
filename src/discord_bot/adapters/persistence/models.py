@@ -65,31 +65,6 @@ class ConfigStoreFieldHistoryRow(Base):
     published_at: Mapped[str] = mapped_column()
 
 
-class ConfigUpdateDraftRow(Base):
-    """Pending /actualizar-catedra draft awaiting teacher confirmation."""
-
-    __tablename__ = "config_update_drafts"
-
-    draft_id: Mapped[str] = mapped_column(primary_key=True)
-    subject_id: Mapped[str] = mapped_column()
-    created_by: Mapped[str] = mapped_column()
-    created_at: Mapped[str] = mapped_column()
-    expires_at: Mapped[str] = mapped_column()
-
-
-class ConfigUpdateDraftFieldRow(Base):
-    """One candidate field inside a pending config update draft."""
-
-    __tablename__ = "config_update_draft_fields"
-
-    draft_id: Mapped[str] = mapped_column(primary_key=True)
-    field_key: Mapped[str] = mapped_column(primary_key=True)
-    proposed_value_text: Mapped[str] = mapped_column()
-    source_fragment: Mapped[str] = mapped_column()
-    observed_source_version: Mapped[str | None] = mapped_column(nullable=True)
-    confirmed: Mapped[bool] = mapped_column(default=False)
-
-
 class CrisisCaseRow(Base):
     """Restricted crisis case state, separate from learning memory."""
 

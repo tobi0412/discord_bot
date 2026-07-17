@@ -7,9 +7,16 @@ from datetime import UTC, datetime, timedelta
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from discord_bot.domain.models import OriginVisibility, StmSnapshot, SubjectId, UserId
+from discord_bot.domain.models import (
+    ConfigUpdateDraftId,
+    OriginVisibility,
+    StmSnapshot,
+    SubjectId,
+    UserId,
+)
+from discord_bot.graph.memory.a6_draft_index import A6DraftIndex
 from discord_bot.graph.memory.dm_binding import StoreDmSubjectBinding
-from discord_bot.graph.memory.retention_sweep import SessionRetentionSweep
+from discord_bot.graph.memory.retention_sweep import RetentionSweep
 from discord_bot.graph.memory.session_memory import (
     SessionMemory,
     SessionPointer,
@@ -68,7 +75,7 @@ async def test_expired_session_is_closed_into_ltm() -> None:
             active_intent_origin_visibility=OriginVisibility.PUBLIC,
         ),
     )
-    sweep = SessionRetentionSweep(session_memory=memory, now=lambda: NOW)
+    sweep = RetentionSweep(session_memory=memory, now=lambda: NOW)
 
     closed = await sweep.run_sweep()
 
@@ -111,7 +118,7 @@ async def test_recent_checkpoint_prevents_close_from_stale_pointer() -> None:
             active_intent_origin_visibility=OriginVisibility.PUBLIC,
         ),
     )
-    sweep = SessionRetentionSweep(session_memory=memory, now=lambda: NOW)
+    sweep = RetentionSweep(session_memory=memory, now=lambda: NOW)
 
     closed = await sweep.run_sweep()
 
@@ -151,7 +158,7 @@ async def test_one_pointer_failure_does_not_stop_other_subjects() -> None:
         subject_id=healthy_subject,
         pointer=healthy_pointer,
     )
-    sweep = SessionRetentionSweep(session_memory=memory, now=lambda: NOW)
+    sweep = RetentionSweep(session_memory=memory, now=lambda: NOW)
 
     closed = await sweep.run_sweep()
 
@@ -186,7 +193,7 @@ async def test_expired_checkpoint_values_override_stale_pointer_on_close() -> No
             active_intent_origin_visibility=OriginVisibility.DM,
         ),
     )
-    sweep = SessionRetentionSweep(session_memory=memory, now=lambda: NOW)
+    sweep = RetentionSweep(session_memory=memory, now=lambda: NOW)
 
     assert await sweep.run_sweep() == 1
     assert (
@@ -208,7 +215,7 @@ async def test_dm_subject_bindings_are_not_swept() -> None:
         ttl=timedelta(hours=1),
     )
     await binding.bind(user_id=USER, subject_id=SUBJECT)
-    sweep = SessionRetentionSweep(session_memory=memory, now=lambda: NOW)
+    sweep = RetentionSweep(session_memory=memory, now=lambda: NOW)
 
     assert await sweep.run_sweep() == 0
     assert await binding.bound_subject(user_id=USER) == SUBJECT
@@ -241,7 +248,7 @@ async def test_pointer_delete_retry_keeps_one_stable_close_fact() -> None:
             active_intent_origin_visibility=OriginVisibility.DM,
         ),
     )
-    sweep = SessionRetentionSweep(session_memory=memory, now=lambda: NOW)
+    sweep = RetentionSweep(session_memory=memory, now=lambda: NOW)
 
     assert await sweep.run_sweep() == 0
     assert await sweep.run_sweep() == 1
@@ -250,3 +257,33 @@ async def test_pointer_delete_retry_keeps_one_stable_close_fact() -> None:
     assert len(facts) == 1
     assert facts[0].value["session_closed_at"] == authoritative_close_at.isoformat()
     assert facts[0].value["topic"] == "tema autoritativo"
+
+
+async def test_expired_a6_drafts_are_swept_without_ltm_facts() -> None:
+    store = InMemoryStore()
+    saver = InMemorySaver()
+    memory = SessionMemory(store=store, saver=saver)
+    drafts = A6DraftIndex(store)
+    expired = ConfigUpdateDraftId("expired")
+    recent = ConfigUpdateDraftId("recent")
+    await drafts.put(
+        subject_id=SUBJECT,
+        draft_id=expired,
+        created_at=NOW - timedelta(hours=24, seconds=1),
+    )
+    await drafts.put(
+        subject_id=SUBJECT,
+        draft_id=recent,
+        created_at=NOW - timedelta(hours=23),
+    )
+    sweep = RetentionSweep(
+        session_memory=memory,
+        a6_draft_index=drafts,
+        saver=saver,
+        now=lambda: NOW,
+    )
+
+    assert await sweep.run_sweep() == 1
+    assert await drafts.get(subject_id=SUBJECT, draft_id=expired) is None
+    assert await drafts.get(subject_id=SUBJECT, draft_id=recent) is not None
+    assert await store.asearch(("ltm",)) == []

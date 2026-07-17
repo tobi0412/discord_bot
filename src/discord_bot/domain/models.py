@@ -652,6 +652,14 @@ class TeacherIngestRequest:
     source_label: str | None = None
 
 
+class ConfigUpdateDraftFieldStatus(StrEnum):
+    """Lifecycle state for one field in a paused A6 confirmation draft."""
+
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    STALE = "stale"
+
+
 @dataclass(frozen=True, slots=True)
 class ConfigUpdateDraftField:
     """One candidate Config Store field extracted into a pending draft."""
@@ -660,7 +668,7 @@ class ConfigUpdateDraftField:
     proposed_value: ConfigStoreFieldValue
     source_fragment: str
     observed_source_version: SourceVersion | None
-    confirmed: bool = False
+    status: ConfigUpdateDraftFieldStatus = ConfigUpdateDraftFieldStatus.PENDING
 
 
 @dataclass(frozen=True, slots=True)

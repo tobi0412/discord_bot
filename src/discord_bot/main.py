@@ -37,9 +37,6 @@ from discord_bot.adapters.persistence.sqlalchemy_config_store import SqlAlchemyC
 from discord_bot.adapters.persistence.sqlalchemy_config_store_writer import (
     SqlAlchemyConfigStoreWriter,
 )
-from discord_bot.adapters.persistence.sqlalchemy_config_update_draft_store import (
-    SqlAlchemyConfigUpdateDraftStore,
-)
 from discord_bot.adapters.persistence.sqlalchemy_crisis_case_store import (
     SqlAlchemyCrisisCaseStore,
 )
@@ -93,11 +90,13 @@ from discord_bot.graph.agents.a4 import A4FollowUpAgent
 from discord_bot.graph.agents.a5_feedback import A5FeedbackAgent
 from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.graph.agents.specialist import SpecialistRegistry
+from discord_bot.graph.memory.a6_draft_index import A6DraftIndex
 from discord_bot.graph.memory.dm_binding import StoreDmSubjectBinding
 from discord_bot.graph.memory.memory_admin import CheckpointerStudentMemoryAdmin
-from discord_bot.graph.memory.retention_sweep import SessionRetentionSweep
+from discord_bot.graph.memory.retention_sweep import RetentionSweep
 from discord_bot.graph.memory.session_memory import SessionMemory
 from discord_bot.graph.memory.session_turn import SessionTurnRunner
+from discord_bot.graph.pipeline.a6_confirmation import A6ConfirmationRunner
 from discord_bot.graph.pipeline.teacher_ingest import teacher_ingest
 from discord_bot.graph.pipeline.turn_graph import build_turn_graph
 from discord_bot.graph.publishing.dm_transfer import (
@@ -251,7 +250,7 @@ def build_a6_curator(
     chat_model: BaseChatModel,
     embedding_client: TextEmbeddingClient | None = None,
 ) -> A6KnowledgeCurator:
-    """Construct the A6 curator over the SQL config stores.
+    """Construct the A6 curator over the SQL config and KB stores.
 
     The teacher-facing Discord command surface registers against this curator
     (slash command gateway tracked separately); composition stays here.
@@ -260,8 +259,6 @@ def build_a6_curator(
     """
     return A6KnowledgeCurator(
         config_store=SqlAlchemyConfigStore(session),
-        config_store_writer=SqlAlchemyConfigStoreWriter(session),
-        draft_store=SqlAlchemyConfigUpdateDraftStore(session),
         chat_model=chat_model,
         kb_store=SqlAlchemyKbStore(session),
         vector_store=PgVectorVectorStore(session) if embedding_client is not None else None,
@@ -340,14 +337,23 @@ def build_live_discord_client(
         ),
     }
     feedback_digest_service = FeedbackDigestService(feedback_store=feedback_store)
+    a6_curator = build_a6_curator(
+        session=session,
+        chat_model=chat_model,
+        embedding_client=embedding_client,
+    )
+    a6_confirmation = A6ConfirmationRunner(
+        saver=saver,
+        store=store,
+        curator=a6_curator,
+        config_store=config_store,
+        config_store_writer=SqlAlchemyConfigStoreWriter(session),
+    )
     teacher_command_gateway = TeacherCommandGateway(
         subject_registry=subject_registry,
         ingest_handler=_TeacherIngestHandler(
-            build_a6_curator(
-                session=session,
-                chat_model=chat_model,
-                embedding_client=embedding_client,
-            )
+            a6=a6_curator,
+            a6_confirmation=a6_confirmation,
         ),
         outbound_dispatcher=outbound_dispatcher,
         feedback_digest_builder=feedback_digest_service,
@@ -363,8 +369,10 @@ def build_live_discord_client(
     scheduler = PeriodicAgentScheduler(
         subject_registry=subject_registry,
         digest_delivery_log=SqlAlchemyDigestDeliveryLog(session),
-        retention_sweep_runner=SessionRetentionSweep(
+        retention_sweep_runner=RetentionSweep(
             session_memory=session_memory,
+            a6_draft_index=A6DraftIndex(store),
+            saver=saver,
         ),
         follow_up_runner=follow_up_agent,
         digest_builder=feedback_digest_service,
@@ -461,14 +469,24 @@ class _DmTransferHandler:
 class _TeacherIngestHandler:
     """Adapter-local callable that invokes the teacher_ingest application pipeline."""
 
-    def __init__(self, a6: A6KnowledgeCurator) -> None:
+    def __init__(
+        self,
+        *,
+        a6: A6KnowledgeCurator,
+        a6_confirmation: A6ConfirmationRunner,
+    ) -> None:
         self._a6 = a6
+        self._a6_confirmation = a6_confirmation
 
     async def __call__(
         self,
         request: TeacherIngestRequest | ConfigUpdateConfirmationRequest,
     ) -> TeacherIngestResult:
-        return await teacher_ingest(request=request, a6=self._a6)
+        return await teacher_ingest(
+            request=request,
+            a6=self._a6,
+            a6_confirmation=self._a6_confirmation,
+        )
 
 
 class _RegisteredGuildIdsProvider:

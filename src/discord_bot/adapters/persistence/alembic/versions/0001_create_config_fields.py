@@ -1,4 +1,4 @@
-"""Create config_store_fields table."""
+"""Create config_store_fields and config_store_field_history tables."""
 
 from __future__ import annotations
 
@@ -23,8 +23,18 @@ def upgrade() -> None:
         sa.Column("source_version", sa.String(), nullable=False),
         sa.PrimaryKeyConstraint("subject_id", "field_key"),
     )
+    op.create_table(
+        "config_store_field_history",
+        sa.Column("subject_id", sa.String(), nullable=False),
+        sa.Column("field_key", sa.String(), nullable=False),
+        sa.Column("source_version", sa.String(), nullable=False),
+        sa.Column("value_text", sa.String(), nullable=False),
+        sa.Column("published_at", sa.String(), nullable=False),
+        sa.PrimaryKeyConstraint("subject_id", "field_key", "source_version"),
+    )
 
 
 def downgrade() -> None:
     """Revert revision."""
+    op.drop_table("config_store_field_history")
     op.drop_table("config_store_fields")

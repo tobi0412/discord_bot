@@ -8,7 +8,6 @@ from discord_bot.domain.ports.config_store_writer import (
     ConfigStoreWriteResult,
     ConfigStoreWriteUnavailable,
 )
-from discord_bot.domain.ports.config_update_draft_store import ConfigUpdateDraftStore
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.digest_builder import DigestBuilder
 from discord_bot.domain.ports.discord_membership import DiscordMembershipReader
@@ -83,7 +82,6 @@ __all__ = [
     "ConfigStoreWriteResult",
     "ConfigStoreWriteUnavailable",
     "ConfigStoreWriter",
-    "ConfigUpdateDraftStore",
     "CrisisEscalation",
     "DigestBuilder",
     "DiscordMembershipReader",

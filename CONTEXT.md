@@ -428,19 +428,19 @@ Audit history of confirmed Config Store field publications, preserving obsolete 
 _Avoid_: overwrite-only config, change log as truth source
 
 **config_update_draft**:
-Pending A6 proposal extracted from `/actualizar-catedra` input, including candidate `config_store_field` values and source fragments for teacher review. A field is confirmable only when it has a clear source fragment; the draft is not published Config Store truth until an authorized teacher or assistant confirms one or more fields from it.
+Pending A6 proposal extracted from `/actualizar-catedra` input and held by the paused A6 confirmation graph, including candidate `config_store_field` values, source fragments, and per-field status. A field is confirmable only when it has a clear source fragment; the draft is not published Config Store truth until an authorized teacher or assistant confirms one or more fields from it. See [ADR-0004 §1](docs/adr/0004-langgraph-and-tool-calling.md#1-langgraph-owns-orchestration-persistence-tools-and-via-langsmith-tracing).
 _Avoid_: extracted config, pending write, auto-update
 
-**Config Update Draft Store**:
-Temporary store for `config_update_draft` records, separate from published Config Store. Drafts expire after 24 hours in v1; A3 and `OutputPolicy` never read this store as administrative truth.
-_Avoid_: draft rows in Config Store, unpublished config, staging config
+**a6_draft_index**:
+Minimal locator for paused `config_update_draft` threads used by `retention_sweep`; it is not the draft or Config Store truth. See [ADR-0004 §1](docs/adr/0004-langgraph-and-tool-calling.md#1-langgraph-owns-orchestration-persistence-tools-and-via-langsmith-tracing).
+_Avoid_: Config Update Draft Store, draft rows in Config Store, reading checkpoint internals during retention
 
 **config_update_extraction**:
 Hybrid A6 interpretation step that proposes a `config_update_draft` from normalized text through the forced `propose_config_fields` typed union, followed by pure domain validation that every `source_fragment` is a verbatim substring. Invalid, unsupported, unavailable, or no-confirmable-field extraction produces no draft, no publishable Config Store truth, and must not bypass teacher confirmation.
 _Avoid_: free-form parsing, automatic config write, guessed course truth
 
 **config_update_confirmation**:
-Authorized teacher or assistant decision, revalidated for the same `subject_id` and registered teacher material surface, that publishes selected fields from a `config_update_draft` into Config Store. Confirmation is field-by-field; each confirmed `config_store_field` receives its own `source_version`, replaces the prior published value for that field, cannot be confirmed again from the same draft, and leaves other unconfirmed fields available until the draft expires.
+Authorized teacher or assistant decision, revalidated for the same `subject_id` and registered teacher material surface, that resumes the A6 confirmation graph and publishes selected fields from a `config_update_draft` into Config Store. Confirmation is field-by-field; each confirmed `config_store_field` receives its own `source_version`, replaces the prior published value for that field, cannot be confirmed again from the same draft, and leaves other pending fields available until the draft completes or expires.
 _Avoid_: approve document, publish draft, bulk confirmation
 
 **config_update_confirmation_request**:

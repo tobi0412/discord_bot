@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import pytest
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 
 from discord_bot.domain.models import (
     DiscordSurface,
@@ -18,11 +20,11 @@ from discord_bot.domain.models import (
     VectorSearchCompleted,
 )
 from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
+from discord_bot.graph.pipeline.a6_confirmation import A6ConfirmationRunner
 from discord_bot.graph.pipeline.teacher_ingest import teacher_ingest
 from tests.fakes.chat_model import FakeToolCallingChatModel
 from tests.fakes.config_store import FakeConfigStore
 from tests.fakes.config_store_writer import FakeConfigStoreWriter
-from tests.fakes.config_update_draft_store import FakeConfigUpdateDraftStore
 from tests.fakes.embedding_client import FakeTextEmbeddingClient
 from tests.fakes.kb_store import FakeKbStore
 from tests.fakes.vector_store import FakeVectorStore
@@ -36,21 +38,25 @@ def build_curator(
     kb_store: FakeKbStore | None = None,
     vector_store: FakeVectorStore | None = None,
     embedding_client: FakeTextEmbeddingClient | None = None,
-) -> tuple[A6KnowledgeCurator, FakeKbStore, FakeConfigUpdateDraftStore, FakeConfigStoreWriter]:
+) -> tuple[A6KnowledgeCurator, FakeKbStore, A6ConfirmationRunner]:
     config_store = FakeConfigStore()
     writer = FakeConfigStoreWriter(config_store=config_store)
-    drafts = FakeConfigUpdateDraftStore()
     kb = kb_store or FakeKbStore()
     curator = A6KnowledgeCurator(
         config_store=config_store,
-        config_store_writer=writer,
-        draft_store=drafts,
         chat_model=FakeToolCallingChatModel([RuntimeError("model unavailable")]),
         kb_store=kb,
         vector_store=vector_store,
         embedding_client=embedding_client,
     )
-    return curator, kb, drafts, writer
+    runner = A6ConfirmationRunner(
+        saver=InMemorySaver(),
+        store=InMemoryStore(),
+        curator=curator,
+        config_store=config_store,
+        config_store_writer=writer,
+    )
+    return curator, kb, runner
 
 
 def material_request(
@@ -73,9 +79,9 @@ def material_request(
 
 @pytest.mark.asyncio
 async def test_teacher_material_is_versioned_into_kb_store() -> None:
-    curator, kb, _, _ = build_curator()
+    curator, kb, runner = build_curator()
 
-    result = await teacher_ingest(request=material_request(), a6=curator)
+    result = await teacher_ingest(request=material_request(), a6=curator, a6_confirmation=runner)
 
     assert isinstance(result, KbMaterialIngested)
     assert len(kb.materials) == 1
@@ -93,7 +99,7 @@ async def test_teacher_material_is_versioned_into_kb_store() -> None:
 async def test_teacher_material_is_chunked_and_indexed_when_vector_store_is_configured() -> None:
     vector_store = FakeVectorStore()
     embedding_client = FakeTextEmbeddingClient()
-    curator, kb, _, _ = build_curator(
+    curator, kb, runner = build_curator(
         vector_store=vector_store,
         embedding_client=embedding_client,
     )
@@ -101,6 +107,7 @@ async def test_teacher_material_is_chunked_and_indexed_when_vector_store_is_conf
     result = await teacher_ingest(
         request=material_request(text="Apunte de límites: continuidad y límite."),
         a6=curator,
+        a6_confirmation=runner,
     )
     search = await vector_store.search(subject_id=SUBJECT, embedding=(2.0, 0.0, 38.0), limit=5)
 
@@ -120,12 +127,12 @@ async def test_teacher_material_is_chunked_and_indexed_when_vector_store_is_conf
 
 @pytest.mark.asyncio
 async def test_vector_store_unavailable_keeps_kb_material_and_reports_unindexed() -> None:
-    curator, kb, _, _ = build_curator(
+    curator, kb, runner = build_curator(
         vector_store=FakeVectorStore(unavailable=True),
         embedding_client=FakeTextEmbeddingClient(),
     )
 
-    result = await teacher_ingest(request=material_request(), a6=curator)
+    result = await teacher_ingest(request=material_request(), a6=curator, a6_confirmation=runner)
 
     assert isinstance(result, KbMaterialIngested)
     assert len(kb.materials) == 1
@@ -135,10 +142,12 @@ async def test_vector_store_unavailable_keeps_kb_material_and_reports_unindexed(
 
 @pytest.mark.asyncio
 async def test_unauthorized_role_is_rejected_before_kb_write() -> None:
-    curator, kb, _, _ = build_curator()
+    curator, kb, runner = build_curator()
 
     result = await teacher_ingest(
-        request=material_request(role=ParticipantRole.STUDENT), a6=curator
+        request=material_request(role=ParticipantRole.STUDENT),
+        a6=curator,
+        a6_confirmation=runner,
     )
 
     assert isinstance(result, TeacherIngestRejected)
@@ -148,10 +157,12 @@ async def test_unauthorized_role_is_rejected_before_kb_write() -> None:
 
 @pytest.mark.asyncio
 async def test_wrong_surface_is_rejected_before_kb_write() -> None:
-    curator, kb, _, _ = build_curator()
+    curator, kb, runner = build_curator()
 
     result = await teacher_ingest(
-        request=material_request(surface=DiscordSurface.STUDENT_PUBLIC), a6=curator
+        request=material_request(surface=DiscordSurface.STUDENT_PUBLIC),
+        a6=curator,
+        a6_confirmation=runner,
     )
 
     assert isinstance(result, TeacherIngestRejected)
@@ -161,32 +172,32 @@ async def test_wrong_surface_is_rejected_before_kb_write() -> None:
 
 @pytest.mark.asyncio
 async def test_administrative_looking_content_suggests_config_command_without_writes() -> None:
-    curator, kb, drafts, writer = build_curator()
+    curator, kb, runner = build_curator()
 
     result = await teacher_ingest(
         request=material_request(
             text="El parcial es el 20/08 y la modalidad pasa a virtual.",
         ),
         a6=curator,
+        a6_confirmation=runner,
     )
 
     assert isinstance(result, KbMaterialIngested)
     assert result.suggested_config_update is True
     assert "/actualizar-catedra" in result.body
     assert len(kb.materials) == 1
-    assert drafts.draft_count() == 0
-    assert writer.published == []
 
 
 @pytest.mark.asyncio
 async def test_date_mentions_in_default_content_are_still_ingested() -> None:
-    curator, kb, _, _ = build_curator()
+    curator, kb, runner = build_curator()
 
     result = await teacher_ingest(
         request=material_request(
             text="Guía de ejercicios sobre series, incluye el tema visto el 12/06.",
         ),
         a6=curator,
+        a6_confirmation=runner,
     )
 
     assert isinstance(result, KbMaterialIngested)
@@ -195,10 +206,12 @@ async def test_date_mentions_in_default_content_are_still_ingested() -> None:
 
 @pytest.mark.asyncio
 async def test_empty_material_text_is_rejected_without_write() -> None:
-    curator, kb, _, _ = build_curator()
+    curator, kb, runner = build_curator()
 
     result = await teacher_ingest(
-        request=material_request(text="   ", source_label=None), a6=curator
+        request=material_request(text="   ", source_label=None),
+        a6=curator,
+        a6_confirmation=runner,
     )
 
     assert isinstance(result, TeacherIngestRejected)
@@ -207,9 +220,9 @@ async def test_empty_material_text_is_rejected_without_write() -> None:
 
 @pytest.mark.asyncio
 async def test_kb_store_outage_fails_closed() -> None:
-    curator, kb, _, _ = build_curator(kb_store=FakeKbStore(unavailable=True))
+    curator, kb, runner = build_curator(kb_store=FakeKbStore(unavailable=True))
 
-    result = await teacher_ingest(request=material_request(), a6=curator)
+    result = await teacher_ingest(request=material_request(), a6=curator, a6_confirmation=runner)
 
     assert isinstance(result, TeacherIngestUnavailable)
     assert kb.materials == []
@@ -220,11 +233,16 @@ async def test_curator_without_kb_store_reports_unavailable() -> None:
     config_store = FakeConfigStore()
     curator = A6KnowledgeCurator(
         config_store=config_store,
-        config_store_writer=FakeConfigStoreWriter(config_store=config_store),
-        draft_store=FakeConfigUpdateDraftStore(),
         chat_model=FakeToolCallingChatModel([RuntimeError("model unavailable")]),
     )
+    runner = A6ConfirmationRunner(
+        saver=InMemorySaver(),
+        store=InMemoryStore(),
+        curator=curator,
+        config_store=config_store,
+        config_store_writer=FakeConfigStoreWriter(config_store=config_store),
+    )
 
-    result = await teacher_ingest(request=material_request(), a6=curator)
+    result = await teacher_ingest(request=material_request(), a6=curator, a6_confirmation=runner)
 
     assert isinstance(result, TeacherIngestUnavailable)

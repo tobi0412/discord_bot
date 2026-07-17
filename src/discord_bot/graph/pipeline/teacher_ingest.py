@@ -11,12 +11,14 @@ from discord_bot.domain.models import (
     TeacherIngestResult,
 )
 from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
+from discord_bot.graph.pipeline.a6_confirmation import A6ConfirmationRunner
 
 
 async def teacher_ingest(
     *,
     request: TeacherIngestRequest | ConfigUpdateConfirmationRequest,
     a6: A6KnowledgeCurator,
+    a6_confirmation: A6ConfirmationRunner,
 ) -> TeacherIngestResult:
     """Route one teacher ingest request by command; A6 revalidates authorization.
 
@@ -24,9 +26,9 @@ async def teacher_ingest(
     it is not a student specialist reply and does not go through OutputPolicy.
     """
     if isinstance(request, ConfigUpdateConfirmationRequest):
-        return await a6.confirm_config_update(request=request)
+        return await a6_confirmation.resume(request=request)
     if request.command is TeacherCommand.ACTUALIZAR_CATEDRA:
-        return await a6.propose_config_update(request=request)
+        return await a6_confirmation.start(request=request)
     if request.command is TeacherCommand.INCORPORAR_MATERIAL:
         return await a6.ingest_material(request=request)
     return TeacherIngestRejected(

@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import re
-import uuid
-from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -23,13 +21,10 @@ from discord_bot.domain.models import (
     ConfigStoreField,
     ConfigStoreFieldAvailable,
     ConfigStoreFieldValue,
-    ConfigUpdateConfirmationRequest,
-    ConfigUpdateConfirmed,
     ConfigUpdateDraft,
     ConfigUpdateDraftCreated,
     ConfigUpdateDraftField,
     ConfigUpdateDraftId,
-    ConfigUpdateDraftNotFound,
     ConfigUpdateFieldProposal,
     ConfigUpdateNoConfirmableFields,
     ConfigUpdatePublishedField,
@@ -46,11 +41,6 @@ from discord_bot.domain.models import (
     VectorUpserted,
 )
 from discord_bot.domain.ports.config_store import ConfigStore
-from discord_bot.domain.ports.config_store_writer import (
-    ConfigStoreFieldPublished,
-    ConfigStoreWriter,
-)
-from discord_bot.domain.ports.config_update_draft_store import ConfigUpdateDraftStore
 from discord_bot.domain.ports.embedding_client import TextEmbeddingClient
 from discord_bot.domain.ports.kb_store import KbMaterialWritten, KbStore
 from discord_bot.domain.ports.vector_store import VectorStore
@@ -114,38 +104,26 @@ class ProposeConfigFields(BaseModel):
     fields: list[ConfigFieldProposal]
 
 
-def _default_draft_id() -> ConfigUpdateDraftId:
-    return ConfigUpdateDraftId(uuid.uuid4().hex[:12])
-
-
 class A6KnowledgeCurator:
-    """Curate teacher configuration updates into drafts and confirmed publications."""
+    """Extract typed config proposals and ingest teacher pedagogical material."""
 
     def __init__(
         self,
         *,
         config_store: ConfigStore,
-        config_store_writer: ConfigStoreWriter,
-        draft_store: ConfigUpdateDraftStore,
         chat_model: BaseChatModel,
         kb_store: KbStore | None = None,
         vector_store: VectorStore | None = None,
         embedding_client: TextEmbeddingClient | None = None,
-        now: Callable[[], datetime] | None = None,
-        draft_id_factory: Callable[[], ConfigUpdateDraftId] | None = None,
     ) -> None:
         self._config_store = config_store
-        self._config_store_writer = config_store_writer
-        self._draft_store = draft_store
         self._chat_model = chat_model
         self._kb_store = kb_store
         self._vector_store = vector_store
         self._embedding_client = embedding_client
-        self._now = now or (lambda: datetime.now(UTC))
-        self._draft_id_factory = draft_id_factory or _default_draft_id
 
     async def ingest_material(self, *, request: TeacherIngestRequest) -> TeacherIngestResult:
-        rejection = _authorize(role=request.role, surface=request.surface)
+        rejection = authorize_teacher_ingest(role=request.role, surface=request.surface)
         if rejection is not None:
             return rejection
         content = request.text.strip()
@@ -200,8 +178,15 @@ class A6KnowledgeCurator:
         )
         return isinstance(indexed, VectorUpserted) and indexed.chunk_count == len(entries)
 
-    async def propose_config_update(self, *, request: TeacherIngestRequest) -> TeacherIngestResult:
-        rejection = _authorize(role=request.role, surface=request.surface)
+    async def extract_config_update(
+        self,
+        *,
+        request: TeacherIngestRequest,
+        draft_id: ConfigUpdateDraftId,
+        created_at: datetime,
+    ) -> TeacherIngestResult:
+        """Extract one typed proposal without choosing or persisting its identity."""
+        rejection = authorize_teacher_ingest(role=request.role, surface=request.surface)
         if rejection is not None:
             return rejection
 
@@ -261,92 +246,24 @@ class A6KnowledgeCurator:
                 )
             )
 
-        now = self._now()
         draft = ConfigUpdateDraft(
-            draft_id=self._draft_id_factory(),
+            draft_id=draft_id,
             subject_id=request.subject_id,
             created_by=request.user_id,
-            created_at=now,
-            expires_at=now + DRAFT_TTL,
+            created_at=created_at,
+            expires_at=created_at + DRAFT_TTL,
             fields=tuple(draft_fields),
         )
-        await self._draft_store.create(draft=draft)
         return ConfigUpdateDraftCreated(
             draft=draft,
             proposals=tuple(proposals),
             body=_draft_created_body(draft=draft, proposals=tuple(proposals)),
         )
 
-    async def confirm_config_update(
-        self, *, request: ConfigUpdateConfirmationRequest
-    ) -> TeacherIngestResult:
-        rejection = _authorize(role=request.role, surface=request.surface)
-        if rejection is not None:
-            return rejection
 
-        draft = await self._draft_store.get_active(
-            subject_id=request.subject_id,
-            draft_id=request.draft_id,
-            now=self._now(),
-        )
-        if draft is None:
-            return ConfigUpdateDraftNotFound(body=_DRAFT_NOT_FOUND_BODY)
-
-        published: list[ConfigUpdatePublishedField] = []
-        stale: list[ConfigStoreField] = []
-        not_confirmable: list[ConfigStoreField] = []
-        for field in request.fields:
-            draft_field = draft.field_for(field)
-            if draft_field is None or draft_field.confirmed:
-                not_confirmable.append(field)
-                continue
-
-            current = await self._config_store.get_field(subject_id=request.subject_id, field=field)
-            current_version: SourceVersion | None = None
-            if isinstance(current, ConfigStoreFieldAvailable):
-                current_version = current.source_version
-            if current_version != draft_field.observed_source_version:
-                stale.append(field)
-                continue
-
-            write = await self._config_store_writer.publish_field(
-                subject_id=request.subject_id,
-                field=field,
-                value=draft_field.proposed_value,
-            )
-            if not isinstance(write, ConfigStoreFieldPublished):
-                if published:
-                    await self._draft_store.mark_fields_confirmed(
-                        subject_id=request.subject_id,
-                        draft_id=request.draft_id,
-                        fields=tuple(item.field for item in published),
-                    )
-                return TeacherIngestUnavailable(
-                    body=_writer_unavailable_body(published=tuple(published))
-                )
-            published.append(
-                ConfigUpdatePublishedField(field=field, source_version=write.source_version)
-            )
-
-        if published:
-            await self._draft_store.mark_fields_confirmed(
-                subject_id=request.subject_id,
-                draft_id=request.draft_id,
-                fields=tuple(item.field for item in published),
-            )
-        return ConfigUpdateConfirmed(
-            published=tuple(published),
-            stale=tuple(stale),
-            not_confirmable=tuple(not_confirmable),
-            body=_confirmed_body(
-                published=tuple(published),
-                stale=tuple(stale),
-                not_confirmable=tuple(not_confirmable),
-            ),
-        )
-
-
-def _authorize(*, role: ParticipantRole, surface: DiscordSurface) -> TeacherIngestRejected | None:
+def authorize_teacher_ingest(
+    *, role: ParticipantRole, surface: DiscordSurface
+) -> TeacherIngestRejected | None:
     if role not in _AUTHORIZED_ROLES:
         return TeacherIngestRejected(
             reason=TeacherIngestRejectionReason.UNAUTHORIZED_ROLE,
@@ -390,11 +307,6 @@ _NO_FIELDS_BODY = (
     "No encontré campos de configuración confirmables en el texto "
     "(fechas, reglas, modalidad o evaluables activos con cita clara). "
     "No se guardó ningún borrador."
-)
-
-_DRAFT_NOT_FOUND_BODY = (
-    "No hay un borrador pendiente con ese identificador para esta materia "
-    "(puede haber expirado a las 24 horas). Volvé a enviar /actualizar-catedra."
 )
 
 _KB_UNAVAILABLE_BODY = (
@@ -479,7 +391,7 @@ def _draft_created_body(
     return "\n".join(lines)
 
 
-def _confirmed_body(
+def confirmed_body(
     *,
     published: tuple[ConfigUpdatePublishedField, ...],
     stale: tuple[ConfigStoreField, ...],
@@ -505,7 +417,7 @@ def _confirmed_body(
     return "\n".join(lines)
 
 
-def _writer_unavailable_body(*, published: tuple[ConfigUpdatePublishedField, ...]) -> str:
+def writer_unavailable_body(*, published: tuple[ConfigUpdatePublishedField, ...]) -> str:
     if not published:
         return (
             "No pude publicar la configuración en este momento. "

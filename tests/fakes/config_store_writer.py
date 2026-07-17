@@ -50,3 +50,7 @@ class FakeConfigStoreWriter:
                 source_version=source_version,
             )
         return ConfigStoreFieldPublished(source_version=source_version)
+
+    def set_unavailable(self, unavailable: bool) -> None:
+        """Control the external-write boundary between confirmation attempts."""
+        self._unavailable = unavailable

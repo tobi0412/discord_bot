@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0005_crisis_cases"
-down_revision: str | Sequence[str] | None = "0004_config_update_drafts"
+down_revision: str | Sequence[str] | None = "0003_dm_disambiguation"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

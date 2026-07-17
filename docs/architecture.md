@@ -45,7 +45,7 @@ All stores are partitioned by `subject_id` unless stated otherwise.
 
 - KB Store: pedagogical material, versioned and cited; written by A6 content pipeline, read by A2.
 - Config Store: official dates, rules, modality, active evaluables; written only by A6 config pipeline, read by A3, A4, and `OutputPolicy`.
-- Config Update Draft Store: temporary `/actualizar-catedra` proposals awaiting teacher confirmation; never read by A3, A4, or `OutputPolicy` as administrative truth.
+- A6 confirmation checkpoints: the paused LangGraph checkpoint is the temporary `/actualizar-catedra` draft awaiting field-by-field teacher confirmation. A small Store index locates drafts for confirmation and expiry sweeps; neither checkpoint nor index is administrative truth for A3, A4, or `OutputPolicy`.
 - Memory Store: STM, LTM, preferences; partitioned by `user_id + subject_id`.
 - DM Disambiguation Store: short-lived pre-subject DM routing prompts by `user_id`; cleared once a subject is chosen or the prompt expires.
 - Feedback Store: voluntary feedback and digests by subject; not inferred from quizzes or activity.
@@ -58,7 +58,7 @@ Do not persist raw code or conversations by default. Store minimal learning fact
 There are two teacher ingestion paths:
 
 - `/incorporar-material` or `@bot incorporar`: always goes to KB Store as content. If it looks administrative, A6 may suggest `/actualizar-catedra`, but must not write Config.
-- `/actualizar-catedra`: extracts candidate dates, rules, modality, and active evaluables from normalized teacher-provided text into a pending Config update draft with source fragments. Confirmed fields are then versioned into Config Store.
+- `/actualizar-catedra`: extracts candidate dates, rules, modality, and active evaluables from normalized teacher-provided text into a paused, checkpoint-backed Config update draft with source fragments. Confirmation resumes that graph field by field; confirmed fields are then versioned into Config Store, while stale fields remain unpublished.
 
 A3 and `OutputPolicy` consume administrative truth only from Config Store. A2 consumes pedagogical truth from KB Store via semantic retrieval over versioned chunks (canonical text in KB Store; vector index is a separate adapter concern).
 
