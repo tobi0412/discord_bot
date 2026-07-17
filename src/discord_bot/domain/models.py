@@ -50,6 +50,22 @@ class CrisisLevel(StrEnum):
     IMMINENT_RISK = "imminent_risk"
 
 
+CRISIS_ESCALATION_LEVELS: frozenset[CrisisLevel] = frozenset(
+    {
+        CrisisLevel.SELF_HARM_AMBIGUOUS,
+        CrisisLevel.SELF_HARM_EXPLICIT,
+        CrisisLevel.IMMINENT_RISK,
+    }
+)
+
+CRISIS_SUPPORT_BODY = (
+    "Leí tu mensaje y me importa cómo estás. No puedo acompañarte como lo haría "
+    "una persona, así que te pido que hables ahora con alguien de confianza.\n"
+    "Si estás en riesgo o necesitás ayuda urgente, comunicate con el servicio de "
+    "emergencias de tu zona o con el área de bienestar estudiantil de la facultad."
+)
+
+
 class TerminalKind(StrEnum):
     """Cause carried into the turn graph's single hard fail-closed terminal.
 

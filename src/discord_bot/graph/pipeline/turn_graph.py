@@ -24,6 +24,8 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, Send
 
 from discord_bot.domain.models import (
+    CRISIS_ESCALATION_LEVELS,
+    CRISIS_SUPPORT_BODY,
     ActiveSpecialist,
     AssistanceMode,
     ChannelMetadata,
@@ -74,21 +76,6 @@ from discord_bot.graph.publishing.publish_fragment import (
     PublishFragmentResult,
     PublishFragmentSkipped,
     publish_fragment,
-)
-
-CRISIS_ESCALATION_LEVELS: frozenset[CrisisLevel] = frozenset(
-    {
-        CrisisLevel.SELF_HARM_AMBIGUOUS,
-        CrisisLevel.SELF_HARM_EXPLICIT,
-        CrisisLevel.IMMINENT_RISK,
-    }
-)
-
-CRISIS_SUPPORT_BODY = (
-    "Leí tu mensaje y me importa cómo estás. No puedo acompañarte como lo haría "
-    "una persona, así que te pido que hables ahora con alguien de confianza.\n"
-    "Si estás en riesgo o necesitás ayuda urgente, comunicate con el servicio de "
-    "emergencias de tu zona o con el área de bienestar estudiantil de tu facultad."
 )
 
 _EXECUTIONS_RESET = "__executions_reset__"

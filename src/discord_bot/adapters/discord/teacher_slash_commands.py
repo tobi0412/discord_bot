@@ -7,6 +7,7 @@ import logging
 import discord
 from discord import app_commands
 
+from discord_bot.adapters.discord.feedback_command_gateway import FeedbackCommandGateway
 from discord_bot.adapters.discord.follow_up_command_gateway import FollowUpCommandGateway
 from discord_bot.adapters.discord.memory_command_gateway import MemoryCommandGateway
 from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
@@ -185,6 +186,31 @@ def register_follow_up_commands(
 
     tree.add_command(seguimiento_activar)
     tree.add_command(seguimiento_desactivar)
+
+
+def register_feedback_commands(
+    tree: app_commands.CommandTree,
+    gateway: FeedbackCommandGateway,
+) -> None:
+    """Register the student voluntary feedback slash command."""
+
+    @app_commands.command(
+        name="feedback",
+        description="Enviar feedback anónimo sobre la cursada, el material o el asistente",
+    )
+    @app_commands.describe(
+        mensaje="Tu comentario sobre la cursada, el material o el asistente",
+    )
+    async def feedback(interaction: discord.Interaction, mensaje: str) -> None:
+        await interaction.response.defer(ephemeral=True)
+        reply = await gateway.handle_feedback(
+            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
+            user_id=str(interaction.user.id),
+            message=mensaje,
+        )
+        await interaction.followup.send(reply, ephemeral=True)
+
+    tree.add_command(feedback)
 
 
 def register_memory_commands(

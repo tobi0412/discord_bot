@@ -17,6 +17,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
 from discord_bot.domain.models import (
+    CRISIS_SUPPORT_BODY,
     ActiveSpecialist,
     AssistanceMode,
     ChannelMetadata,
@@ -62,7 +63,7 @@ from discord_bot.graph.memory.session_turn import (
     StudentTurnResult,
     StudentTurnSafetyUnavailable,
 )
-from discord_bot.graph.pipeline.turn_graph import CRISIS_SUPPORT_BODY, build_turn_graph
+from discord_bot.graph.pipeline.turn_graph import build_turn_graph
 from discord_bot.graph.publishing.publish_fragment import (
     PublishFragmentDelivered,
     PublishFragmentPolicyBlocked,

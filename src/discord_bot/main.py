@@ -23,6 +23,7 @@ from discord_bot.adapters.discord import (
     DiscordCrisisThreadGateway,
     DiscordGuildProvisioningGateway,
     DiscordMembershipReaderAdapter,
+    FeedbackCommandGateway,
     FollowUpCommandGateway,
     MemoryCommandGateway,
     RetryingOutboundDispatcher,
@@ -415,6 +416,12 @@ def build_live_discord_client(
     client.follow_up_command_gateway = FollowUpCommandGateway(
         subject_registry=subject_registry,
         follow_up_store=follow_up_store,
+    )
+    client.feedback_command_gateway = FeedbackCommandGateway(
+        subject_registry=subject_registry,
+        safety_classifier=safety_classifier,
+        crisis_escalation=crisis_escalation,
+        feedback_intake=specialists[ActiveSpecialist.FEEDBACK],
     )
     client.memory_command_gateway = MemoryCommandGateway(
         subject_registry=subject_registry,
