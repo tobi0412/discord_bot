@@ -29,6 +29,7 @@ from discord_bot.adapters.discord import (
     RetryingOutboundDispatcher,
     StudentMentionDiscordClient,
     StudentMessageGateway,
+    SubjectSwitchCommandGateway,
     TeacherCommandGateway,
     public_mention_intents,
 )
@@ -307,6 +308,10 @@ def build_live_discord_client(
         subject_registry=subject_registry,
     )
     membership_reader = DiscordMembershipReaderAdapter(client)
+    dm_candidate_resolver = RegistryBackedDmSubjectCandidateResolver(
+        subject_registry=subject_registry,
+        membership_reader=membership_reader,
+    )
     dm_disambiguation_store = SqlAlchemyDmDisambiguationStore(session)
     crisis_thread_gateway = DiscordCrisisThreadGateway(
         client=client,
@@ -383,10 +388,7 @@ def build_live_discord_client(
     client.gateway = StudentMessageGateway(
         subject_router=InMemorySubjectRouter(
             subject_registry,
-            dm_candidate_resolver=RegistryBackedDmSubjectCandidateResolver(
-                subject_registry=subject_registry,
-                membership_reader=membership_reader,
-            ),
+            dm_candidate_resolver=dm_candidate_resolver,
         ),
         subject_registry=subject_registry,
         turn_handler=SessionTurnRunner(
@@ -427,6 +429,11 @@ def build_live_discord_client(
         subject_registry=subject_registry,
         admin=memory_admin,
         follow_up_store=follow_up_store,
+    )
+    client.subject_switch_command_gateway = SubjectSwitchCommandGateway(
+        subject_registry=subject_registry,
+        dm_candidate_resolver=dm_candidate_resolver,
+        dm_binding=dm_binding,
     )
     client.slash_guild_ids_provider = _RegisteredGuildIdsProvider(subject_registry)
     client.guild_join_handler = _GuildJoinHandler(

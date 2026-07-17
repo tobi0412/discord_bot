@@ -14,6 +14,10 @@ from discord_bot.adapters.discord.feedback_command_gateway import FeedbackComman
 from discord_bot.adapters.discord.follow_up_command_gateway import FollowUpCommandGateway
 from discord_bot.adapters.discord.memory_command_gateway import MemoryCommandGateway
 from discord_bot.adapters.discord.public_mention_gateway import DiscordMessage, PublicMentionGateway
+from discord_bot.adapters.discord.subject_switch_command_gateway import (
+    SubjectSwitchCommandGateway,
+    register_subject_switch_command,
+)
 from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
 from discord_bot.adapters.discord.teacher_slash_commands import (
     register_feedback_commands,
@@ -41,6 +45,7 @@ class StudentMentionDiscordClient(discord.Client):
         follow_up_command_gateway: FollowUpCommandGateway | None = None,
         feedback_command_gateway: FeedbackCommandGateway | None = None,
         memory_command_gateway: MemoryCommandGateway | None = None,
+        subject_switch_command_gateway: SubjectSwitchCommandGateway | None = None,
         slash_guild_ids_provider: GuildIdsProvider | None = None,
         scheduler_runner: BackgroundRunner | None = None,
         guild_join_handler: GuildJoinHandler | None = None,
@@ -51,6 +56,7 @@ class StudentMentionDiscordClient(discord.Client):
         self.follow_up_command_gateway = follow_up_command_gateway
         self.feedback_command_gateway = feedback_command_gateway
         self.memory_command_gateway = memory_command_gateway
+        self.subject_switch_command_gateway = subject_switch_command_gateway
         self.slash_guild_ids_provider = slash_guild_ids_provider
         self.scheduler_runner = scheduler_runner
         self.guild_join_handler = guild_join_handler
@@ -76,25 +82,40 @@ class StudentMentionDiscordClient(discord.Client):
             registered = True
         if self.follow_up_command_gateway is not None:
             register_follow_up_commands(self.tree, self.follow_up_command_gateway)
+            registered = True
         if self.feedback_command_gateway is not None:
             register_feedback_commands(self.tree, self.feedback_command_gateway)
+            registered = True
         if self.memory_command_gateway is not None:
             register_memory_commands(self.tree, self.memory_command_gateway)
             registered = True
-        if not registered or self.slash_guild_ids_provider is None:
-            return
-        try:
-            guild_ids = await self.slash_guild_ids_provider()
-        except Exception:
-            LOGGER.exception("failed to load registered guilds for slash sync")
-            return
-        for guild_id in guild_ids:
-            guild = discord.Object(id=int(guild_id))
-            self.tree.copy_global_to(guild=guild)
+        if registered and self.slash_guild_ids_provider is not None:
             try:
-                await self.tree.sync(guild=guild)
+                guild_ids = await self.slash_guild_ids_provider()
+            except Exception:
+                LOGGER.exception("failed to load registered guilds for slash sync")
+                guild_ids = ()
+            for guild_id in guild_ids:
+                guild = discord.Object(id=int(guild_id))
+                self.tree.copy_global_to(guild=guild)
+                try:
+                    await self.tree.sync(guild=guild)
+                except discord.HTTPException:
+                    LOGGER.exception("slash command sync failed for guild %s", guild_id)
+        if self.subject_switch_command_gateway is not None:
+            # The guild-only commands above live in the global scope only so
+            # copy_global_to could replicate them into each guild (already synced
+            # per-guild). Clear that global scope before adding the DM-only command
+            # so the global sync publishes ONLY it -- otherwise every guild-only
+            # command leaks into all guilds and DMs. Guild dispatch still resolves
+            # via the per-guild copies. Adding the DM-only command after the loop
+            # is also what keeps it out of guild command lists (ADR-0005).
+            self.tree.clear_commands(guild=None)
+            register_subject_switch_command(self.tree, self.subject_switch_command_gateway)
+            try:
+                await self.tree.sync()
             except discord.HTTPException:
-                LOGGER.exception("slash command sync failed for guild %s", guild_id)
+                LOGGER.exception("global slash command sync failed")
 
     async def on_message(self, message: discord.Message) -> None:
         """Handle one Discord message event."""

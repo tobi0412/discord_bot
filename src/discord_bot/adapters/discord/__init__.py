@@ -19,6 +19,9 @@ from discord_bot.adapters.discord.public_mention_gateway import (
     StudentMessageGateway,
 )
 from discord_bot.adapters.discord.retrying_outbound_dispatcher import RetryingOutboundDispatcher
+from discord_bot.adapters.discord.subject_switch_command_gateway import (
+    SubjectSwitchCommandGateway,
+)
 from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
 
 __all__ = [
@@ -31,6 +34,7 @@ __all__ = [
     "FollowUpCommandGateway",
     "FeedbackCommandGateway",
     "RetryingOutboundDispatcher",
+    "SubjectSwitchCommandGateway",
     "TeacherCommandGateway",
     "PublicMentionGateway",
     "StudentMessageGateway",
