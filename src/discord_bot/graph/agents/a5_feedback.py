@@ -14,6 +14,7 @@ from discord_bot.domain.models import (
     FeedbackAxis,
     SpecialistReply,
     SubjectId,
+    ValidatedCode,
 )
 from discord_bot.domain.ports.feedback_store import FeedbackEntryStored, FeedbackStore
 from discord_bot.domain.ports.safety_classifier import (
@@ -83,8 +84,9 @@ class A5FeedbackAgent:
         subject_id: SubjectId,
         message: str,
         assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+        validated_code: ValidatedCode | None = None,
     ) -> SpecialistReply:
-        del assistance_mode
+        del assistance_mode, validated_code
         explicit = bool(_FEEDBACK_PREFIX.search(message))
         body = _FEEDBACK_PREFIX.sub("", message).strip()
         if not body:

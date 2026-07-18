@@ -13,6 +13,7 @@ from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 from tests.fakes.subject_registry import make_subject_registration
 
 from discord_bot.adapters.discord.public_mention_gateway import (
+    CODE_SUBJECT_REQUIRED_BODY,
     WRONG_SURFACE_REPLY,
     PublicMentionGateway,
 )
@@ -25,6 +26,7 @@ from discord_bot.domain.models import (
     GuildId,
     GuildProvisioningResult,
     GuildSubjectInfrastructure,
+    InputExtractionRejectionReason,
     OriginVisibility,
     ParticipantRole,
     SubjectDisplayName,
@@ -32,6 +34,7 @@ from discord_bot.domain.models import (
     SubjectRegistration,
     TurnContext,
     UserId,
+    ValidatedCode,
 )
 from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
@@ -40,6 +43,7 @@ from discord_bot.infrastructure.dm_subject_candidate_resolver import (
 )
 from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
 from discord_bot.infrastructure.in_memory_subject_router import InMemorySubjectRouter
+from discord_bot.infrastructure.input_extractor import CurrentMessageInputExtractor
 
 FUTURE = datetime(2026, 7, 3, 12, 30, tzinfo=UTC)
 
@@ -78,6 +82,47 @@ async def test_valid_public_mention_builds_context_and_invokes_turn_handler() ->
     assert call.turn_context.channel.discord_surface == DiscordSurface.STUDENT_PUBLIC
     assert call.publish_target == PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC)
     assert call.content_origin_visibility == OriginVisibility.PUBLIC
+
+
+async def test_public_mention_extracts_fenced_code_into_turn_context() -> None:
+    handler = RecordingTurnHandler()
+    gateway = _gateway(handler=handler)
+    message = FakeMessage(
+        content="<@999> ¿Por qué falla?\n```python\nprint('hola')\n```",
+        guild_id="guild-1",
+        channel_id="100",
+        author_id="42",
+        mention_ids=("999",),
+        role_ids=("student-role",),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert handler.calls[0].turn_context.message == (
+        "¿Por qué falla?\n[código validado del mensaje actual]"
+    )
+    assert handler.calls[0].turn_context.validated_code == ValidatedCode(text="print('hola')")
+
+
+async def test_public_mention_accepts_a_supported_attachment_without_text() -> None:
+    handler = RecordingTurnHandler()
+    gateway = _gateway(handler=handler)
+    message = FakeMessage(
+        content="<@999>",
+        guild_id="guild-1",
+        channel_id="100",
+        author_id="42",
+        mention_ids=("999",),
+        role_ids=("student-role",),
+    )
+    message.attachments = (FakeAttachment(filename="exercise.py", size=8, data=b"x = 1\n"),)
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert handler.calls[0].turn_context.message == "[código validado del mensaje actual]"
+    assert handler.calls[0].turn_context.validated_code == ValidatedCode(text="x = 1")
 
 
 async def test_gateway_ignores_bot_authored_messages() -> None:
@@ -226,6 +271,28 @@ async def test_dm_with_zero_eligible_subjects_sends_minimal_prompt_only() -> Non
     assert "No encuentro una materia" in dispatcher.publishes[0].body
 
 
+async def test_dm_code_with_zero_eligible_subjects_does_not_suggest_switching() -> None:
+    handler = RecordingTurnHandler()
+    gateway, dispatcher, pending_store, _ = _dm_gateway(handler=handler, subjects=())
+    message = FakeMessage(
+        content="",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+    message.attachments = (FakeAttachment(filename="private.py", size=8, data=b"x = 1\n"),)
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert handler.calls == []
+    assert await pending_store.load_pending(user_id=message.user_id) is None
+    assert "No encuentro una materia" in dispatcher.publishes[-1].body
+    assert "/cambiar-materia" not in dispatcher.publishes[-1].body
+
+
 async def test_dm_with_multiple_subjects_prompts_and_stores_original_message() -> None:
     handler = RecordingTurnHandler()
     gateway, dispatcher, pending_store, _ = _dm_gateway(
@@ -251,6 +318,31 @@ async def test_dm_with_multiple_subjects_prompts_and_stores_original_message() -
     assert pending.candidate_subject_ids == (SubjectId("algebra"), SubjectId("structures"))
     assert "Algebra" in dispatcher.publishes[0].body
     assert "Estructuras de Datos" in dispatcher.publishes[0].body
+
+
+async def test_ambiguous_dm_code_is_not_persisted_before_subject_selection() -> None:
+    handler = RecordingTurnHandler()
+    gateway, dispatcher, pending_store, _ = _dm_gateway(
+        handler=handler,
+        subjects=(SubjectId("algebra"), SubjectId("structures")),
+    )
+    message = FakeMessage(
+        content="¿Podés revisar el adjunto?",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+    message.attachments = (FakeAttachment(filename="private.py", size=12, data=b"secret = 1\n"),)
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert handler.calls == []
+    assert await pending_store.load_pending(user_id=message.user_id) is None
+    assert dispatcher.publishes[-1].body == CODE_SUBJECT_REQUIRED_BODY
+    assert "secret" not in dispatcher.publishes[-1].body
 
 
 async def test_dm_pending_natural_language_choice_binds_and_replays_original_question() -> None:
@@ -354,6 +446,7 @@ def _gateway(*, handler: RecordingTurnHandler) -> PublicMentionGateway:
         subject_router=router,
         subject_registry=registry,
         turn_handler=handler,
+        input_extractor=CurrentMessageInputExtractor(),
     )
 
 
@@ -406,6 +499,7 @@ def _dm_gateway(
         dm_binding=dm_binding,
         outbound_dispatcher=dispatcher,
         subject_choice_interpreter=A1Coordinator(FakeToolCallingChatModel([])),
+        input_extractor=CurrentMessageInputExtractor(),
         now=lambda: datetime(2026, 7, 3, 12, 0, tzinfo=UTC),
     )
     return gateway, dispatcher, pending_store, dm_binding
@@ -427,6 +521,7 @@ def _crisis_gateway(
         subject_router=router,
         subject_registry=registry,
         turn_handler=handler,
+        input_extractor=CurrentMessageInputExtractor(),
         crisis_command_handler=crisis_escalation,
         now=lambda: FUTURE,
     )
@@ -539,6 +634,7 @@ def _material_gateway(
         subject_router=router,
         subject_registry=registry,
         turn_handler=handler,
+        input_extractor=CurrentMessageInputExtractor(),
         teacher_material_command_handler=material_handler,
     )
 
@@ -627,6 +723,7 @@ async def test_bot_incorporar_with_unsupported_attachment_is_rejected_without_in
         subject_router=router,
         subject_registry=registry,
         turn_handler=handler,
+        input_extractor=CurrentMessageInputExtractor(),
         outbound_dispatcher=dispatcher,
         teacher_material_command_handler=material_handler,
     )
@@ -685,8 +782,34 @@ def _surface_gateway(
         subject_registry=registry,
         turn_handler=handler,
         outbound_dispatcher=dispatcher,
+        input_extractor=CurrentMessageInputExtractor(),
     )
     return gateway, dispatcher
+
+
+async def test_invalid_public_code_attachment_enters_turn_as_safe_rejection() -> None:
+    handler = RecordingTurnHandler()
+    gateway, dispatcher = _surface_gateway(handler=handler)
+    message = FakeMessage(
+        content="<@99> ¿Podés revisar esta captura?",
+        guild_id="guild-1",
+        channel_id="100",
+        author_id="42",
+        mention_ids=("99",),
+        role_ids=("student-role",),
+    )
+    message.attachments = (FakeAttachment(filename="captura.png", size=8, data=b"not-code"),)
+
+    handled = await gateway.handle_message(message=message, bot_user_id="99")
+
+    assert handled is True
+    assert dispatcher.publishes == []
+    assert len(handler.calls) == 1
+    context = handler.calls[0].turn_context
+    assert context.validated_code is None
+    assert context.input_rejection is not None
+    assert context.input_rejection.reason is InputExtractionRejectionReason.UNSUPPORTED_TYPE
+    assert "archivos de texto/código compatibles" in context.input_rejection.body
 
 
 async def test_wrong_channel_mention_gets_controlled_reply_without_student_turn() -> None:
@@ -776,6 +899,7 @@ async def test_public_mention_routes_after_dynamic_subject_provisioning() -> Non
         subject_router=InMemorySubjectRouter(registry, dm_candidate_resolver=NoDmCandidates()),
         subject_registry=registry,
         turn_handler=handler,
+        input_extractor=CurrentMessageInputExtractor(),
     )
     message = FakeMessage(
         content="<@99> hola",
@@ -991,3 +1115,68 @@ async def test_dm_without_publicar_prefix_runs_normal_turn() -> None:
     assert handled is True
     assert transfer.calls == []
     assert len(handler.calls) == 1
+
+
+async def test_dm_extracts_textual_code_attachment_into_turn_context() -> None:
+    handler = RecordingTurnHandler()
+    gateway, _, _, _ = _dm_gateway(handler=handler, subjects=(SubjectId("algebra"),))
+    message = FakeMessage(
+        content="¿Por qué no compila?",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+    message.attachments = (
+        FakeAttachment(filename="exercise.java", size=24, data=b"class Exercise { }\n"),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert handler.calls[0].turn_context.message == (
+        "¿Por qué no compila?\n[código validado del mensaje actual]"
+    )
+    assert handler.calls[0].turn_context.validated_code == ValidatedCode(text="class Exercise { }")
+
+
+async def test_dm_extracts_fenced_code_into_turn_context() -> None:
+    handler = RecordingTurnHandler()
+    gateway, _, _, _ = _dm_gateway(handler=handler, subjects=(SubjectId("algebra"),))
+    message = FakeMessage(
+        content="¿Por qué falla?\n```python\nprint(missing_name)\n```",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert handler.calls[0].turn_context.message == (
+        "¿Por qué falla?\n[código validado del mensaje actual]"
+    )
+    assert handler.calls[0].turn_context.validated_code == ValidatedCode(text="print(missing_name)")
+
+
+async def test_dm_accepts_a_supported_attachment_without_text() -> None:
+    handler = RecordingTurnHandler()
+    gateway, _, _, _ = _dm_gateway(handler=handler, subjects=(SubjectId("algebra"),))
+    message = FakeMessage(
+        content="",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+    message.attachments = (FakeAttachment(filename="query.sql", size=10, data=b"SELECT 1;\n"),)
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert handler.calls[0].turn_context.message == "[código validado del mensaje actual]"
+    assert handler.calls[0].turn_context.validated_code == ValidatedCode(text="SELECT 1;")

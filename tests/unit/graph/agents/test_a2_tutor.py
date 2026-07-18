@@ -17,6 +17,7 @@ from discord_bot.domain.models import (
     SourceVersion,
     SubjectId,
     UserId,
+    ValidatedCode,
     VectorIndexEntry,
     VectorSearchResult,
 )
@@ -473,6 +474,38 @@ async def test_guided_and_refuse_modes_shape_the_answer_prompt() -> None:
         assert reply.requested_assistance_mode is mode
 
 
+async def test_current_message_code_is_dynamic_answer_context_not_retrieval_text() -> None:
+    kb = await _seeded_kb()
+    model = ToolCallingFakeChatModel(
+        [
+            _tool_call("search_kb", {"query": "error de retorno"}, "search-1"),
+            _tool_call(
+                "tutor_answer",
+                {"body": "Revisá el retorno.", "handoff": False, "used": [1], "topic": None},
+                "answer-1",
+            ),
+        ]
+    )
+    tutor = A2TutorAgent(
+        chat_model=model,
+        kb_store=kb,
+        vector_store=await _seeded_vector_store(),
+        embedding_client=RecordingEmbeddingClient(),
+    )
+
+    await tutor.handle(
+        subject_id=SUBJECT,
+        message="¿Por qué falla? [código validado del mensaje actual]",
+        validated_code=ValidatedCode(text="def secret_impl():\n    return missing_name"),
+    )
+
+    search_prompt = "\n".join(str(message.content) for message in model.prompts[0])
+    answer_prompt = "\n".join(str(message.content) for message in model.prompts[1])
+    assert "secret_impl" not in search_prompt
+    assert "Código validado del mensaje actual:" in answer_prompt
+    assert "def secret_impl():\n    return missing_name" in answer_prompt
+
+
 async def test_invalid_memory_topics_are_dropped_after_structured_answer() -> None:
     for topic in ("def f():\n    return 1", "```python```", "x" * 200):
         kb = await _seeded_kb()
@@ -496,3 +529,69 @@ async def test_invalid_memory_topics_are_dropped_after_structured_answer() -> No
         reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
 
         assert reply.proposed_memory_topic is None
+
+
+async def test_current_message_code_cannot_be_echo_stored_as_memory_topic() -> None:
+    kb = await _seeded_kb()
+    model = ToolCallingFakeChatModel(
+        [
+            _tool_call("search_kb", {"query": "salida de consola"}, "search-1"),
+            _tool_call(
+                "tutor_answer",
+                {
+                    "body": "Revisá la llamada.",
+                    "handoff": False,
+                    "used": [1],
+                    "topic": "print('private-fragment')",
+                },
+                "answer-1",
+            ),
+        ]
+    )
+    tutor = A2TutorAgent(
+        chat_model=model,
+        kb_store=kb,
+        vector_store=await _seeded_vector_store(),
+        embedding_client=RecordingEmbeddingClient(),
+    )
+
+    reply = await tutor.handle(
+        subject_id=SUBJECT,
+        message="¿Qué hace esto? [código validado del mensaje actual]",
+        validated_code=ValidatedCode(text="print('private-fragment')"),
+    )
+
+    assert reply.proposed_memory_topic is None
+
+
+async def test_code_keyword_can_remain_a_conceptual_memory_topic() -> None:
+    kb = await _seeded_kb()
+    model = ToolCallingFakeChatModel(
+        [
+            _tool_call("search_kb", {"query": "sentencia return"}, "search-1"),
+            _tool_call(
+                "tutor_answer",
+                {
+                    "body": "Revisá qué valor devuelve la función.",
+                    "handoff": False,
+                    "used": [1],
+                    "topic": "return",
+                },
+                "answer-1",
+            ),
+        ]
+    )
+    tutor = A2TutorAgent(
+        chat_model=model,
+        kb_store=kb,
+        vector_store=await _seeded_vector_store(),
+        embedding_client=RecordingEmbeddingClient(),
+    )
+
+    reply = await tutor.handle(
+        subject_id=SUBJECT,
+        message="¿Qué hace return? [código validado del mensaje actual]",
+        validated_code=ValidatedCode(text="def answer():\n    return 42"),
+    )
+
+    assert reply.proposed_memory_topic == "return"

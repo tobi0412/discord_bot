@@ -1,5 +1,9 @@
 """Ports (interfaces) that application depends on; implemented in adapters or infrastructure."""
 
+from discord_bot.domain.models import (
+    InputExtractionRejected,
+    InputExtractionRejectionReason,
+)
 from discord_bot.domain.ports.assistance_mode_resolver import AssistanceModeResolver
 from discord_bot.domain.ports.config_store import ConfigStore
 from discord_bot.domain.ports.config_store_writer import (
@@ -29,6 +33,12 @@ from discord_bot.domain.ports.feedback_store import (
 from discord_bot.domain.ports.follow_up_cycle_runner import FollowUpCycleRunner
 from discord_bot.domain.ports.follow_up_store import FollowUpStore
 from discord_bot.domain.ports.guild_provisioning import GuildProvisioningGateway
+from discord_bot.domain.ports.input_extractor import (
+    InputExtractionCompleted,
+    InputExtractionResult,
+    InputExtractor,
+    StudentCodeAttachment,
+)
 from discord_bot.domain.ports.kb_store import (
     KbMaterialWritten,
     KbStore,
@@ -99,6 +109,11 @@ __all__ = [
     "FollowUpCycleRunner",
     "FollowUpStore",
     "GuildProvisioningGateway",
+    "InputExtractionCompleted",
+    "InputExtractionRejected",
+    "InputExtractionRejectionReason",
+    "InputExtractionResult",
+    "InputExtractor",
     "LLMClient",
     "LlmCompletionRequest",
     "LlmCompletionResult",
@@ -125,6 +140,7 @@ __all__ = [
     "SafetyClassificationUnavailable",
     "SafetyClassifier",
     "StudentMemoryAdmin",
+    "StudentCodeAttachment",
     "SubjectRegistry",
     "SubjectRegistrationWriter",
     "SubjectRouter",

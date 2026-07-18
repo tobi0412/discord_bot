@@ -24,6 +24,7 @@ from discord_bot.domain.models import (
     DiscordSurface,
     DmDisambiguationPending,
     GuildId,
+    InputExtractionRejected,
     NeedsDisambiguation,
     OriginVisibility,
     ParticipantRole,
@@ -32,9 +33,16 @@ from discord_bot.domain.models import (
     SubjectRegistration,
     TurnContext,
     UserId,
+    ValidatedCode,
 )
 from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationStore
 from discord_bot.domain.ports.dm_subject_binding import DmSubjectBinding
+from discord_bot.domain.ports.input_extractor import (
+    InputExtractionCompleted,
+    InputExtractionResult,
+    InputExtractor,
+    StudentCodeAttachment,
+)
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatcher,
     OutboundDispatchRequest,
@@ -47,6 +55,10 @@ DM_DISAMBIGUATION_TTL = timedelta(minutes=30)
 
 WRONG_SURFACE_REPLY = (
     "Este bot atiende consultas de la materia solo en el canal configurado por la cátedra."
+)
+CODE_SUBJECT_REQUIRED_BODY = (
+    "Antes de revisar código por DM necesito una materia vinculada. Usá "
+    "/cambiar-materia y volvé a enviar el bloque o archivo; no guardé el código."
 )
 
 
@@ -176,6 +188,20 @@ def _first_attachment(message: DiscordMessage) -> DiscordAttachment | None:
     return attachments[0]
 
 
+def _student_code_attachments(message: DiscordMessage) -> tuple[StudentCodeAttachment, ...]:
+    attachments: Sequence[DiscordAttachment] | None = getattr(message, "attachments", None)
+    if not attachments:
+        return ()
+    return tuple(
+        StudentCodeAttachment(
+            filename=attachment.filename,
+            size=attachment.size,
+            read=attachment.read,
+        )
+        for attachment in attachments
+    )
+
+
 async def _extract_attachment(
     attachment: DiscordAttachment,
 ) -> TeacherDocumentExtractionResult:
@@ -203,6 +229,7 @@ class StudentMessageGateway:
         subject_router: SubjectRouter,
         subject_registry: SubjectRegistry,
         turn_handler: PublicMentionTurnHandler,
+        input_extractor: InputExtractor,
         dm_disambiguation_store: DmDisambiguationStore | None = None,
         dm_binding: DmSubjectBinding | None = None,
         outbound_dispatcher: OutboundDispatcher | None = None,
@@ -222,6 +249,7 @@ class StudentMessageGateway:
         self._crisis_command_handler = crisis_command_handler
         self._teacher_material_command_handler = teacher_material_command_handler
         self._dm_transfer_handler = dm_transfer_handler
+        self._input_extractor = input_extractor
         self._now = now or (lambda: datetime.now(UTC))
 
     async def handle_message(self, *, message: DiscordMessage, bot_user_id: str) -> bool:
@@ -280,25 +308,31 @@ class StudentMessageGateway:
             message.content,
             bot_user_id=normalized_bot_user_id,
         )
-        if sanitized_message == "":
+        student_attachments = _student_code_attachments(message)
+        if sanitized_message == "" and not student_attachments:
             return False
 
-        turn_context = TurnContext(
-            subject_id=resolution.subject_id,
-            user_id=UserId(str(message.author.id)),
-            message=sanitized_message,
-            origin_visibility=OriginVisibility.PUBLIC,
-            role=_participant_role(author=message.author, registration=registration),
-            channel=ChannelMetadata(
-                discord_surface=DiscordSurface.STUDENT_PUBLIC,
-                channel_id=channel_id,
-                guild_id=guild_id,
-            ),
-            validated_code=None,
-            stm=None,
-        )
-
         async with message.channel.typing():
+            extraction = await self._input_extractor.extract(
+                message=sanitized_message,
+                attachments=student_attachments,
+            )
+            validated_code, input_rejection = _turn_input_fields(extraction)
+            turn_context = TurnContext(
+                subject_id=resolution.subject_id,
+                user_id=UserId(str(message.author.id)),
+                message=extraction.message,
+                origin_visibility=OriginVisibility.PUBLIC,
+                role=_participant_role(author=message.author, registration=registration),
+                channel=ChannelMetadata(
+                    discord_surface=DiscordSurface.STUDENT_PUBLIC,
+                    channel_id=channel_id,
+                    guild_id=guild_id,
+                ),
+                validated_code=validated_code,
+                stm=None,
+                input_rejection=input_rejection,
+            )
             await self._turn_handler(
                 turn_context=turn_context,
                 publish_target=PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC),
@@ -422,7 +456,7 @@ class StudentMessageGateway:
         assert self._dm_binding is not None
 
         sanitized_message = message.content.strip()
-        if sanitized_message == "":
+        if sanitized_message == "" and not _student_code_attachments(message):
             return False
 
         user_id = UserId(str(message.author.id))
@@ -458,6 +492,19 @@ class StudentMessageGateway:
                 )
                 return True
             if isinstance(resolution, NeedsDisambiguation):
+                if not resolution.eligible_subjects:
+                    return await self._prompt_for_dm_subject(
+                        user_id=user_id,
+                        original_message=sanitized_message,
+                        candidate_subject_ids=(),
+                        retry=False,
+                    )
+                if _student_code_attachments(message) or "```" in sanitized_message:
+                    await self._dispatch_pre_subject_dm(
+                        user_id=user_id,
+                        body=CODE_SUBJECT_REQUIRED_BODY,
+                    )
+                    return True
                 return await self._prompt_for_dm_subject(
                     user_id=user_id,
                     original_message=sanitized_message,
@@ -603,6 +650,11 @@ class StudentMessageGateway:
         subject_id: SubjectId,
         sanitized_message: str,
     ) -> None:
+        extraction = await self._input_extractor.extract(
+            message=sanitized_message,
+            attachments=_student_code_attachments(message),
+        )
+        validated_code, input_rejection = _turn_input_fields(extraction)
         if self._dm_binding is not None:
             # Bind (and refresh the 30-min window) on the explicit DM turn — not on the
             # publicar: transfer early-return, matching the retired open-STM refresh.
@@ -610,7 +662,7 @@ class StudentMessageGateway:
         turn_context = TurnContext(
             subject_id=subject_id,
             user_id=user_id,
-            message=sanitized_message,
+            message=extraction.message,
             origin_visibility=OriginVisibility.DM,
             role=ParticipantRole.STUDENT,
             channel=ChannelMetadata(
@@ -618,14 +670,23 @@ class StudentMessageGateway:
                 channel_id=str(message.channel.id),
                 guild_id=None,
             ),
-            validated_code=None,
+            validated_code=validated_code,
             stm=None,
+            input_rejection=input_rejection,
         )
         await self._turn_handler(
             turn_context=turn_context,
             publish_target=PublishTarget.dm(),
             content_origin_visibility=OriginVisibility.DM,
         )
+
+
+def _turn_input_fields(
+    extraction: InputExtractionResult,
+) -> tuple[ValidatedCode | None, InputExtractionRejected | None]:
+    if isinstance(extraction, InputExtractionCompleted):
+        return extraction.validated_code, None
+    return None, extraction
 
 
 def _mentions_bot(mentions: Sequence[DiscordMention], bot_user_id: str) -> bool:

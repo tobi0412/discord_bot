@@ -34,6 +34,7 @@ from discord_bot.domain.models import (
     CrisisEscalationUnavailable,
     CrisisLevel,
     CrisisPackage,
+    InputExtractionRejected,
     OriginVisibility,
     ParticipantRole,
     SpecialistReply,
@@ -207,6 +208,7 @@ class Context:
     turn_started_at: datetime
     crisis_escalation: CrisisEscalation | None = None
     assistance_mode_resolver: AssistanceModeResolver | None = None
+    input_rejection: InputExtractionRejected | None = None
 
 
 # --- state ------------------------------------------------------------------
@@ -340,6 +342,13 @@ async def a1_router(state: TurnState, runtime: Runtime[Context]) -> dict[str, An
     rerouted = state.get("rerouted", False)
 
     async def _op() -> AgentRoutingResult:
+        if ctx.input_rejection is not None:
+            return AgentRoutingBoundary(
+                reply=SpecialistReply(
+                    body=ctx.input_rejection.body,
+                    handoff_required=False,
+                )
+            )
         if rerouted:
             return await route_via_a1(message=message, a1=ctx.a1)
         return await _route_first_pass(
@@ -426,11 +435,19 @@ def _make_worker(target: ActiveSpecialist) -> Any:
                     ),
                 )
             }
-        reply = await specialist.handle(
-            subject_id=ctx.subject_id,
-            message=task.message,
-            assistance_mode=assistance_mode,
-        )
+        if target is ActiveSpecialist.TUTOR and ctx.validated_code is not None:
+            reply = await specialist.handle(
+                subject_id=ctx.subject_id,
+                message=task.message,
+                assistance_mode=assistance_mode,
+                validated_code=ctx.validated_code,
+            )
+        else:
+            reply = await specialist.handle(
+                subject_id=ctx.subject_id,
+                message=task.message,
+                assistance_mode=assistance_mode,
+            )
         attach_run_metadata(
             assistance_mode=assistance_mode,
             outcome=(

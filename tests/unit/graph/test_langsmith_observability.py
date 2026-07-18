@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass, field
 
 import pytest
@@ -68,6 +69,14 @@ def test_attach_run_metadata_emits_only_allowlisted_scalar_values(
         "crisis_level": "self_harm_ambiguous",
     }
     assert all(isinstance(value, str | int | float | bool) for value in run.metadata.values())
+
+
+def test_current_message_code_cannot_be_added_to_trace_metadata() -> None:
+    parameters = inspect.signature(attach_run_metadata).parameters
+
+    assert "validated_code" not in parameters
+    assert "message" not in parameters
+    assert "metadata" not in parameters
 
 
 def test_attach_run_metadata_is_a_noop_without_an_active_langsmith_run(

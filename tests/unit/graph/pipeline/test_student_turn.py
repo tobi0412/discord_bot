@@ -13,6 +13,7 @@ import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
@@ -26,6 +27,8 @@ from discord_bot.domain.models import (
     CrisisEscalationUnavailable,
     CrisisLevel,
     DiscordSurface,
+    InputExtractionRejected,
+    InputExtractionRejectionReason,
     OriginVisibility,
     ParticipantRole,
     SourceVersion,
@@ -34,6 +37,7 @@ from discord_bot.domain.models import (
     SubjectId,
     TurnContext,
     UserId,
+    ValidatedCode,
 )
 from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatchRequest,
@@ -52,6 +56,7 @@ from discord_bot.domain.ports.safety_classifier import (
     SafetyClassificationUnavailable,
 )
 from discord_bot.domain.specialist_reply import specialist_unavailable_reply
+from discord_bot.graph import langsmith_observability
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator, A1Result
 from discord_bot.graph.agents.a3_admin import A3AdminAgent
 from discord_bot.graph.agents.specialist import SpecialistRegistry
@@ -93,6 +98,7 @@ class FakeSpecialist:
         self._label = label
         self.calls: list[tuple[SubjectId, str]] = []
         self.assistance_modes: list[AssistanceMode] = []
+        self.validated_codes: list[ValidatedCode | None] = []
 
     async def handle(
         self,
@@ -100,9 +106,11 @@ class FakeSpecialist:
         subject_id: SubjectId,
         message: str,
         assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+        validated_code: ValidatedCode | None = None,
     ) -> SpecialistReply:
         self.calls.append((subject_id, message))
         self.assistance_modes.append(assistance_mode)
+        self.validated_codes.append(validated_code)
         return SpecialistReply(body=f"[{self._label} fake] {message}", handoff_required=False)
 
 
@@ -125,7 +133,12 @@ def _seeded_config_store() -> FakeConfigStore:
     return store
 
 
-def _turn_context(*, message: str) -> TurnContext:
+def _turn_context(
+    *,
+    message: str,
+    validated_code: ValidatedCode | None = None,
+    input_rejection: InputExtractionRejected | None = None,
+) -> TurnContext:
     return TurnContext(
         subject_id=SUBJECT,
         user_id=USER,
@@ -137,8 +150,9 @@ def _turn_context(*, message: str) -> TurnContext:
             channel_id="1",
             guild_id=None,
         ),
-        validated_code=None,
+        validated_code=validated_code,
         stm=None,
+        input_rejection=input_rejection,
     )
 
 
@@ -172,6 +186,8 @@ class _Harness:
         specialists: SpecialistRegistry | None = None,
         crisis_escalation: FakeCrisisEscalation | None = None,
         assistance_mode_resolver: object | None = None,
+        validated_code: ValidatedCode | None = None,
+        input_rejection: InputExtractionRejected | None = None,
         advance_minutes: int = 1,
     ) -> StudentTurnResult:
         runner = SessionTurnRunner(
@@ -187,7 +203,11 @@ class _Harness:
             now=lambda: self._clock[0],
         )
         result = await runner(
-            turn_context=_turn_context(message=message),
+            turn_context=_turn_context(
+                message=message,
+                validated_code=validated_code,
+                input_rejection=input_rejection,
+            ),
             publish_target=PUBLIC_TARGET,
             content_origin_visibility=OriginVisibility.PUBLIC,
         )
@@ -254,6 +274,186 @@ async def test_benign_new_conversation_routes_tutor_sub_task() -> None:
     assert result.publish_results == (PublishFragmentDelivered(),)
     assert len(harness.dispatcher.publishes) == 1
     assert result.active_specialist == ActiveSpecialist.TUTOR
+
+
+async def test_current_message_code_reaches_only_the_tutor_worker_context() -> None:
+    harness = _Harness()
+    specialists = _test_specialists()
+    code = ValidatedCode(text="def current_only():\n    return 1")
+
+    result = await harness.run(
+        "¿Me explicás? [código validado del mensaje actual]",
+        specialists=specialists,
+        validated_code=code,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert specialists[ActiveSpecialist.TUTOR].validated_codes == [code]
+    assert specialists[ActiveSpecialist.ADMIN].validated_codes == []
+    assert specialists[ActiveSpecialist.FEEDBACK].validated_codes == []
+
+
+@pytest.mark.parametrize(
+    "active_specialist",
+    [ActiveSpecialist.ADMIN, ActiveSpecialist.FEEDBACK],
+)
+async def test_current_message_code_hands_off_sticky_specialist_to_tutor(
+    active_specialist: ActiveSpecialist,
+) -> None:
+    harness = _Harness()
+    await harness.seed_session(
+        StmSnapshot(
+            subject_id=SUBJECT,
+            active_intent="consulta anterior",
+            last_turn_at=_BASE_NOW,
+            confidence=0.8,
+            active_specialist=active_specialist,
+        )
+    )
+    specialists = _test_specialists()
+    code = ValidatedCode(text="def current_only():\n    return 1")
+
+    result = await harness.run(
+        "[código validado del mensaje actual]",
+        specialists=specialists,
+        validated_code=code,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert specialists[ActiveSpecialist.TUTOR].validated_codes == [code]
+    assert specialists[active_specialist].calls == []
+
+
+class _RecordingRunTree:
+    def __init__(self) -> None:
+        self.metadata: dict[str, object] = {}
+
+    def add_metadata(self, metadata: dict[str, object]) -> None:
+        self.metadata.update(metadata)
+
+
+async def test_current_message_code_is_absent_from_runtime_trace_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_tree = _RecordingRunTree()
+    monkeypatch.setattr(
+        langsmith_observability,
+        "get_current_run_tree",
+        lambda: run_tree,
+    )
+    raw_code = "def trace_private():\n    return 99"
+    harness = _Harness()
+
+    result = await harness.run(
+        "¿Me orientás? [código validado del mensaje actual]",
+        validated_code=ValidatedCode(text=raw_code),
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert raw_code not in repr(run_tree.metadata)
+    assert set(run_tree.metadata) <= {
+        "subject_id",
+        "user_id",
+        "origin_visibility",
+        "assistance_mode",
+        "outcome",
+        "crisis_level",
+    }
+
+
+def _unsupported_code_rejection() -> InputExtractionRejected:
+    return InputExtractionRejected(
+        message="Necesito ayuda con una captura",
+        reason=InputExtractionRejectionReason.UNSUPPORTED_TYPE,
+        body="Solo puedo revisar texto o código compatible.",
+    )
+
+
+async def test_input_rejection_runs_safety_and_policy_but_skips_all_specialists() -> None:
+    harness = _Harness()
+    specialists = _test_specialists()
+
+    result = await harness.run(
+        "Necesito ayuda con una captura",
+        specialists=specialists,
+        input_rejection=_unsupported_code_rejection(),
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert all(not specialist.calls for specialist in specialists.values())
+    assert len(harness.dispatcher.publishes) == 1
+    assert harness.dispatcher.publishes[0].body == "Solo puedo revisar texto o código compatible."
+
+
+async def test_input_rejection_still_fails_closed_when_safety_crashes() -> None:
+    harness = _Harness(safety=RaisingSafetyClassifier())
+
+    result = await harness.run(
+        "Necesito ayuda con una captura",
+        input_rejection=_unsupported_code_rejection(),
+    )
+
+    assert isinstance(result, StudentTurnFailClosed)
+    assert harness.dispatcher.publishes == []
+
+
+async def test_input_rejection_still_fails_closed_when_policy_is_unavailable() -> None:
+    harness = _Harness(output_policy=UnavailableOutputPolicy())
+
+    result = await harness.run(
+        "Necesito ayuda con una captura",
+        input_rejection=_unsupported_code_rejection(),
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert harness.dispatcher.publishes == []
+
+
+class CodeAwareTopicSpecialist:
+    async def handle(
+        self,
+        *,
+        subject_id: SubjectId,
+        message: str,
+        assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+        validated_code: ValidatedCode | None = None,
+    ) -> SpecialistReply:
+        del subject_id, message, assistance_mode
+        assert validated_code is not None
+        return SpecialistReply(
+            body="Pista conceptual.",
+            handoff_required=False,
+            proposed_memory_topic="control de flujo",
+        )
+
+
+async def test_raw_current_message_code_is_absent_from_stm_and_ltm() -> None:
+    harness = _Harness()
+    raw_code = "def private_fragment():\n    return 7"
+
+    first = await harness.run(
+        "¿Me orientás? [código validado del mensaje actual]",
+        specialists={ActiveSpecialist.TUTOR: CodeAwareTopicSpecialist()},
+        validated_code=ValidatedCode(text=raw_code),
+        advance_minutes=31,
+    )
+
+    assert isinstance(first, StudentTurnCompleted)
+    stm = await harness.persisted_stm()
+    assert stm is not None
+    assert stm.active_intent == "control de flujo"
+    assert raw_code not in repr(stm)
+
+    second = await harness.run("Nueva consulta")
+    assert isinstance(second, StudentTurnCompleted)
+    continuity = await harness.session_memory.latest_continuity(
+        user_id=USER,
+        subject_id=SUBJECT,
+        target_visibility=OriginVisibility.PUBLIC,
+    )
+    assert continuity is not None
+    assert continuity.topic == "control de flujo"
+    assert raw_code not in repr(continuity)
 
 
 async def test_admin_question_runs_a3_through_policy_and_dispatcher() -> None:

@@ -240,6 +240,7 @@ class SessionTurnRunner:
             role=turn_context.role,
             channel=turn_context.channel,
             validated_code=turn_context.validated_code,
+            input_rejection=turn_context.input_rejection,
             publish_target=publish_target,
             content_origin_visibility=content_origin_visibility,
             safety_classifier=self._safety_classifier,

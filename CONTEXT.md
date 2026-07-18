@@ -236,6 +236,20 @@ _Avoid_: safety_handler, emergency_flow
 Shared builder that loads the sanitized inbound `message`, visibility, STM, and role checks before a pipeline runs agent work. Carries `subject_id` when resolved; `None` during DM disambiguation before a subject is chosen.
 _Avoid_: request_context, TurnDTO
 
+**current_message_code**:
+Code extracted by `InputExtractor` only from fenced blocks or supported textual
+attachments on the current directed student message. Routing sees a content-free
+marker; A2 receives the validated code as per-turn runtime context. The code is never
+part of STM, LTM, a specialist sub-task, or LangSmith run metadata.
+_Avoid_: conversation code history, prior-message lookup, code memory, screenshot OCR
+
+**input_extraction_rejection**:
+Deterministic non-substantive outcome for unsupported, oversized, unreadable, empty,
+malformed, or explicitly requested-but-missing `current_message_code`. It enters
+`student_turn` so `safety_monitor` still runs, skips specialist work, and reaches
+`OutboundDispatcher` only after `OutputPolicy` approval.
+_Avoid_: parser exception, A2 attachment error, best-effort binary decoding
+
 **Scheduler**:
 Name for the in-process periodic driving adapter at `adapters/scheduler.py`; its domain-facing seams are `FollowUpCycleRunner` and `DigestBuilder`.
 _Avoid_: infrastructure port, celery, separate worker

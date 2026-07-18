@@ -33,6 +33,7 @@ from discord_bot.domain.models import (
     ConfigStoreFieldValue,
     SpecialistReply,
     SubjectId,
+    ValidatedCode,
 )
 from discord_bot.domain.ports.config_store import ConfigStore
 from discord_bot.graph.tool_calling import invoke_tool_model
@@ -256,8 +257,9 @@ class A3AdminAgent:
         subject_id: SubjectId,
         message: str,
         assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+        validated_code: ValidatedCode | None = None,
     ) -> SpecialistReply:
-        del assistance_mode
+        del assistance_mode, validated_code
         if _is_personal_admin_case(message):
             return SpecialistReply(
                 body=_personal_case_reply(human_referral=self._human_referral),

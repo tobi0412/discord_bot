@@ -40,7 +40,10 @@ Routing runs on the **`agent_routing`** branch only. Both branches run independe
 Accepted code inputs:
 
 - fenced code block in the current directed message;
-- textual attachment in the current directed message.
+- UTF-8 textual attachment in the current directed message, limited to a
+  conservative source/text extension allowlist;
+- at most 64 KiB of extracted code across all blocks and attachments in one
+  message.
 
 Not accepted in the base flow:
 
@@ -53,6 +56,14 @@ Policy:
 - `refuse_solution`: request for ready-to-submit answer; A2 refuses briefly and gives only minimal conceptual guidance.
 
 Do not persist raw code. Store only minimal facts such as topic, state, and difficulty category.
+`InputExtractor` replaces extracted code in routing text with a content-free marker and
+passes the code to A2 only as per-turn runtime context. Unsupported, oversized,
+unreadable, empty, or malformed code input stops before agent work and receives a
+deterministic non-substantive notice. It still enters `student_turn`: `safety_monitor`
+runs, specialist routing is skipped, and the notice must pass `OutputPolicy` before
+`OutboundDispatcher`.
+When a DM still needs subject disambiguation, code is not copied into the pre-subject
+buffer: the student is asked to bind a subject and resend it.
 
 ## Administrative Questions
 

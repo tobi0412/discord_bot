@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, TypedDict, cast
 
@@ -21,6 +22,7 @@ from discord_bot.domain.models import (
     KbMaterial,
     SpecialistReply,
     SubjectId,
+    ValidatedCode,
     VectorSearchCompleted,
 )
 from discord_bot.domain.ports.embedding_client import (
@@ -34,6 +36,7 @@ from discord_bot.graph.tool_calling import invoke_tool_model, validated_tool_arg
 SEARCH_LIMIT = 5
 DEFAULT_MAX_CHARS_PER_MATERIAL = 1500
 MAX_TOPIC_CHARS = 80
+_NATURAL_LANGUAGE_TOPIC = re.compile(r"^[^\W\d_]+(?:\s+[^\W\d_]+)*$", re.UNICODE)
 
 NO_MATERIAL_BODY = (
     "Todavía no tengo material de la cátedra cargado para esta materia, así que "
@@ -91,6 +94,7 @@ class A2Context:
     kb_store: KbStore
     vector_store: VectorStore | None
     embedding_client: TextEmbeddingClient | None
+    validated_code: ValidatedCode | None = None
     max_chars_per_material: int = DEFAULT_MAX_CHARS_PER_MATERIAL
 
 
@@ -285,6 +289,7 @@ async def tutor_answer_node(
             materials=outcome.materials,
             assistance_mode=assistance_mode,
             max_chars_per_material=runtime.context.max_chars_per_material,
+            validated_code=runtime.context.validated_code,
         ),
     )
     parsed = validated_tool_arguments(
@@ -315,7 +320,10 @@ async def tutor_answer_node(
             body=f"{parsed.body.strip()}\n\n{_citation_line(cited)}",
             handoff_required=False,
             requested_assistance_mode=assistance_mode,
-            proposed_memory_topic=_validated_topic(parsed.topic),
+            proposed_memory_topic=_validated_topic(
+                parsed.topic,
+                validated_code=runtime.context.validated_code,
+            ),
         )
     }
 
@@ -361,6 +369,7 @@ class A2TutorAgent:
         subject_id: SubjectId,
         message: str,
         assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+        validated_code: ValidatedCode | None = None,
     ) -> SpecialistReply:
         context = A2Context(
             subject_id=subject_id,
@@ -368,6 +377,7 @@ class A2TutorAgent:
             kb_store=self._kb_store,
             vector_store=self._vector_store,
             embedding_client=self._embedding_client,
+            validated_code=validated_code,
             max_chars_per_material=self._max_chars_per_material,
         )
         final = cast(
@@ -386,12 +396,18 @@ def _answer_messages(
     materials: tuple[KbMaterial, ...],
     assistance_mode: AssistanceMode,
     max_chars_per_material: int,
+    validated_code: ValidatedCode | None = None,
 ) -> list[BaseMessage]:
     sections = []
     for index, material in enumerate(materials, start=1):
         excerpt = material.content_text[:max_chars_per_material]
         sections.append(f"[{index}] ({_material_label(material)})\n{excerpt}")
     joined = "\n\n".join(sections)
+    code_context = (
+        f"\n\nCódigo validado del mensaje actual:\n{validated_code.text}"
+        if validated_code is not None
+        else ""
+    )
     return [
         SystemMessage(
             content=_TUTOR_SYSTEM + _MODE_INSTRUCTIONS.get(assistance_mode, ""),
@@ -399,13 +415,17 @@ def _answer_messages(
         HumanMessage(
             content=(
                 f"Extractos de la base de conocimiento:\n{joined}\n\n"
-                f"Mensaje del estudiante:\n{message}"
+                f"Mensaje del estudiante:\n{message}{code_context}"
             )
         ),
     ]
 
 
-def _validated_topic(raw_topic: str | None) -> str | None:
+def _validated_topic(
+    raw_topic: str | None,
+    *,
+    validated_code: ValidatedCode | None = None,
+) -> str | None:
     """Keep only short, single-line, code-free topics; never trust the model."""
     if raw_topic is None:
         return None
@@ -414,7 +434,22 @@ def _validated_topic(raw_topic: str | None) -> str | None:
         return None
     if "\n" in topic or "`" in topic or "def " in topic or ";" in topic:
         return None
+    if validated_code is not None and _topic_echoes_code(
+        topic=topic,
+        code=validated_code.text,
+    ):
+        return None
     return topic
+
+
+def _topic_echoes_code(*, topic: str, code: str) -> bool:
+    """Reject code-shaped echoes while allowing ordinary conceptual vocabulary."""
+    if topic.casefold() not in code.casefold():
+        return False
+    return not (
+        _NATURAL_LANGUAGE_TOPIC.fullmatch(topic)
+        and not any(character.isupper() for character in topic[1:])
+    )
 
 
 def _cited_materials(

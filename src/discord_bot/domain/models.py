@@ -469,6 +469,26 @@ class ValidatedCode:
     text: str
 
 
+class InputExtractionRejectionReason(StrEnum):
+    """Stable reasons for rejecting current-message code input."""
+
+    UNSUPPORTED_TYPE = "unsupported_type"
+    TOO_LARGE = "too_large"
+    UNREADABLE = "unreadable"
+    EMPTY = "empty"
+    MALFORMED_FENCE = "malformed_fence"
+    MISSING_CODE = "missing_code"
+
+
+@dataclass(frozen=True, slots=True)
+class InputExtractionRejected:
+    """Sanitized routing text and non-substantive notice for invalid code input."""
+
+    message: str
+    reason: InputExtractionRejectionReason
+    body: str
+
+
 @dataclass(frozen=True, slots=True)
 class ChannelMetadata:
     """Discord channel context for the current turn."""
@@ -513,6 +533,7 @@ class TurnContext:
     channel: ChannelMetadata
     validated_code: ValidatedCode | None
     stm: StmSnapshot | None
+    input_rejection: InputExtractionRejected | None = None
 
 
 @dataclass(frozen=True, slots=True)

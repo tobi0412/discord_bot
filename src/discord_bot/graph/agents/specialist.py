@@ -10,6 +10,7 @@ from discord_bot.domain.models import (
     AssistanceMode,
     SpecialistReply,
     SubjectId,
+    ValidatedCode,
 )
 
 
@@ -22,6 +23,7 @@ class SpecialistAgent(Protocol):
         subject_id: SubjectId,
         message: str,
         assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+        validated_code: ValidatedCode | None = None,
     ) -> SpecialistReply:
         """Return one specialist reply shaped by the turn's assistance mode."""
 

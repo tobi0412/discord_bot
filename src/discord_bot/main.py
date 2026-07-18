@@ -110,6 +110,7 @@ from discord_bot.infrastructure.dm_subject_candidate_resolver import (
     RegistryBackedDmSubjectCandidateResolver,
 )
 from discord_bot.infrastructure.in_memory_subject_router import InMemorySubjectRouter
+from discord_bot.infrastructure.input_extractor import CurrentMessageInputExtractor
 from discord_bot.infrastructure.logging_outbound_delivery_observer import (
     LoggingOutboundDeliveryObserver,
 )
@@ -413,6 +414,7 @@ def build_live_discord_client(
             output_policy=output_policy,
             outbound_dispatcher=outbound_dispatcher,
         ),
+        input_extractor=CurrentMessageInputExtractor(),
     )
     client.teacher_command_gateway = teacher_command_gateway
     client.follow_up_command_gateway = FollowUpCommandGateway(
