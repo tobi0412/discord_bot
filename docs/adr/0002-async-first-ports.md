@@ -10,4 +10,5 @@ The Discord gateway (discord.py) and LLM calls (LiteLLM `acompletion`) are nativ
 ## Consequences
 
 - Tests run under `pytest-asyncio` (or anyio); fakes implement `async def` methods.
-- SQLAlchemy store adapters either move to async engines or wrap sync sessions in `asyncio.to_thread` inside the adapter — the port stays async either way.
+- SQLAlchemy store adapters use `async_sessionmaker` / short-lived `AsyncSession`s
+  (`adapters/persistence/session_scope.py`); Alembic migrations stay sync.

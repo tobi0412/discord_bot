@@ -22,7 +22,7 @@ def upgrade() -> None:
         sa.Column("content_text", sa.String(), nullable=False),
         sa.Column("source_label", sa.String(), nullable=True),
         sa.Column("created_by", sa.String(), nullable=False),
-        sa.Column("created_at", sa.String(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("source_version", sa.String(), nullable=False),
         sa.PrimaryKeyConstraint("material_id"),
     )

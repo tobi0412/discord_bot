@@ -12,9 +12,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
-
+from discord_bot.adapters.persistence.session_scope import create_async_session_factory
 from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
     SqlAlchemySubjectRegistry,
 )
@@ -189,10 +187,9 @@ def database_url_from_env() -> str:
 
 async def seed_subject_registration(database_url: str, registration: SubjectRegistration) -> None:
     """Upsert one subject registration into database_url."""
-    engine = create_engine(database_url)
-    with Session(engine) as session:
-        registry = SqlAlchemySubjectRegistry(session)
-        await registry.upsert_registration(registration)
+    session_factory = create_async_session_factory(database_url)
+    registry = SqlAlchemySubjectRegistry(session_factory)
+    await registry.upsert_registration(registration)
 
 
 def main() -> None:

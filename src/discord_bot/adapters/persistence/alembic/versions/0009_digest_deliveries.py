@@ -18,7 +18,7 @@ def upgrade() -> None:
     op.create_table(
         "digest_deliveries",
         sa.Column("subject_id", sa.String(), nullable=False),
-        sa.Column("sent_on", sa.String(), nullable=False),
+        sa.Column("sent_on", sa.Date(), nullable=False),
         sa.PrimaryKeyConstraint("subject_id", "sent_on"),
     )
 

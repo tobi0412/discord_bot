@@ -27,7 +27,7 @@ def upgrade() -> None:
         sa.Column("user_id", sa.String(), nullable=False),
         sa.Column("original_message", sa.String(), nullable=False),
         sa.Column("candidate_subject_ids", sa.String(), nullable=False),
-        sa.Column("expires_at", sa.String(), nullable=False),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("user_id"),
     )
 

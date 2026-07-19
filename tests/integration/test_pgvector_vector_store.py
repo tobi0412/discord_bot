@@ -9,13 +9,18 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 
 import pytest
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import Session
+from sqlalchemy import text
 
 from discord_bot.adapters.persistence.migrations import upgrade_to_head
 from discord_bot.adapters.persistence.pgvector_vector_store import PgVectorVectorStore
+from discord_bot.adapters.persistence.session_scope import (
+    AsyncSessionFactory,
+    create_async_session_factory,
+    session_scope,
+)
 from discord_bot.domain.kb import (
     VectorIndexEntry,
     VectorSearchCompleted,
@@ -52,23 +57,20 @@ def _entry(
 
 
 @pytest.fixture()
-def pg_session() -> Session:
+async def session_factory() -> AsyncIterator[AsyncSessionFactory]:
     assert _DATABASE_URL is not None
     upgrade_to_head(_DATABASE_URL)
-    engine = create_engine(_DATABASE_URL)
-    with Session(engine) as session:
-        yield session
-        session.rollback()
-        session.execute(text("DELETE FROM vector_index_entries"))
-        session.commit()
-    engine.dispose()
+    factory = create_async_session_factory(_DATABASE_URL)
+    yield factory
+    async with session_scope(factory) as session:
+        await session.execute(text("DELETE FROM vector_index_entries"))
 
 
 async def test_pgvector_store_upserts_and_ranks_by_cosine_similarity(
-    pg_session: Session,
+    session_factory: AsyncSessionFactory,
 ) -> None:
     subject = SubjectId(f"subject-{uuid.uuid4().hex[:8]}")
-    store = PgVectorVectorStore(pg_session)
+    store = PgVectorVectorStore(session_factory)
 
     written = await store.upsert_chunks(
         subject_id=subject,
@@ -87,10 +89,12 @@ async def test_pgvector_store_upserts_and_ranks_by_cosine_similarity(
     assert str(result.hits[0].source_version) == "source-v1"
 
 
-async def test_pgvector_store_search_is_partitioned_by_subject(pg_session: Session) -> None:
+async def test_pgvector_store_search_is_partitioned_by_subject(
+    session_factory: AsyncSessionFactory,
+) -> None:
     algebra = SubjectId(f"algebra-{uuid.uuid4().hex[:8]}")
     calculus = SubjectId(f"calculus-{uuid.uuid4().hex[:8]}")
-    store = PgVectorVectorStore(pg_session)
+    store = PgVectorVectorStore(session_factory)
 
     await store.upsert_chunks(
         subject_id=algebra,
@@ -107,10 +111,12 @@ async def test_pgvector_store_search_is_partitioned_by_subject(pg_session: Sessi
     assert tuple(str(hit.chunk_id) for hit in result.hits) == ("algebra-chunk",)
 
 
-async def test_pgvector_store_skips_entries_for_other_subjects(pg_session: Session) -> None:
+async def test_pgvector_store_skips_entries_for_other_subjects(
+    session_factory: AsyncSessionFactory,
+) -> None:
     algebra = SubjectId(f"algebra-{uuid.uuid4().hex[:8]}")
     calculus = SubjectId(f"calculus-{uuid.uuid4().hex[:8]}")
-    store = PgVectorVectorStore(pg_session)
+    store = PgVectorVectorStore(session_factory)
 
     written = await store.upsert_chunks(
         subject_id=algebra,
@@ -126,11 +132,11 @@ async def test_pgvector_store_skips_entries_for_other_subjects(pg_session: Sessi
 
 
 async def test_pgvector_store_replace_subject_index_drops_stale_entries(
-    pg_session: Session,
+    session_factory: AsyncSessionFactory,
 ) -> None:
     algebra = SubjectId(f"algebra-{uuid.uuid4().hex[:8]}")
     calculus = SubjectId(f"calculus-{uuid.uuid4().hex[:8]}")
-    store = PgVectorVectorStore(pg_session)
+    store = PgVectorVectorStore(session_factory)
 
     await store.upsert_chunks(
         subject_id=algebra,
@@ -156,10 +162,10 @@ async def test_pgvector_store_replace_subject_index_drops_stale_entries(
 
 
 async def test_pgvector_store_upsert_replaces_existing_chunk_embedding(
-    pg_session: Session,
+    session_factory: AsyncSessionFactory,
 ) -> None:
     subject = SubjectId(f"subject-{uuid.uuid4().hex[:8]}")
-    store = PgVectorVectorStore(pg_session)
+    store = PgVectorVectorStore(session_factory)
 
     await store.upsert_chunks(
         subject_id=subject,

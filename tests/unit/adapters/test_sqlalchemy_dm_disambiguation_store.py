@@ -6,10 +6,6 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
-
-from discord_bot.adapters.persistence.migrations import upgrade_to_head
 from discord_bot.adapters.persistence.sqlalchemy_dm_disambiguation_store import (
     SqlAlchemyDmDisambiguationStore,
 )
@@ -18,6 +14,7 @@ from discord_bot.domain.models import (
     UserId,
 )
 from discord_bot.domain.turn import DmDisambiguationPending
+from tests.helpers.async_sqlite import async_sqlite_session_factory
 
 
 async def test_sqlalchemy_dm_disambiguation_store_saves_loads_and_clears_pending() -> None:
@@ -30,17 +27,15 @@ async def test_sqlalchemy_dm_disambiguation_store_saves_loads_and_clears_pending
     )
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        database_url = f"sqlite:///{Path(tmpdir) / 'dm.db'}"
-        engine = create_engine(database_url)
-        upgrade_to_head(database_url)
+        store = SqlAlchemyDmDisambiguationStore(
+            async_sqlite_session_factory(Path(tmpdir) / "dm.db"),
+            now=lambda: now,
+        )
 
-        with Session(engine) as session:
-            store = SqlAlchemyDmDisambiguationStore(session, now=lambda: now)
-
-            await store.save_pending(pending)
-            loaded = await store.load_pending(user_id=pending.user_id)
-            await store.clear_pending(user_id=pending.user_id)
-            cleared = await store.load_pending(user_id=pending.user_id)
+        await store.save_pending(pending)
+        loaded = await store.load_pending(user_id=pending.user_id)
+        await store.clear_pending(user_id=pending.user_id)
+        cleared = await store.load_pending(user_id=pending.user_id)
 
     assert loaded == pending
     assert cleared is None
@@ -56,14 +51,12 @@ async def test_sqlalchemy_dm_disambiguation_store_discards_expired_pending() -> 
     )
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        database_url = f"sqlite:///{Path(tmpdir) / 'dm.db'}"
-        engine = create_engine(database_url)
-        upgrade_to_head(database_url)
+        store = SqlAlchemyDmDisambiguationStore(
+            async_sqlite_session_factory(Path(tmpdir) / "dm.db"),
+            now=lambda: now,
+        )
 
-        with Session(engine) as session:
-            store = SqlAlchemyDmDisambiguationStore(session, now=lambda: now)
-
-            await store.save_pending(pending)
-            loaded = await store.load_pending(user_id=pending.user_id)
+        await store.save_pending(pending)
+        loaded = await store.load_pending(user_id=pending.user_id)
 
     assert loaded is None

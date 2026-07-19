@@ -7,10 +7,6 @@ from dataclasses import replace
 from datetime import time
 from pathlib import Path
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
-
-from discord_bot.adapters.persistence.migrations import upgrade_to_head
 from discord_bot.adapters.persistence.sqlalchemy_subject_registry import SqlAlchemySubjectRegistry
 from discord_bot.domain.models import (
     DiscordChannelId,
@@ -20,6 +16,7 @@ from discord_bot.domain.models import (
     SubjectId,
 )
 from discord_bot.domain.subject import SubjectRegistration
+from tests.helpers.async_sqlite import async_sqlite_session_factory
 
 
 def _registration() -> SubjectRegistration:
@@ -44,25 +41,22 @@ def _registration() -> SubjectRegistration:
 
 async def test_sqlalchemy_subject_registry_upserts_and_reads_registration() -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
-        database_url = f"sqlite:///{Path(tmpdir) / 'subjects.db'}"
-        engine = create_engine(database_url)
-        upgrade_to_head(database_url)
+        registry = SqlAlchemySubjectRegistry(
+            async_sqlite_session_factory(Path(tmpdir) / "subjects.db")
+        )
+        registration = _registration()
+        updated_registration = replace(
+            registration,
+            teacher_digest_channel_id=DiscordChannelId("updated-digest"),
+        )
 
-        with Session(engine) as session:
-            registry = SqlAlchemySubjectRegistry(session)
-            registration = _registration()
-            updated_registration = replace(
-                registration,
-                teacher_digest_channel_id=DiscordChannelId("updated-digest"),
-            )
+        await registry.upsert_registration(registration)
+        await registry.upsert_registration(updated_registration)
 
-            await registry.upsert_registration(registration)
-            await registry.upsert_registration(updated_registration)
-
-            by_guild = await registry.subject_for_guild(registration.guild_id)
-            by_subject = await registry.registration_for_subject(registration.subject_id)
-            all_registrations = await registry.list_subject_registrations()
-            missing = await registry.registration_for_subject(SubjectId("missing"))
+        by_guild = await registry.subject_for_guild(registration.guild_id)
+        by_subject = await registry.registration_for_subject(registration.subject_id)
+        all_registrations = await registry.list_subject_registrations()
+        missing = await registry.registration_for_subject(SubjectId("missing"))
 
     assert by_guild == registration.subject_id
     assert by_subject == updated_registration

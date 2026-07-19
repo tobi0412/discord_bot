@@ -21,7 +21,7 @@ def upgrade() -> None:
         sa.Column("subject_id", sa.String(), nullable=False),
         sa.Column("follow_up_enabled", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("dm_contactable", sa.Boolean(), nullable=False, server_default=sa.false()),
-        sa.Column("last_contact_at", sa.String(), nullable=True),
+        sa.Column("last_contact_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("user_id", "subject_id"),
     )
 

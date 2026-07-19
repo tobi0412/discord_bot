@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
+
+from sqlalchemy import Date
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from discord_bot.adapters.persistence.utc_datetime import UtcDateTime
 
 
 class Base(DeclarativeBase):
@@ -50,7 +55,7 @@ class DmDisambiguationPendingRow(Base):
     user_id: Mapped[str] = mapped_column(primary_key=True)
     original_message: Mapped[str] = mapped_column()
     candidate_subject_ids: Mapped[str] = mapped_column()
-    expires_at: Mapped[str] = mapped_column()
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
 
 
 class ConfigStoreFieldHistoryRow(Base):
@@ -62,7 +67,7 @@ class ConfigStoreFieldHistoryRow(Base):
     field_key: Mapped[str] = mapped_column(primary_key=True)
     source_version: Mapped[str] = mapped_column(primary_key=True)
     value_text: Mapped[str] = mapped_column()
-    published_at: Mapped[str] = mapped_column()
+    published_at: Mapped[datetime] = mapped_column(UtcDateTime())
 
 
 class CrisisCaseRow(Base):
@@ -74,12 +79,12 @@ class CrisisCaseRow(Base):
     user_id: Mapped[str] = mapped_column()
     subject_id: Mapped[str] = mapped_column()
     crisis_level: Mapped[str] = mapped_column()
-    opened_at: Mapped[str] = mapped_column()
+    opened_at: Mapped[datetime] = mapped_column(UtcDateTime())
     thread_ref: Mapped[str | None] = mapped_column(nullable=True)
     active: Mapped[bool] = mapped_column(default=True)
     closed_by_user_id: Mapped[str | None] = mapped_column(nullable=True)
-    closed_at: Mapped[str | None] = mapped_column(nullable=True)
-    safety_hold_until: Mapped[str | None] = mapped_column(nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    safety_hold_until: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class KbMaterialRow(Base):
@@ -92,7 +97,7 @@ class KbMaterialRow(Base):
     content_text: Mapped[str] = mapped_column()
     source_label: Mapped[str | None] = mapped_column(nullable=True)
     created_by: Mapped[str] = mapped_column()
-    created_at: Mapped[str] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime())
     source_version: Mapped[str] = mapped_column()
 
 
@@ -106,7 +111,7 @@ class FeedbackEntryRow(Base):
     axis: Mapped[str] = mapped_column()
     body: Mapped[str] = mapped_column()
     hostile: Mapped[bool] = mapped_column(default=False)
-    created_at: Mapped[str] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime())
 
 
 class FollowUpPreferencesRow(Base):
@@ -118,7 +123,7 @@ class FollowUpPreferencesRow(Base):
     subject_id: Mapped[str] = mapped_column(primary_key=True)
     follow_up_enabled: Mapped[bool] = mapped_column(default=True)
     dm_contactable: Mapped[bool] = mapped_column(default=False)
-    last_contact_at: Mapped[str | None] = mapped_column(nullable=True)
+    last_contact_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class CrisisTranscriptAccessAuditRow(Base):
@@ -129,7 +134,7 @@ class CrisisTranscriptAccessAuditRow(Base):
     audit_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     case_id: Mapped[str] = mapped_column()
     requester_user_id: Mapped[str] = mapped_column()
-    requested_at: Mapped[str] = mapped_column()
+    requested_at: Mapped[datetime] = mapped_column(UtcDateTime())
     outcome: Mapped[str] = mapped_column()
     message_count: Mapped[int] = mapped_column()
 
@@ -140,4 +145,4 @@ class DigestDeliveryRow(Base):
     __tablename__ = "digest_deliveries"
 
     subject_id: Mapped[str] = mapped_column(primary_key=True)
-    sent_on: Mapped[str] = mapped_column(primary_key=True)
+    sent_on: Mapped[date] = mapped_column(Date(), primary_key=True)

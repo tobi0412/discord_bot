@@ -16,8 +16,6 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.base import BaseStore
 from langgraph.store.postgres.aio import AsyncPostgresStore
 from pydantic import ValidationError
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
 
 from discord_bot.adapters.discord import (
     DiscordClient,
@@ -41,6 +39,10 @@ from discord_bot.adapters.llm import (
     build_openai_embeddings,
 )
 from discord_bot.adapters.persistence.pgvector_vector_store import PgVectorVectorStore
+from discord_bot.adapters.persistence.session_scope import (
+    AsyncSessionFactory,
+    create_async_session_factory,
+)
 from discord_bot.adapters.persistence.sqlalchemy_config_store import SqlAlchemyConfigStore
 from discord_bot.adapters.persistence.sqlalchemy_config_store_writer import (
     SqlAlchemyConfigStoreWriter,
@@ -273,7 +275,7 @@ async def setup_langgraph_schema(database_url: str) -> None:
 
 def build_a6_curator(
     *,
-    session: Session,
+    session_factory: AsyncSessionFactory,
     chat_model: BaseChatModel,
     embedding_client: TextEmbeddingClient | None = None,
 ) -> A6KnowledgeCurator:
@@ -285,10 +287,12 @@ def build_a6_curator(
     (``LITELLM_EMBEDDING_MODEL`` set).
     """
     return A6KnowledgeCurator(
-        config_store=SqlAlchemyConfigStore(session),
+        config_store=SqlAlchemyConfigStore(session_factory),
         chat_model=chat_model,
-        kb_store=SqlAlchemyKbStore(session),
-        vector_store=PgVectorVectorStore(session) if embedding_client is not None else None,
+        kb_store=SqlAlchemyKbStore(session_factory),
+        vector_store=(
+            PgVectorVectorStore(session_factory) if embedding_client is not None else None
+        ),
         embedding_client=embedding_client,
     )
 
@@ -313,11 +317,10 @@ def build_live_discord_client(
         base_url=resolved.litellm_base_url,
         api_key=resolved.litellm_api_key.get_secret_value(),
     )
-    engine = create_engine(resolved.database_url)
-    session = Session(engine)
+    session_factory = create_async_session_factory(resolved.database_url)
 
-    subject_registry = SqlAlchemySubjectRegistry(session)
-    config_store = SqlAlchemyConfigStore(session)
+    subject_registry = SqlAlchemySubjectRegistry(session_factory)
+    config_store = SqlAlchemyConfigStore(session_factory)
     safety_classifier = HybridSafetyClassifier(crisis_level_llm)
     a1 = A1Coordinator(chat_model)
     output_policy = build_output_policy(config_store=config_store)
@@ -327,13 +330,13 @@ def build_live_discord_client(
     memory_admin = CheckpointerStudentMemoryAdmin(
         session_memory=session_memory, dm_binding=dm_binding
     )
-    crisis_case_store = SqlAlchemyCrisisCaseStore(session)
-    feedback_store = SqlAlchemyFeedbackStore(session)
-    follow_up_store = SqlAlchemyFollowUpStore(session)
-    dm_disambiguation_store = SqlAlchemyDmDisambiguationStore(session)
+    crisis_case_store = SqlAlchemyCrisisCaseStore(session_factory)
+    feedback_store = SqlAlchemyFeedbackStore(session_factory)
+    follow_up_store = SqlAlchemyFollowUpStore(session_factory)
+    dm_disambiguation_store = SqlAlchemyDmDisambiguationStore(session_factory)
     specialists = _build_specialists(
         chat_model=chat_model,
-        session=session,
+        session_factory=session_factory,
         embedding_client=embedding_client,
         config_store=config_store,
         feedback_store=feedback_store,
@@ -342,7 +345,7 @@ def build_live_discord_client(
     )
     feedback_digest_service = FeedbackDigestService(feedback_store=feedback_store)
     a6_curator = build_a6_curator(
-        session=session,
+        session_factory=session_factory,
         chat_model=chat_model,
         embedding_client=embedding_client,
     )
@@ -351,7 +354,7 @@ def build_live_discord_client(
         store=store,
         curator=a6_curator,
         config_store=config_store,
-        config_store_writer=SqlAlchemyConfigStoreWriter(session),
+        config_store_writer=SqlAlchemyConfigStoreWriter(session_factory),
     )
 
     def wire(client: StudentMentionDiscordClient) -> StudentClientDeps:
@@ -383,7 +386,7 @@ def build_live_discord_client(
             dm_binding=dm_binding,
         )
         scheduler = _build_scheduler(
-            session=session,
+            session_factory=session_factory,
             store=store,
             saver=saver,
             subject_registry=subject_registry,
@@ -459,7 +462,7 @@ class _CommandGateways:
 def _build_specialists(
     *,
     chat_model: BaseChatModel,
-    session: Session,
+    session_factory: AsyncSessionFactory,
     embedding_client: TextEmbeddingClient | None,
     config_store: ConfigStore,
     feedback_store: FeedbackStore,
@@ -469,8 +472,10 @@ def _build_specialists(
     return {
         ActiveSpecialist.TUTOR: A2TutorAgent(
             chat_model=chat_model,
-            kb_store=SqlAlchemyKbStore(session),
-            vector_store=PgVectorVectorStore(session) if embedding_client is not None else None,
+            kb_store=SqlAlchemyKbStore(session_factory),
+            vector_store=(
+                PgVectorVectorStore(session_factory) if embedding_client is not None else None
+            ),
             embedding_client=embedding_client,
         ),
         ActiveSpecialist.ADMIN: A3AdminAgent(
@@ -553,7 +558,7 @@ def _build_command_gateways(
 
 def _build_scheduler(
     *,
-    session: Session,
+    session_factory: AsyncSessionFactory,
     store: BaseStore,
     saver: BaseCheckpointSaver[Any],
     subject_registry: SubjectRegistry,
@@ -573,7 +578,7 @@ def _build_scheduler(
     )
     return PeriodicAgentScheduler(
         subject_registry=subject_registry,
-        digest_delivery_log=SqlAlchemyDigestDeliveryLog(session),
+        digest_delivery_log=SqlAlchemyDigestDeliveryLog(session_factory),
         retention_sweep_runner=RetentionSweep(
             session_memory=session_memory,
             a6_draft_index=A6DraftIndex(store),
@@ -676,14 +681,13 @@ def rebuild_kb_index_main() -> None:
         print("LITELLM_EMBEDDING_MODEL is not set (see .env.example)", file=sys.stderr)
         raise SystemExit(1)
 
-    engine = create_engine(settings.database_url)
-    with Session(engine) as session:
-        rebuild = KbVectorIndexRebuild(
-            kb_store=SqlAlchemyKbStore(session),
-            vector_store=PgVectorVectorStore(session),
-            embedding_client=embedding_client,
-        )
-        result = asyncio.run(rebuild.rebuild_subject(subject_id=SubjectId(args.subject)))
+    session_factory = create_async_session_factory(settings.database_url)
+    rebuild = KbVectorIndexRebuild(
+        kb_store=SqlAlchemyKbStore(session_factory),
+        vector_store=PgVectorVectorStore(session_factory),
+        embedding_client=embedding_client,
+    )
+    result = asyncio.run(rebuild.rebuild_subject(subject_id=SubjectId(args.subject)))
 
     if not isinstance(result, KbIndexRebuilt):
         print(f"vector index rebuild failed for {args.subject}", file=sys.stderr)

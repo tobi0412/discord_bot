@@ -22,7 +22,7 @@ def upgrade() -> None:
         sa.Column("axis", sa.String(), nullable=False),
         sa.Column("body", sa.String(), nullable=False),
         sa.Column("hostile", sa.Boolean(), nullable=False, server_default=sa.false()),
-        sa.Column("created_at", sa.String(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("entry_id"),
     )
     op.create_index("ix_feedback_entries_subject_id", "feedback_entries", ["subject_id"])

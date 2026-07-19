@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
-from discord_bot.adapters.persistence.session_locks import session_lock
+from discord_bot.adapters.persistence.session_scope import AsyncSessionFactory, session_scope
 from discord_bot.domain.kb import (
     VectorIndexEntry,
     VectorSearchCompleted,
@@ -65,9 +63,8 @@ _SEARCH_SQL = text(
 class PgVectorVectorStore(VectorStore):
     """Subject-partitioned exact cosine search over the pgvector index table."""
 
-    def __init__(self, session: Session) -> None:
-        self._session = session
-        self._lock = session_lock(session)
+    def __init__(self, session_factory: AsyncSessionFactory) -> None:
+        self._session_factory = session_factory
 
     async def upsert_chunks(
         self,
@@ -75,10 +72,7 @@ class PgVectorVectorStore(VectorStore):
         subject_id: SubjectId,
         entries: tuple[VectorIndexEntry, ...],
     ) -> VectorUpsertResult:
-        async with self._lock:
-            return await asyncio.to_thread(
-                self._write_sync, subject_id=subject_id, entries=entries, replace=False
-            )
+        return await self._write(subject_id=subject_id, entries=entries, replace=False)
 
     async def replace_subject_index(
         self,
@@ -86,12 +80,9 @@ class PgVectorVectorStore(VectorStore):
         subject_id: SubjectId,
         entries: tuple[VectorIndexEntry, ...],
     ) -> VectorUpsertResult:
-        async with self._lock:
-            return await asyncio.to_thread(
-                self._write_sync, subject_id=subject_id, entries=entries, replace=True
-            )
+        return await self._write(subject_id=subject_id, entries=entries, replace=True)
 
-    def _write_sync(
+    async def _write(
         self,
         *,
         subject_id: SubjectId,
@@ -100,28 +91,27 @@ class PgVectorVectorStore(VectorStore):
     ) -> VectorUpsertResult:
         owned = tuple(entry for entry in entries if entry.subject_id == subject_id)
         try:
-            if replace:
-                self._session.execute(_DELETE_SUBJECT_SQL, {"subject_id": str(subject_id)})
-            if owned:
-                self._session.execute(
-                    _UPSERT_SQL,
-                    [
-                        {
-                            "chunk_id": str(entry.chunk_id),
-                            "subject_id": str(entry.subject_id),
-                            "material_id": str(entry.material_id),
-                            "source_version": str(entry.source_version),
-                            "embedding": _embedding_literal(entry.embedding),
-                        }
-                        for entry in owned
-                    ],
-                )
-            self._session.commit()
+            async with session_scope(self._session_factory) as session:
+                if replace:
+                    await session.execute(_DELETE_SUBJECT_SQL, {"subject_id": str(subject_id)})
+                if owned:
+                    await session.execute(
+                        _UPSERT_SQL,
+                        [
+                            {
+                                "chunk_id": str(entry.chunk_id),
+                                "subject_id": str(entry.subject_id),
+                                "material_id": str(entry.material_id),
+                                "source_version": str(entry.source_version),
+                                "embedding": _embedding_literal(entry.embedding),
+                            }
+                            for entry in owned
+                        ],
+                    )
+                return VectorUpserted(chunk_count=len(owned))
         except SQLAlchemyError:
             logger.exception("vector index write failed")
-            self._session.rollback()
             return VectorStoreUnavailable()
-        return VectorUpserted(chunk_count=len(owned))
 
     async def search(
         self,
@@ -132,43 +122,32 @@ class PgVectorVectorStore(VectorStore):
     ) -> VectorSearchResult:
         if limit <= 0:
             return VectorSearchCompleted(hits=())
-        async with self._lock:
-            return await asyncio.to_thread(
-                self._search_sync, subject_id=subject_id, embedding=embedding, limit=limit
-            )
-
-    def _search_sync(
-        self,
-        *,
-        subject_id: SubjectId,
-        embedding: tuple[float, ...],
-        limit: int,
-    ) -> VectorSearchResult:
         try:
-            rows = self._session.execute(
-                _SEARCH_SQL,
-                {
-                    "subject_id": str(subject_id),
-                    "embedding": _embedding_literal(embedding),
-                    "limit": limit,
-                },
-            ).all()
+            async with session_scope(self._session_factory) as session:
+                result = await session.execute(
+                    _SEARCH_SQL,
+                    {
+                        "subject_id": str(subject_id),
+                        "embedding": _embedding_literal(embedding),
+                        "limit": limit,
+                    },
+                )
+                rows = result.all()
+                return VectorSearchCompleted(
+                    hits=tuple(
+                        VectorSearchHit(
+                            chunk_id=KbChunkId(row.chunk_id),
+                            subject_id=SubjectId(row.subject_id),
+                            material_id=KbMaterialId(row.material_id),
+                            source_version=SourceVersion(row.source_version),
+                            score=float(row.score),
+                        )
+                        for row in rows
+                    )
+                )
         except SQLAlchemyError:
             logger.exception("vector index search failed")
-            self._session.rollback()
             return VectorStoreUnavailable()
-        return VectorSearchCompleted(
-            hits=tuple(
-                VectorSearchHit(
-                    chunk_id=KbChunkId(row.chunk_id),
-                    subject_id=SubjectId(row.subject_id),
-                    material_id=KbMaterialId(row.material_id),
-                    source_version=SourceVersion(row.source_version),
-                    score=float(row.score),
-                )
-                for row in rows
-            )
-        )
 
 
 def _embedding_literal(embedding: tuple[float, ...]) -> str:

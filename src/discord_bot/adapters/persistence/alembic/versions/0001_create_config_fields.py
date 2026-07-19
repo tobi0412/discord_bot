@@ -29,7 +29,7 @@ def upgrade() -> None:
         sa.Column("field_key", sa.String(), nullable=False),
         sa.Column("source_version", sa.String(), nullable=False),
         sa.Column("value_text", sa.String(), nullable=False),
-        sa.Column("published_at", sa.String(), nullable=False),
+        sa.Column("published_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("subject_id", "field_key", "source_version"),
     )
 

@@ -21,11 +21,11 @@ def upgrade() -> None:
     )
     op.add_column(
         "crisis_cases",
-        sa.Column("closed_at", sa.String(), nullable=True),
+        sa.Column("closed_at", sa.DateTime(timezone=True), nullable=True),
     )
     op.add_column(
         "crisis_cases",
-        sa.Column("safety_hold_until", sa.String(), nullable=True),
+        sa.Column("safety_hold_until", sa.DateTime(timezone=True), nullable=True),
     )
     op.create_index(
         "ix_crisis_cases_user_subject_hold",

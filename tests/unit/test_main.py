@@ -72,7 +72,7 @@ def test_build_live_discord_client_wires_public_mention_gateway() -> None:
 def _settings() -> AppSettings:
     return AppSettings(
         discord_token="discord-token",
-        database_url="sqlite:///:memory:",
+        database_url="sqlite+aiosqlite:///:memory:",
         litellm_model_default="openai/gpt-4o-mini",
         litellm_base_url="https://litellm.example/v1",
         litellm_api_key="sk-proxy-test",

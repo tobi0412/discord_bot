@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from collections.abc import Callable
@@ -10,10 +9,9 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.models import FeedbackEntryRow
-from discord_bot.adapters.persistence.session_locks import session_lock
+from discord_bot.adapters.persistence.session_scope import AsyncSessionFactory, session_scope
 from discord_bot.domain.feedback import (
     FeedbackAxis,
     FeedbackEntry,
@@ -37,32 +35,14 @@ class SqlAlchemyFeedbackStore(FeedbackStore):
 
     def __init__(
         self,
-        session: Session,
+        session_factory: AsyncSessionFactory,
         *,
         now: Callable[[], datetime] | None = None,
     ) -> None:
-        self._session = session
+        self._session_factory = session_factory
         self._now = now or (lambda: datetime.now(UTC))
-        self._lock = session_lock(session)
 
     async def add_entry(
-        self,
-        *,
-        subject_id: SubjectId,
-        axis: FeedbackAxis,
-        body: str,
-        hostile: bool,
-    ) -> FeedbackWriteResult:
-        async with self._lock:
-            return await asyncio.to_thread(
-                self._add_entry_sync,
-                subject_id=subject_id,
-                axis=axis,
-                body=body,
-                hostile=hostile,
-            )
-
-    def _add_entry_sync(
         self,
         *,
         subject_id: SubjectId,
@@ -79,22 +59,21 @@ class SqlAlchemyFeedbackStore(FeedbackStore):
             created_at=self._now(),
         )
         try:
-            self._session.add(
-                FeedbackEntryRow(
-                    entry_id=str(entry.entry_id),
-                    subject_id=str(entry.subject_id),
-                    axis=entry.axis.value,
-                    body=entry.body,
-                    hostile=entry.hostile,
-                    created_at=entry.created_at.isoformat(),
+            async with session_scope(self._session_factory) as session:
+                session.add(
+                    FeedbackEntryRow(
+                        entry_id=str(entry.entry_id),
+                        subject_id=str(entry.subject_id),
+                        axis=entry.axis.value,
+                        body=entry.body,
+                        hostile=entry.hostile,
+                        created_at=entry.created_at,
+                    )
                 )
-            )
-            self._session.commit()
+                return FeedbackEntryStored(entry=entry)
         except SQLAlchemyError:
             logger.exception("feedback entry write failed")
-            self._session.rollback()
             return FeedbackWriteUnavailable()
-        return FeedbackEntryStored(entry=entry)
 
     async def list_entries(
         self,
@@ -102,24 +81,16 @@ class SqlAlchemyFeedbackStore(FeedbackStore):
         subject_id: SubjectId,
         since: datetime,
     ) -> tuple[FeedbackEntry, ...]:
-        async with self._lock:
-            return await asyncio.to_thread(
-                self._list_entries_sync, subject_id=subject_id, since=since
+        async with session_scope(self._session_factory) as session:
+            result = await session.scalars(
+                select(FeedbackEntryRow)
+                .where(
+                    FeedbackEntryRow.subject_id == str(subject_id),
+                    FeedbackEntryRow.created_at >= since,
+                )
+                .order_by(FeedbackEntryRow.created_at),
             )
-
-    def _list_entries_sync(
-        self,
-        *,
-        subject_id: SubjectId,
-        since: datetime,
-    ) -> tuple[FeedbackEntry, ...]:
-        rows = self._session.scalars(
-            select(FeedbackEntryRow)
-            .where(FeedbackEntryRow.subject_id == str(subject_id))
-            .order_by(FeedbackEntryRow.created_at),
-        ).all()
-        entries = tuple(_row_to_entry(row) for row in rows)
-        return tuple(entry for entry in entries if entry.created_at >= since)
+            return tuple(_row_to_entry(row) for row in result.all())
 
 
 def _row_to_entry(row: FeedbackEntryRow) -> FeedbackEntry:
@@ -129,5 +100,5 @@ def _row_to_entry(row: FeedbackEntryRow) -> FeedbackEntry:
         axis=FeedbackAxis(row.axis),
         body=row.body,
         hostile=row.hostile,
-        created_at=datetime.fromisoformat(row.created_at),
+        created_at=row.created_at,
     )

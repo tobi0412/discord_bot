@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.config_store_row_mapping import (
     map_config_store_value_to_row_text,
@@ -18,7 +16,7 @@ from discord_bot.adapters.persistence.models import (
     ConfigStoreFieldHistoryRow,
     ConfigStoreFieldRow,
 )
-from discord_bot.adapters.persistence.session_locks import session_lock
+from discord_bot.adapters.persistence.session_scope import AsyncSessionFactory, session_scope
 from discord_bot.domain.config_update import (
     ConfigStoreField,
     ConfigStoreFieldValue,
@@ -46,15 +44,14 @@ class SqlAlchemyConfigStoreWriter(ConfigStoreWriter):
 
     def __init__(
         self,
-        session: Session,
+        session_factory: AsyncSessionFactory,
         *,
         now: Callable[[], datetime] | None = None,
         source_version_factory: Callable[[], SourceVersion] | None = None,
     ) -> None:
-        self._session = session
+        self._session_factory = session_factory
         self._now = now or (lambda: datetime.now(UTC))
         self._source_version_factory = source_version_factory or _default_source_version
-        self._lock = session_lock(session)
 
     async def publish_field(
         self,
@@ -63,44 +60,28 @@ class SqlAlchemyConfigStoreWriter(ConfigStoreWriter):
         field: ConfigStoreField,
         value: ConfigStoreFieldValue,
     ) -> ConfigStoreWriteResult:
-        async with self._lock:
-            return await asyncio.to_thread(
-                self._publish_field_sync,
-                subject_id=subject_id,
-                field=field,
-                value=value,
-            )
-
-    def _publish_field_sync(
-        self,
-        *,
-        subject_id: SubjectId,
-        field: ConfigStoreField,
-        value: ConfigStoreFieldValue,
-    ) -> ConfigStoreWriteResult:
         try:
-            value_text = map_config_store_value_to_row_text(field, value)
-            source_version = self._source_version_factory()
-            self._session.merge(
-                ConfigStoreFieldRow(
-                    subject_id=str(subject_id),
-                    field_key=field.value,
-                    value_text=value_text,
-                    source_version=str(source_version),
+            async with session_scope(self._session_factory) as session:
+                value_text = map_config_store_value_to_row_text(field, value)
+                source_version = self._source_version_factory()
+                await session.merge(
+                    ConfigStoreFieldRow(
+                        subject_id=str(subject_id),
+                        field_key=field.value,
+                        value_text=value_text,
+                        source_version=str(source_version),
+                    )
                 )
-            )
-            self._session.add(
-                ConfigStoreFieldHistoryRow(
-                    subject_id=str(subject_id),
-                    field_key=field.value,
-                    source_version=str(source_version),
-                    value_text=value_text,
-                    published_at=self._now().isoformat(),
+                session.add(
+                    ConfigStoreFieldHistoryRow(
+                        subject_id=str(subject_id),
+                        field_key=field.value,
+                        source_version=str(source_version),
+                        value_text=value_text,
+                        published_at=self._now(),
+                    )
                 )
-            )
-            self._session.commit()
+                return ConfigStoreFieldPublished(source_version=source_version)
         except (SQLAlchemyError, TypeError):
             logger.exception("config store publish failed")
-            self._session.rollback()
             return ConfigStoreWriteUnavailable()
-        return ConfigStoreFieldPublished(source_version=source_version)
