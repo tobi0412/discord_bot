@@ -73,14 +73,9 @@ class A6ConfirmationState(TypedDict, total=False):
     """Checkpointed A6 draft state."""
 
     draft_id: ConfigUpdateDraftId
-    result: TeacherIngestResult
+    draft: ConfigUpdateDraftCreated | None
     resume_fields: tuple[str, ...]
-    just_published: tuple[ConfigUpdatePublishedField, ...]
-    just_stale: tuple[ConfigStoreField, ...]
-    not_confirmable: tuple[ConfigStoreField, ...]
-    writer_unavailable: bool
-    rejection: TeacherIngestRejected | None
-    subject_mismatch: bool
+    outcome: TeacherIngestResult | None
     terminal_reason: A6TerminalReason | None
 
 
@@ -92,49 +87,52 @@ async def extract_config_update(
     request = runtime.context.request
     if not isinstance(request, TeacherIngestRequest):
         return {}
-    result = await runtime.context.curator.extract_config_update(
+    extracted = await runtime.context.curator.extract_config_update(
         request=request,
         draft_id=state["draft_id"],
         created_at=runtime.context.now,
     )
-    return {"result": result}
+    if isinstance(extracted, ConfigUpdateDraftCreated):
+        return {"draft": extracted}
+    return {"outcome": extracted}
 
 
 def _after_extraction(state: A6ConfirmationState) -> str:
-    return "pause" if isinstance(state.get("result"), ConfigUpdateDraftCreated) else END
+    return "pause" if state.get("draft") is not None else END
 
 
 async def pause_for_confirmation(state: A6ConfirmationState) -> dict[str, Any]:
     """Pause with the current review payload until a teacher resumes the thread."""
-    result = state.get("result")
-    if not isinstance(result, ConfigUpdateDraftCreated):
+    created = state.get("draft")
+    if created is None:
         return {}
+    outcome = state.get("outcome")
     resumed = interrupt(
         {
-            "draft_id": str(result.draft.draft_id),
-            "subject_id": str(result.draft.subject_id),
-            "created_at": result.draft.created_at.isoformat(),
-            "expires_at": result.draft.expires_at.isoformat(),
+            "draft_id": str(created.draft.draft_id),
+            "subject_id": str(created.draft.subject_id),
+            "created_at": created.draft.created_at.isoformat(),
+            "expires_at": created.draft.expires_at.isoformat(),
             "pending": [
                 field.field.value
-                for field in result.draft.fields
+                for field in created.draft.fields
                 if field.status is ConfigUpdateDraftFieldStatus.PENDING
             ],
             "published": [
                 field.field.value
-                for field in result.draft.fields
+                for field in created.draft.fields
                 if field.status is ConfigUpdateDraftFieldStatus.CONFIRMED
             ],
             "stale": [
                 field.field.value
-                for field in result.draft.fields
+                for field in created.draft.fields
                 if field.status is ConfigUpdateDraftFieldStatus.STALE
             ],
-            "writer_unavailable": state.get("writer_unavailable", False),
+            "writer_unavailable": isinstance(outcome, TeacherIngestUnavailable),
             "rejection_reason": (
-                rejection.reason.value if (rejection := state.get("rejection")) else None
+                outcome.reason.value if isinstance(outcome, TeacherIngestRejected) else None
             ),
-            "subject_mismatch": state.get("subject_mismatch", False),
+            "subject_mismatch": isinstance(outcome, ConfigUpdateDraftNotFound),
         }
     )
     confirm = resumed.get("confirm", ()) if isinstance(resumed, dict) else ()
@@ -146,32 +144,27 @@ async def guard_resume(
     runtime: Runtime[A6ConfirmationContext],
 ) -> dict[str, Any]:
     """Expire first, then re-assert subject, role, and surface on every resume."""
-    result = state.get("result")
+    created = state.get("draft")
     request = runtime.context.request
-    if not isinstance(result, ConfigUpdateDraftCreated) or not isinstance(
-        request, ConfigUpdateConfirmationRequest
-    ):
-        return {"terminal_reason": "expired"}
-    if runtime.context.now - result.draft.created_at > DRAFT_TTL:
-        return {"terminal_reason": "expired"}
-    if request.subject_id != result.draft.subject_id:
+    if created is None or not isinstance(request, ConfigUpdateConfirmationRequest):
+        return {"terminal_reason": "expired", "outcome": _draft_not_found()}
+    if runtime.context.now - created.draft.created_at > DRAFT_TTL:
+        return {"terminal_reason": "expired", "outcome": _draft_not_found()}
+    if request.subject_id != created.draft.subject_id:
         return {
-            "subject_mismatch": True,
-            "rejection": None,
+            "outcome": _draft_not_found(),
             "resume_fields": (),
             "terminal_reason": None,
         }
     rejection = authorize_teacher_ingest(role=request.role, surface=request.surface)
     if rejection is not None:
         return {
-            "subject_mismatch": False,
-            "rejection": rejection,
+            "outcome": rejection,
             "resume_fields": (),
             "terminal_reason": None,
         }
     return {
-        "subject_mismatch": False,
-        "rejection": None,
+        "outcome": None,
         "terminal_reason": None,
     }
 
@@ -179,7 +172,7 @@ async def guard_resume(
 def _after_resume_guard(state: A6ConfirmationState) -> str:
     if state.get("terminal_reason") == "expired":
         return END
-    if state.get("subject_mismatch") or state.get("rejection") is not None:
+    if state.get("outcome") is not None:
         return "pause"
     return "publish"
 
@@ -189,15 +182,15 @@ async def publish_confirmed_fields(
     runtime: Runtime[A6ConfirmationContext],
 ) -> dict[str, Any]:
     """Publish requested pending fields and freeze stale fields in draft state."""
-    result = state.get("result")
-    if not isinstance(result, ConfigUpdateDraftCreated):
-        return {"terminal_reason": "completed"}
+    created = state.get("draft")
+    if created is None:
+        return {"terminal_reason": "completed", "outcome": _draft_not_found()}
 
     try:
         requested = tuple(ConfigStoreField(name) for name in state.get("resume_fields", ()))
     except ValueError:
         requested = ()
-    by_field = {candidate.field: candidate for candidate in result.draft.fields}
+    by_field = {candidate.field: candidate for candidate in created.draft.fields}
     published: list[ConfigUpdatePublishedField] = []
     stale: list[ConfigStoreField] = []
     not_confirmable: list[ConfigStoreField] = []
@@ -209,7 +202,7 @@ async def publish_confirmed_fields(
             not_confirmable.append(field)
             continue
         current = await runtime.context.config_store.get_field(
-            subject_id=result.draft.subject_id,
+            subject_id=created.draft.subject_id,
             field=field,
         )
         if isinstance(current, ConfigStoreFieldAvailable):
@@ -221,7 +214,7 @@ async def publish_confirmed_fields(
             stale.append(field)
             continue
         write = await runtime.context.config_store_writer.publish_field(
-            subject_id=result.draft.subject_id,
+            subject_id=created.draft.subject_id,
             field=field,
             value=_checkpoint_field_value(candidate.proposed_value),
         )
@@ -233,15 +226,30 @@ async def publish_confirmed_fields(
             ConfigUpdatePublishedField(field=field, source_version=write.source_version)
         )
 
-    fields = tuple(by_field[candidate.field] for candidate in result.draft.fields)
-    updated_result = replace(result, draft=replace(result.draft, fields=fields))
+    fields = tuple(by_field[candidate.field] for candidate in created.draft.fields)
+    updated = replace(created, draft=replace(created.draft, fields=fields))
     pending = any(candidate.status is ConfigUpdateDraftFieldStatus.PENDING for candidate in fields)
+    published_tuple = tuple(published)
+    stale_tuple = tuple(stale)
+    not_confirmable_tuple = tuple(not_confirmable)
+    if writer_unavailable:
+        outcome: TeacherIngestResult = TeacherIngestUnavailable(
+            body=writer_unavailable_body(published=published_tuple)
+        )
+    else:
+        outcome = ConfigUpdateConfirmed(
+            published=published_tuple,
+            stale=stale_tuple,
+            not_confirmable=not_confirmable_tuple,
+            body=confirmed_body(
+                published=published_tuple,
+                stale=stale_tuple,
+                not_confirmable=not_confirmable_tuple,
+            ),
+        )
     return {
-        "result": updated_result,
-        "just_published": tuple(published),
-        "just_stale": tuple(stale),
-        "not_confirmable": tuple(not_confirmable),
-        "writer_unavailable": writer_unavailable,
+        "draft": updated,
+        "outcome": outcome,
         "terminal_reason": "completed" if not pending and not writer_unavailable else None,
     }
 
@@ -319,16 +327,16 @@ class A6ConfirmationRunner:
                 ),
             ),
         )
-        result = final["result"]
-        if isinstance(result, ConfigUpdateDraftCreated):
+        created = final.get("draft")
+        if created is not None:
             await self._index.put(
                 subject_id=request.subject_id,
                 draft_id=draft_id,
                 created_at=now,
             )
-            return result
+            return created
         await self._saver.adelete_thread(thread_id)
-        return result
+        return final.get("outcome") or _draft_not_found()
 
     async def resume(self, *, request: ConfigUpdateConfirmationRequest) -> TeacherIngestResult:
         """Resume one paused confirmation draft."""
@@ -356,26 +364,7 @@ class A6ConfirmationRunner:
                 subject_id=indexed.subject_id,
                 draft_id=request.draft_id,
             )
-        if final.get("terminal_reason") == "expired" or final.get("subject_mismatch"):
-            return _draft_not_found()
-        rejection = final.get("rejection")
-        if rejection is not None:
-            return rejection
-        published = final.get("just_published", ())
-        if final.get("writer_unavailable"):
-            return TeacherIngestUnavailable(body=writer_unavailable_body(published=published))
-        stale = final.get("just_stale", ())
-        not_confirmable = final.get("not_confirmable", ())
-        return ConfigUpdateConfirmed(
-            published=published,
-            stale=stale,
-            not_confirmable=not_confirmable,
-            body=confirmed_body(
-                published=published,
-                stale=stale,
-                not_confirmable=not_confirmable,
-            ),
-        )
+        return final.get("outcome") or _draft_not_found()
 
 
 def _checkpoint_field_value(value: object) -> ConfigStoreFieldValue:
