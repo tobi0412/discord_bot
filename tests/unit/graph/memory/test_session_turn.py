@@ -25,6 +25,7 @@ from discord_bot.domain.turn import (
     SpecialistReply,
     StmSnapshot,
     TurnContext,
+    ValidatedCode,
 )
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.memory.session_memory import SessionMemory, SessionPointer
@@ -60,7 +61,9 @@ class _TopicSpecialist:
         subject_id: SubjectId,
         message: str,
         assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+        validated_code: ValidatedCode | None = None,
     ) -> SpecialistReply:
+        del validated_code
         return SpecialistReply(
             body=f"[a2] {message}", handoff_required=False, proposed_memory_topic=self._topic
         )

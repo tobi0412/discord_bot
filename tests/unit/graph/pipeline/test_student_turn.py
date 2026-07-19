@@ -606,7 +606,9 @@ class HandoffFakeSpecialist:
         subject_id: SubjectId,
         message: str,
         assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+        validated_code: ValidatedCode | None = None,
     ) -> SpecialistReply:
+        del validated_code
         self.calls += 1
         return SpecialistReply(body="", handoff_required=True)
 
@@ -834,8 +836,9 @@ class RaisingSpecialist:
         subject_id: SubjectId,
         message: str,
         assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+        validated_code: ValidatedCode | None = None,
     ) -> SpecialistReply:
-        del subject_id, message, assistance_mode
+        del subject_id, message, assistance_mode, validated_code
         raise RuntimeError("tutor boom")
 
 
@@ -1054,7 +1057,9 @@ class TopicProposingSpecialist:
         subject_id: SubjectId,
         message: str,
         assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
+        validated_code: ValidatedCode | None = None,
     ) -> SpecialistReply:
+        del validated_code
         return SpecialistReply(
             body="respuesta",
             handoff_required=False,

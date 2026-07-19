@@ -21,7 +21,7 @@ from langgraph.errors import GraphBubbleUp
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
-from langgraph.types import Command, Send
+from langgraph.types import Command, Overwrite, Send
 
 from discord_bot.domain.crisis import (
     CRISIS_ESCALATION_LEVELS,
@@ -82,9 +82,6 @@ from discord_bot.graph.publishing.publish_fragment import (
     PublishFragmentSkipped,
     publish_fragment,
 )
-
-_EXECUTIONS_RESET = "__executions_reset__"
-
 
 # --- routing taxonomy (absorbed from the deleted agent_routing.py) ----------
 
@@ -152,24 +149,31 @@ async def _route_first_pass(
     return await route_via_a1(message=message, a1=a1)
 
 
-def _sub_tasks_from_routing(
-    routing: AgentRoutingResult,
-) -> tuple[tuple[SpecialistSubTask, ...], ActiveSpecialist | None]:
-    """Reported sub_tasks (empty for a direct route / boundary) + proposed specialist."""
+def _sub_tasks_from_routing(routing: AgentRoutingResult) -> tuple[SpecialistSubTask, ...]:
+    """Reported sub_tasks (empty for a direct route / boundary)."""
     if isinstance(routing, AgentRoutingDecomposition):
-        return (routing.sub_tasks, routing.proposed_active_specialist)
-    if isinstance(routing, AgentRoutingBoundary):
-        return ((), None)
-    return ((), routing.specialist)
+        return routing.sub_tasks
+    return ()
 
 
-def _worker_tasks_from_routing(routing: AgentRoutingResult) -> tuple[SpecialistSubTask, ...]:
+def _worker_tasks_from_routing(routing: AgentRoutingResult | None) -> tuple[SpecialistSubTask, ...]:
     """Tasks to actually execute — the direct task for a direct route (reported as none)."""
     if isinstance(routing, AgentRoutingDecomposition):
         return routing.sub_tasks
     if isinstance(routing, AgentRoutingDirect):
         return (routing.task,)
     return ()
+
+
+def _proposed_specialist_from_routing(
+    routing: AgentRoutingResult | None,
+) -> ActiveSpecialist | None:
+    """Proposed active specialist carried by the current routing result."""
+    if isinstance(routing, AgentRoutingDecomposition):
+        return routing.proposed_active_specialist
+    if isinstance(routing, AgentRoutingDirect):
+        return routing.specialist
+    return None
 
 
 def _resolve_active_specialist(
@@ -220,11 +224,9 @@ class Context:
 
 def _merge_executions(
     current: tuple[SpecialistExecution, ...],
-    update: tuple[SpecialistExecution, ...] | str,
+    update: tuple[SpecialistExecution, ...],
 ) -> tuple[SpecialistExecution, ...]:
-    """Append fan-out executions; a str sentinel resets the channel to empty."""
-    if isinstance(update, str):
-        return ()
+    """Append fan-out executions. Clears use ``Overwrite(value=())`` at write sites."""
     return (*current, *update)
 
 
@@ -251,8 +253,6 @@ class TurnState(TypedDict, total=False):
     crisis_level: CrisisLevel
     routing: AgentRoutingResult | None
     sub_tasks: tuple[SpecialistSubTask, ...]
-    worker_tasks: tuple[SpecialistSubTask, ...]
-    proposed_specialist: ActiveSpecialist | None
     assistance_mode: AssistanceMode | None
     executions: Annotated[tuple[SpecialistExecution, ...], _merge_executions]
     fragments: tuple[SpecialistReply, ...]
@@ -302,10 +302,8 @@ async def begin_turn(state: TurnState, runtime: Runtime[Context]) -> dict[str, A
         "crisis_level": CrisisLevel.NONE,
         "routing": None,
         "sub_tasks": (),
-        "worker_tasks": (),
-        "proposed_specialist": None,
         "assistance_mode": None,
-        "executions": _EXECUTIONS_RESET,
+        "executions": Overwrite(value=()),
         "fragments": (),
         "rerouted": False,
         "crisis_escalation_result": None,
@@ -369,12 +367,9 @@ async def a1_router(state: TurnState, runtime: Runtime[Context]) -> dict[str, An
             else ObservabilityOutcome.OK
         )
     )
-    sub_tasks, proposed = _sub_tasks_from_routing(routing)
     updates: dict[str, Any] = {
         "routing": routing,
-        "sub_tasks": sub_tasks,
-        "worker_tasks": _worker_tasks_from_routing(routing),
-        "proposed_specialist": proposed,
+        "sub_tasks": _sub_tasks_from_routing(routing),
     }
     if isinstance(routing, AgentRoutingBoundary):
         updates["fragments"] = (routing.reply,)
@@ -411,7 +406,7 @@ async def assistance(state: TurnState, runtime: Runtime[Context]) -> dict[str, A
 
 def fan_out(state: TurnState) -> list[Send] | str:
     """Send one worker per task-to-execute (dominance order); skip to join when none."""
-    worker_tasks = state.get("worker_tasks", ())
+    worker_tasks = _worker_tasks_from_routing(state.get("routing"))
     if not worker_tasks:
         return "worker_join"
     assistance_mode = state.get("assistance_mode") or AssistanceMode.NORMAL
@@ -439,19 +434,12 @@ def _make_worker(target: ActiveSpecialist) -> Any:
                     ),
                 )
             }
-        if target is ActiveSpecialist.TUTOR and ctx.validated_code is not None:
-            reply = await specialist.handle(
-                subject_id=ctx.subject_id,
-                message=task.message,
-                assistance_mode=assistance_mode,
-                validated_code=ctx.validated_code,
-            )
-        else:
-            reply = await specialist.handle(
-                subject_id=ctx.subject_id,
-                message=task.message,
-                assistance_mode=assistance_mode,
-            )
+        reply = await specialist.handle(
+            subject_id=ctx.subject_id,
+            message=task.message,
+            assistance_mode=assistance_mode,
+            validated_code=ctx.validated_code if target is ActiveSpecialist.TUTOR else None,
+        )
         attach_run_metadata(
             assistance_mode=assistance_mode,
             outcome=(
@@ -483,8 +471,7 @@ async def worker_join(state: TurnState, runtime: Runtime[Context]) -> dict[str, 
     ):
         return {
             "fragments": (specialist_unavailable_reply(),),
-            "executions": _EXECUTIONS_RESET,
-            "proposed_specialist": None,
+            "executions": Overwrite(value=()),
         }
     return {"fragments": tuple(item.reply for item in executions)}
 
@@ -511,11 +498,9 @@ async def reroute(state: TurnState, runtime: Runtime[Context]) -> Command[str]:
     return Command(
         update={
             "rerouted": True,
-            "executions": _EXECUTIONS_RESET,
+            "executions": Overwrite(value=()),
             "fragments": (),
             "sub_tasks": (),
-            "worker_tasks": (),
-            "proposed_specialist": None,
         },
         goto="a1_router",
     )
@@ -601,7 +586,7 @@ async def update_session_state(state: TurnState, runtime: Runtime[Context]) -> d
     executions = state.get("executions", ())
     current = None if state.get("rerouted", False) else (stm.active_specialist if stm else None)
     updated_specialist = _resolve_active_specialist(
-        proposed_specialist=state.get("proposed_specialist"),
+        proposed_specialist=_proposed_specialist_from_routing(state.get("routing")),
         current=current,
         executions=executions,
     )
