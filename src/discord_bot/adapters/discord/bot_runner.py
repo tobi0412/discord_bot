@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Coroutine
-from typing import Any, cast
+from dataclasses import dataclass
+from typing import Any, Self, cast
 
 import discord
 from discord import app_commands
@@ -31,6 +32,22 @@ LOGGER = logging.getLogger(__name__)
 GuildIdsProvider = Callable[[], Awaitable[tuple[str, ...]]]
 BackgroundRunner = Callable[[], Coroutine[Any, Any, None]]
 GuildJoinHandler = Callable[[str], Awaitable[None]]
+StudentClientWire = Callable[["StudentMentionDiscordClient"], "StudentClientDeps"]
+
+
+@dataclass(frozen=True, slots=True)
+class StudentClientDeps:
+    """Collaborators that make ``StudentMentionDiscordClient`` fully formed."""
+
+    gateway: PublicMentionGateway
+    teacher_command_gateway: TeacherCommandGateway
+    follow_up_command_gateway: FollowUpCommandGateway
+    feedback_command_gateway: FeedbackCommandGateway
+    memory_command_gateway: MemoryCommandGateway
+    subject_switch_command_gateway: SubjectSwitchCommandGateway
+    slash_guild_ids_provider: GuildIdsProvider
+    scheduler_runner: BackgroundRunner
+    guild_join_handler: GuildJoinHandler
 
 
 class StudentMentionDiscordClient(discord.Client):
@@ -49,8 +66,20 @@ class StudentMentionDiscordClient(discord.Client):
         slash_guild_ids_provider: GuildIdsProvider | None = None,
         scheduler_runner: BackgroundRunner | None = None,
         guild_join_handler: GuildJoinHandler | None = None,
+        wire: StudentClientWire | None = None,
     ) -> None:
         super().__init__(intents=intents)
+        if wire is not None:
+            deps = wire(self)
+            gateway = deps.gateway
+            teacher_command_gateway = deps.teacher_command_gateway
+            follow_up_command_gateway = deps.follow_up_command_gateway
+            feedback_command_gateway = deps.feedback_command_gateway
+            memory_command_gateway = deps.memory_command_gateway
+            subject_switch_command_gateway = deps.subject_switch_command_gateway
+            slash_guild_ids_provider = deps.slash_guild_ids_provider
+            scheduler_runner = deps.scheduler_runner
+            guild_join_handler = deps.guild_join_handler
         self.gateway = gateway
         self.teacher_command_gateway = teacher_command_gateway
         self.follow_up_command_gateway = follow_up_command_gateway
@@ -67,6 +96,16 @@ class StudentMentionDiscordClient(discord.Client):
         # interactions here (e.g. from `on_interaction`). Until then edit-target
         # dispatch fails closed with `interaction_not_found`.
         self._interaction_cache: dict[int, discord.Interaction] = {}
+
+    @classmethod
+    def wired(
+        cls,
+        *,
+        intents: discord.Intents,
+        wire: StudentClientWire,
+    ) -> Self:
+        """Construct a fully formed client; ``wire`` runs inside ``__init__``."""
+        return cls(intents=intents, wire=wire)
 
     def get_interaction(self, interaction_id: int) -> discord.Interaction | None:
         """Return a cached interaction for outbound edit delivery."""

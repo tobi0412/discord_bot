@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import sys
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -27,6 +28,7 @@ from discord_bot.adapters.discord import (
     FollowUpCommandGateway,
     MemoryCommandGateway,
     RetryingOutboundDispatcher,
+    StudentClientDeps,
     StudentMentionDiscordClient,
     StudentMessageGateway,
     SubjectSwitchCommandGateway,
@@ -68,24 +70,20 @@ from discord_bot.domain.config_update import (
     TeacherIngestResult,
 )
 from discord_bot.domain.models import (
-    AssistanceMode,
-    GuildId,
     SubjectId,
     UserId,
 )
 from discord_bot.domain.ports.config_store import ConfigStore
+from discord_bot.domain.ports.crisis_case_store import CrisisCaseStore
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.embedding_client import TextEmbeddingClient
+from discord_bot.domain.ports.feedback_store import FeedbackStore
+from discord_bot.domain.ports.follow_up_store import FollowUpStore
 from discord_bot.domain.ports.llm_client import LLMClient
-from discord_bot.domain.ports.outbound_dispatcher import (
-    OutboundDispatcher,
-    OutboundDispatchRequest,
-    PublishTarget,
-)
+from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher
 from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
-from discord_bot.domain.subject import GuildProvisioningBlocked
 from discord_bot.domain.turn import ActiveSpecialist
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.agents.a2_tutor import A2TutorAgent
@@ -295,56 +293,25 @@ def build_live_discord_client(
     safety_classifier = HybridSafetyClassifier(llm_client)
     a1 = A1Coordinator(chat_model)
     output_policy = build_output_policy(config_store=config_store)
-
     turn_graph = build_turn_graph(saver)
     session_memory = SessionMemory(store=store, saver=saver)
     dm_binding = StoreDmSubjectBinding(store=store)
     memory_admin = CheckpointerStudentMemoryAdmin(
         session_memory=session_memory, dm_binding=dm_binding
     )
-
-    client = StudentMentionDiscordClient(
-        intents=public_mention_intents(),
-    )
-    outbound_dispatcher = build_outbound_dispatcher(
-        discord_client=client,
-        subject_registry=subject_registry,
-    )
-    membership_reader = DiscordMembershipReaderAdapter(client)
-    dm_candidate_resolver = RegistryBackedDmSubjectCandidateResolver(
-        subject_registry=subject_registry,
-        membership_reader=membership_reader,
-    )
-    dm_disambiguation_store = SqlAlchemyDmDisambiguationStore(session)
-    crisis_thread_gateway = DiscordCrisisThreadGateway(
-        client=client,
-        subject_registry=subject_registry,
-    )
     crisis_case_store = SqlAlchemyCrisisCaseStore(session)
-    crisis_escalation: CrisisEscalation = CrisisEscalationProtocol(
-        case_store=crisis_case_store,
-        thread_gateway=crisis_thread_gateway,
-        dm_history_reader=crisis_thread_gateway,
-    )
     feedback_store = SqlAlchemyFeedbackStore(session)
-    specialists: SpecialistRegistry = {
-        ActiveSpecialist.TUTOR: A2TutorAgent(
-            chat_model=chat_model,
-            kb_store=SqlAlchemyKbStore(session),
-            vector_store=PgVectorVectorStore(session) if embedding_client is not None else None,
-            embedding_client=embedding_client,
-        ),
-        ActiveSpecialist.ADMIN: A3AdminAgent(
-            config_store=config_store,
-            chat_model=chat_model,
-            human_referral=resolved.a3_human_referral,
-        ),
-        ActiveSpecialist.FEEDBACK: A5FeedbackAgent(
-            feedback_store=feedback_store,
-            chat_model=chat_model,
-            safety_classifier=safety_classifier,
-        ),
-    }
+    follow_up_store = SqlAlchemyFollowUpStore(session)
+    dm_disambiguation_store = SqlAlchemyDmDisambiguationStore(session)
+    specialists = _build_specialists(
+        chat_model=chat_model,
+        session=session,
+        embedding_client=embedding_client,
+        config_store=config_store,
+        feedback_store=feedback_store,
+        safety_classifier=safety_classifier,
+        human_referral=resolved.a3_human_referral,
+    )
     feedback_digest_service = FeedbackDigestService(feedback_store=feedback_store)
     a6_curator = build_a6_curator(
         session=session,
@@ -358,16 +325,217 @@ def build_live_discord_client(
         config_store=config_store,
         config_store_writer=SqlAlchemyConfigStoreWriter(session),
     )
-    teacher_command_gateway = TeacherCommandGateway(
-        subject_registry=subject_registry,
-        ingest_handler=_TeacherIngestHandler(
-            a6=a6_curator,
+
+    def wire(client: StudentMentionDiscordClient) -> StudentClientDeps:
+        outbound_dispatcher = build_outbound_dispatcher(
+            discord_client=client,
+            subject_registry=subject_registry,
+        )
+        dm_candidate_resolver = RegistryBackedDmSubjectCandidateResolver(
+            subject_registry=subject_registry,
+            membership_reader=DiscordMembershipReaderAdapter(client),
+        )
+        crisis_escalation = _build_crisis_stack(
+            client=client,
+            subject_registry=subject_registry,
+            crisis_case_store=crisis_case_store,
+        )
+        command_gateways = _build_command_gateways(
+            subject_registry=subject_registry,
+            outbound_dispatcher=outbound_dispatcher,
+            a6_curator=a6_curator,
             a6_confirmation=a6_confirmation,
-        ),
-        outbound_dispatcher=outbound_dispatcher,
-        feedback_digest_builder=feedback_digest_service,
+            feedback_digest_service=feedback_digest_service,
+            follow_up_store=follow_up_store,
+            safety_classifier=safety_classifier,
+            crisis_escalation=crisis_escalation,
+            specialists=specialists,
+            memory_admin=memory_admin,
+            dm_candidate_resolver=dm_candidate_resolver,
+            dm_binding=dm_binding,
+        )
+        scheduler = _build_scheduler(
+            session=session,
+            store=store,
+            saver=saver,
+            subject_registry=subject_registry,
+            session_memory=session_memory,
+            follow_up_store=follow_up_store,
+            crisis_case_store=crisis_case_store,
+            outbound_dispatcher=outbound_dispatcher,
+            chat_model=chat_model,
+            feedback_digest_service=feedback_digest_service,
+        )
+        provisioning = SubjectProvisioningService(
+            subject_registry=subject_registry,
+            subject_registration_writer=subject_registry,
+            guild_provisioning_gateway=DiscordGuildProvisioningGateway(client),
+            outbound_dispatcher=outbound_dispatcher,
+        )
+        return StudentClientDeps(
+            gateway=StudentMessageGateway(
+                subject_router=InMemorySubjectRouter(
+                    subject_registry,
+                    dm_candidate_resolver=dm_candidate_resolver,
+                ),
+                subject_registry=subject_registry,
+                turn_handler=SessionTurnRunner(
+                    graph=turn_graph,
+                    session_memory=session_memory,
+                    safety_classifier=safety_classifier,
+                    a1=a1,
+                    output_policy=output_policy,
+                    outbound_dispatcher=outbound_dispatcher,
+                    specialists=specialists,
+                    crisis_escalation=crisis_escalation,
+                    assistance_mode_resolver=ConfigStoreOutputPolicy(config_store),
+                ),
+                dm_disambiguation_store=dm_disambiguation_store,
+                dm_binding=dm_binding,
+                outbound_dispatcher=outbound_dispatcher,
+                subject_choice_interpreter=a1,
+                crisis_command_handler=crisis_escalation,
+                teacher_material_command_handler=command_gateways.teacher,
+                dm_transfer_handler=_DmTransferHandler(
+                    safety_classifier=safety_classifier,
+                    output_policy=output_policy,
+                    outbound_dispatcher=outbound_dispatcher,
+                ),
+                input_extractor=CurrentMessageInputExtractor(),
+            ),
+            teacher_command_gateway=command_gateways.teacher,
+            follow_up_command_gateway=command_gateways.follow_up,
+            feedback_command_gateway=command_gateways.feedback,
+            memory_command_gateway=command_gateways.memory,
+            subject_switch_command_gateway=command_gateways.subject_switch,
+            slash_guild_ids_provider=_RegisteredGuildIdsProvider(subject_registry),
+            scheduler_runner=scheduler.run_forever,
+            guild_join_handler=provisioning.on_guild_joined,
+        )
+
+    return StudentMentionDiscordClient.wired(
+        intents=public_mention_intents(),
+        wire=wire,
     )
-    follow_up_store = SqlAlchemyFollowUpStore(session)
+
+
+@dataclass(frozen=True, slots=True)
+class _CommandGateways:
+    teacher: TeacherCommandGateway
+    follow_up: FollowUpCommandGateway
+    feedback: FeedbackCommandGateway
+    memory: MemoryCommandGateway
+    subject_switch: SubjectSwitchCommandGateway
+
+
+def _build_specialists(
+    *,
+    chat_model: BaseChatModel,
+    session: Session,
+    embedding_client: TextEmbeddingClient | None,
+    config_store: ConfigStore,
+    feedback_store: FeedbackStore,
+    safety_classifier: SafetyClassifier,
+    human_referral: str,
+) -> SpecialistRegistry:
+    return {
+        ActiveSpecialist.TUTOR: A2TutorAgent(
+            chat_model=chat_model,
+            kb_store=SqlAlchemyKbStore(session),
+            vector_store=PgVectorVectorStore(session) if embedding_client is not None else None,
+            embedding_client=embedding_client,
+        ),
+        ActiveSpecialist.ADMIN: A3AdminAgent(
+            config_store=config_store,
+            chat_model=chat_model,
+            human_referral=human_referral,
+        ),
+        ActiveSpecialist.FEEDBACK: A5FeedbackAgent(
+            feedback_store=feedback_store,
+            chat_model=chat_model,
+            safety_classifier=safety_classifier,
+        ),
+    }
+
+
+def _build_crisis_stack(
+    *,
+    client: DiscordClient,
+    subject_registry: SubjectRegistry,
+    crisis_case_store: CrisisCaseStore,
+) -> CrisisEscalation:
+    crisis_thread_gateway = DiscordCrisisThreadGateway(
+        client=client,
+        subject_registry=subject_registry,
+    )
+    return CrisisEscalationProtocol(
+        case_store=crisis_case_store,
+        thread_gateway=crisis_thread_gateway,
+        dm_history_reader=crisis_thread_gateway,
+    )
+
+
+def _build_command_gateways(
+    *,
+    subject_registry: SubjectRegistry,
+    outbound_dispatcher: OutboundDispatcher,
+    a6_curator: A6KnowledgeCurator,
+    a6_confirmation: A6ConfirmationRunner,
+    feedback_digest_service: FeedbackDigestService,
+    follow_up_store: FollowUpStore,
+    safety_classifier: SafetyClassifier,
+    crisis_escalation: CrisisEscalation,
+    specialists: SpecialistRegistry,
+    memory_admin: CheckpointerStudentMemoryAdmin,
+    dm_candidate_resolver: RegistryBackedDmSubjectCandidateResolver,
+    dm_binding: StoreDmSubjectBinding,
+) -> _CommandGateways:
+    return _CommandGateways(
+        teacher=TeacherCommandGateway(
+            subject_registry=subject_registry,
+            ingest_handler=_TeacherIngestHandler(
+                a6=a6_curator,
+                a6_confirmation=a6_confirmation,
+            ),
+            outbound_dispatcher=outbound_dispatcher,
+            feedback_digest_builder=feedback_digest_service,
+        ),
+        follow_up=FollowUpCommandGateway(
+            subject_registry=subject_registry,
+            follow_up_store=follow_up_store,
+        ),
+        feedback=FeedbackCommandGateway(
+            subject_registry=subject_registry,
+            safety_classifier=safety_classifier,
+            crisis_escalation=crisis_escalation,
+            feedback_intake=specialists[ActiveSpecialist.FEEDBACK],
+        ),
+        memory=MemoryCommandGateway(
+            subject_registry=subject_registry,
+            admin=memory_admin,
+            follow_up_store=follow_up_store,
+        ),
+        subject_switch=SubjectSwitchCommandGateway(
+            subject_registry=subject_registry,
+            dm_candidate_resolver=dm_candidate_resolver,
+            dm_binding=dm_binding,
+        ),
+    )
+
+
+def _build_scheduler(
+    *,
+    session: Session,
+    store: BaseStore,
+    saver: BaseCheckpointSaver[Any],
+    subject_registry: SubjectRegistry,
+    session_memory: SessionMemory,
+    follow_up_store: FollowUpStore,
+    crisis_case_store: CrisisCaseStore,
+    outbound_dispatcher: OutboundDispatcher,
+    chat_model: BaseChatModel,
+    feedback_digest_service: FeedbackDigestService,
+) -> PeriodicAgentScheduler:
     follow_up_agent = A4FollowUpAgent(
         store=store,
         follow_up_store=follow_up_store,
@@ -375,7 +543,7 @@ def build_live_discord_client(
         outbound_dispatcher=outbound_dispatcher,
         chat_model=chat_model,
     )
-    scheduler = PeriodicAgentScheduler(
+    return PeriodicAgentScheduler(
         subject_registry=subject_registry,
         digest_delivery_log=SqlAlchemyDigestDeliveryLog(session),
         retention_sweep_runner=RetentionSweep(
@@ -387,69 +555,6 @@ def build_live_discord_client(
         digest_builder=feedback_digest_service,
         outbound_dispatcher=outbound_dispatcher,
     )
-
-    client.gateway = StudentMessageGateway(
-        subject_router=InMemorySubjectRouter(
-            subject_registry,
-            dm_candidate_resolver=dm_candidate_resolver,
-        ),
-        subject_registry=subject_registry,
-        turn_handler=SessionTurnRunner(
-            graph=turn_graph,
-            session_memory=session_memory,
-            safety_classifier=safety_classifier,
-            a1=a1,
-            output_policy=output_policy,
-            outbound_dispatcher=outbound_dispatcher,
-            specialists=specialists,
-            crisis_escalation=crisis_escalation,
-            assistance_mode_resolver=ConfigStoreOutputPolicy(config_store),
-        ),
-        dm_disambiguation_store=dm_disambiguation_store,
-        dm_binding=dm_binding,
-        outbound_dispatcher=outbound_dispatcher,
-        subject_choice_interpreter=a1,
-        crisis_command_handler=crisis_escalation,
-        teacher_material_command_handler=teacher_command_gateway,
-        dm_transfer_handler=_DmTransferHandler(
-            safety_classifier=safety_classifier,
-            output_policy=output_policy,
-            outbound_dispatcher=outbound_dispatcher,
-        ),
-        input_extractor=CurrentMessageInputExtractor(),
-    )
-    client.teacher_command_gateway = teacher_command_gateway
-    client.follow_up_command_gateway = FollowUpCommandGateway(
-        subject_registry=subject_registry,
-        follow_up_store=follow_up_store,
-    )
-    client.feedback_command_gateway = FeedbackCommandGateway(
-        subject_registry=subject_registry,
-        safety_classifier=safety_classifier,
-        crisis_escalation=crisis_escalation,
-        feedback_intake=specialists[ActiveSpecialist.FEEDBACK],
-    )
-    client.memory_command_gateway = MemoryCommandGateway(
-        subject_registry=subject_registry,
-        admin=memory_admin,
-        follow_up_store=follow_up_store,
-    )
-    client.subject_switch_command_gateway = SubjectSwitchCommandGateway(
-        subject_registry=subject_registry,
-        dm_candidate_resolver=dm_candidate_resolver,
-        dm_binding=dm_binding,
-    )
-    client.slash_guild_ids_provider = _RegisteredGuildIdsProvider(subject_registry)
-    client.guild_join_handler = _GuildJoinHandler(
-        provisioning_service=SubjectProvisioningService(
-            subject_registry=subject_registry,
-            subject_registration_writer=subject_registry,
-            guild_provisioning_gateway=DiscordGuildProvisioningGateway(client),
-        ),
-        outbound_dispatcher=outbound_dispatcher,
-    )
-    client.scheduler_runner = scheduler.run_forever
-    return client
 
 
 class _DmTransferHandler:
@@ -516,35 +621,6 @@ class _RegisteredGuildIdsProvider:
     async def __call__(self) -> tuple[str, ...]:
         registrations = await self._subject_registry.list_subject_registrations()
         return tuple(str(registration.guild_id) for registration in registrations)
-
-
-class _GuildJoinHandler:
-    """Adapter-local callable for dynamic subject onboarding on guild join."""
-
-    def __init__(
-        self,
-        *,
-        provisioning_service: SubjectProvisioningService,
-        outbound_dispatcher: OutboundDispatcher,
-    ) -> None:
-        self._provisioning_service = provisioning_service
-        self._outbound_dispatcher = outbound_dispatcher
-
-    async def __call__(self, guild_id: str) -> None:
-        result = await self._provisioning_service.provision_guild(guild_id=GuildId(guild_id))
-        if not isinstance(result, GuildProvisioningBlocked):
-            return
-        if result.setup_channel_id is None:
-            return
-        await self._outbound_dispatcher.dispatch(
-            OutboundDispatchRequest(
-                body=result.body,
-                assistance_mode=AssistanceMode.NORMAL,
-                publish_target=PublishTarget.channel(str(result.setup_channel_id)),
-                subject_id=None,
-                user_id=UserId("guild-setup"),
-            )
-        )
 
 
 def rebuild_kb_index_main() -> None:

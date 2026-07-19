@@ -8,17 +8,13 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from discord_bot.domain.models import GuildId
-from discord_bot.domain.subject import GuildProvisioningBlocked
 from discord_bot.main import (
-    _GuildJoinHandler,
     build_live_discord_client,
     build_llm_client,
     build_outbound_dispatcher,
     load_settings,
 )
 from discord_bot.settings import AppSettings
-from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 from tests.fakes.subject_registry import make_subject_registry
 
 
@@ -73,29 +69,6 @@ def test_build_live_discord_client_wires_public_mention_gateway() -> None:
     assert client.intents.members is True
 
 
-async def test_guild_join_handler_dispatches_setup_note_when_provisioning_is_blocked() -> None:
-    dispatcher = FakeOutboundDispatcher()
-    handler = _GuildJoinHandler(
-        provisioning_service=FakeSubjectProvisioningService(
-            GuildProvisioningBlocked(
-                guild_id=GuildId("123"),
-                reason="missing_permissions",
-                setup_channel_id="10",
-                body="faltan permisos",
-            )
-        ),
-        outbound_dispatcher=dispatcher,
-    )
-
-    await handler("123")
-
-    assert len(dispatcher.publishes) == 1
-    publish = dispatcher.publishes[0]
-    assert publish.body == "faltan permisos"
-    assert publish.publish_target.channel_id == "10"
-    assert publish.subject_id is None
-
-
 def _settings() -> AppSettings:
     return AppSettings(
         discord_token="discord-token",
@@ -124,12 +97,3 @@ class _FakeDiscordClient:
 
     def get_interaction(self, interaction_id: int) -> object | None:
         return None
-
-
-class FakeSubjectProvisioningService:
-    def __init__(self, result: object) -> None:
-        self._result = result
-
-    async def provision_guild(self, *, guild_id: GuildId) -> object:
-        del guild_id
-        return self._result

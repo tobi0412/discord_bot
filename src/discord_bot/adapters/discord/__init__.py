@@ -1,6 +1,7 @@
 """Discord adapters: events, slash commands, gateway wiring, and outbound writes."""
 
 from discord_bot.adapters.discord.bot_runner import (
+    StudentClientDeps,
     StudentMentionDiscordClient,
     public_mention_intents,
 )
@@ -37,6 +38,7 @@ __all__ = [
     "SubjectSwitchCommandGateway",
     "TeacherCommandGateway",
     "PublicMentionGateway",
+    "StudentClientDeps",
     "StudentMessageGateway",
     "StudentMentionDiscordClient",
     "public_mention_intents",

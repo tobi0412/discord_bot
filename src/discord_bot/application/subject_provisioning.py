@@ -8,11 +8,18 @@ from dataclasses import dataclass
 from datetime import time
 
 from discord_bot.domain.models import (
+    AssistanceMode,
     GuildId,
     SubjectDisplayName,
     SubjectId,
+    UserId,
 )
 from discord_bot.domain.ports.guild_provisioning import GuildProvisioningGateway
+from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundDispatcher,
+    OutboundDispatchRequest,
+    PublishTarget,
+)
 from discord_bot.domain.ports.subject_registry import SubjectRegistrationWriter, SubjectRegistry
 from discord_bot.domain.subject import (
     GuildProvisioningBlocked,
@@ -37,6 +44,7 @@ class SubjectProvisioningService:
     subject_registry: SubjectRegistry
     subject_registration_writer: SubjectRegistrationWriter
     guild_provisioning_gateway: GuildProvisioningGateway
+    outbound_dispatcher: OutboundDispatcher
 
     async def provision_guild(self, *, guild_id: GuildId) -> SubjectProvisioningResult:
         """Provision one guild idempotently and persist a subject registration."""
@@ -53,6 +61,23 @@ class SubjectProvisioningService:
         registration = await self._registration_from_infrastructure(provisioned)
         await self.subject_registration_writer.upsert_registration(registration)
         return SubjectProvisioningCreated(registration=registration)
+
+    async def on_guild_joined(self, guild_id: str) -> None:
+        """Provision on guild join; publish a setup note when provisioning is blocked."""
+        result = await self.provision_guild(guild_id=GuildId(guild_id))
+        if not isinstance(result, GuildProvisioningBlocked):
+            return
+        if result.setup_channel_id is None:
+            return
+        await self.outbound_dispatcher.dispatch(
+            OutboundDispatchRequest(
+                body=result.body,
+                assistance_mode=AssistanceMode.NORMAL,
+                publish_target=PublishTarget.channel(str(result.setup_channel_id)),
+                subject_id=None,
+                user_id=UserId("guild-setup"),
+            )
+        )
 
     async def _registration_from_infrastructure(
         self,

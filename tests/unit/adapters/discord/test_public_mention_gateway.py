@@ -896,6 +896,7 @@ async def test_public_mention_routes_after_dynamic_subject_provisioning() -> Non
                 assistant_role_id=DiscordRoleId("assistant-role"),
             )
         ),
+        outbound_dispatcher=FakeOutboundDispatcher(),
     )
     await service.provision_guild(guild_id=GuildId("guild-1"))
     handler = RecordingTurnHandler()
