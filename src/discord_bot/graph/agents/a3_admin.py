@@ -369,18 +369,12 @@ def _available_reply(*, field: ConfigStoreField, value: str, source_version: str
 
 def _format_config_value(*, field: ConfigStoreField, value: ConfigStoreFieldValue) -> str:
     if field is ConfigStoreField.ACTIVE_EVALUABLES:
-        evaluables = _active_evaluables(value)
+        evaluables = cast(tuple[ActiveEvaluable, ...], value)
         if not evaluables:
             return "No hay evaluables activos publicados."
         labels = ", ".join(evaluable.label for evaluable in evaluables)
         return f"Evaluables activos: {labels}."
     return str(value)
-
-
-def _active_evaluables(value: ConfigStoreFieldValue) -> tuple[ActiveEvaluable, ...]:
-    if isinstance(value, tuple) and all(isinstance(item, ActiveEvaluable) for item in value):
-        return value
-    return ()
 
 
 def _unavailable_reply(*, human_referral: str) -> str:

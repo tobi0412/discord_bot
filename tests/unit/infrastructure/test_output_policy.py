@@ -94,6 +94,7 @@ async def test_resolver_bumps_solution_requests_to_refuse() -> None:
 
 
 async def test_resolver_fails_closed_to_strictest_mode() -> None:
+    """Missing active_evaluables is an explicit REFUSE_SOLUTION — not a type-narrowing fallback."""
     policy = _policy(seed_config=False)
 
     mode = await policy.resolve_assistance_mode(
@@ -212,6 +213,7 @@ async def test_dm_origin_blocked_on_public_surface() -> None:
 
 
 async def test_config_unavailable_fails_closed() -> None:
+    """Missing active_evaluables is an explicit Unavailable — not a type-narrowing fallback."""
     policy = _policy(seed_config=False)
 
     result = await policy.evaluate(_request())

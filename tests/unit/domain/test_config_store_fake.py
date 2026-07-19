@@ -86,6 +86,30 @@ async def test_fake_config_store_treats_empty_active_evaluables_as_available(
     assert result == ConfigStoreFieldAvailable(value=(), source_version=VERSION)
 
 
+async def test_fake_config_store_get_active_evaluables_returns_typed_tuple(
+    config_store: FakeConfigStore,
+) -> None:
+    evaluables = (ActiveEvaluable(label="TP1", assistance_mode_floor=AssistanceMode.GUIDED_ONLY),)
+    config_store.seed_field(
+        subject_id=ALGEBRA,
+        field=ConfigStoreField.ACTIVE_EVALUABLES,
+        value=evaluables,
+        source_version=VERSION,
+    )
+
+    result = await config_store.get_active_evaluables(subject_id=ALGEBRA)
+
+    assert result == evaluables
+
+
+async def test_fake_config_store_get_active_evaluables_unavailable_when_missing(
+    config_store: FakeConfigStore,
+) -> None:
+    result = await config_store.get_active_evaluables(subject_id=ALGEBRA)
+
+    assert result == ConfigStoreFieldUnavailable()
+
+
 async def test_fake_config_store_partitions_by_subject_id(config_store: FakeConfigStore) -> None:
     config_store.seed_field(
         subject_id=ALGEBRA,

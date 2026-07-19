@@ -19,6 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from discord_bot.domain.config_update import ConfigStoreField
 from discord_bot.domain.models import (
     AssistanceMode,
+    DiscordChannelId,
     DiscordSurface,
     OriginVisibility,
     ParticipantRole,
@@ -149,7 +150,7 @@ async def test_session_turn_wrapper_with_async_postgres_persistence() -> None:
                 role=ParticipantRole.STUDENT,
                 channel=ChannelMetadata(
                     discord_surface=DiscordSurface.STUDENT_PUBLIC,
-                    channel_id="integration-channel",
+                    channel_id=DiscordChannelId("integration-channel"),
                     guild_id=None,
                 ),
                 validated_code=None,

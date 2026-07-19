@@ -8,6 +8,7 @@ from enum import StrEnum
 
 from discord_bot.domain.models import (
     AssistanceMode,
+    DiscordChannelId,
     DiscordSurface,
     GuildId,
     OriginVisibility,
@@ -63,7 +64,7 @@ class ChannelMetadata:
     """Discord channel context for the current turn."""
 
     discord_surface: DiscordSurface | None
-    channel_id: str | None
+    channel_id: DiscordChannelId | None
     guild_id: GuildId | None
 
 

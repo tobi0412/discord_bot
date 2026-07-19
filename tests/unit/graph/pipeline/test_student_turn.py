@@ -26,6 +26,7 @@ from discord_bot.domain.crisis import (
 from discord_bot.domain.models import (
     AssistanceMode,
     CrisisLevel,
+    DiscordChannelId,
     DiscordSurface,
     OriginVisibility,
     ParticipantRole,
@@ -151,7 +152,7 @@ def _turn_context(
         role=ParticipantRole.STUDENT,
         channel=ChannelMetadata(
             discord_surface=DiscordSurface.STUDENT_PUBLIC,
-            channel_id="1",
+            channel_id=DiscordChannelId("1"),
             guild_id=None,
         ),
         validated_code=validated_code,

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from discord_bot.domain.config_update import (
+    ActiveEvaluable,
     ConfigStoreField,
     ConfigStoreFieldAvailable,
     ConfigStoreFieldResult,
@@ -48,3 +51,16 @@ class FakeConfigStore:
             return ConfigStoreFieldUnavailable()
         value, source_version = self._fields[key]
         return ConfigStoreFieldAvailable(value=value, source_version=source_version)
+
+    async def get_active_evaluables(
+        self,
+        *,
+        subject_id: SubjectId,
+    ) -> tuple[ActiveEvaluable, ...] | ConfigStoreFieldUnavailable:
+        result = await self.get_field(
+            subject_id=subject_id,
+            field=ConfigStoreField.ACTIVE_EVALUABLES,
+        )
+        if isinstance(result, ConfigStoreFieldUnavailable):
+            return result
+        return cast(tuple[ActiveEvaluable, ...], result.value)

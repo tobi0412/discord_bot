@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from discord_bot.domain.models import (
     AssistanceMode,
     CrisisLevel,
+    DiscordChannelId,
     DiscordSurface,
     GuildId,
     OriginVisibility,
@@ -91,7 +92,7 @@ def test_turn_context_is_constructable_with_optional_fields() -> None:
         role=ParticipantRole.STUDENT,
         channel=ChannelMetadata(
             discord_surface=DiscordSurface.STUDENT_PUBLIC,
-            channel_id="chan-1",
+            channel_id=DiscordChannelId("chan-1"),
             guild_id=GuildId("guild-1"),
         ),
         validated_code=ValidatedCode(text="print('hi')"),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import cast
 
 from discord_bot.domain.config_update import (
     ActiveEvaluable,
@@ -12,10 +13,7 @@ from discord_bot.domain.config_update import (
 from discord_bot.domain.models import AssistanceMode
 
 
-def _active_evaluables_to_row_text(value: ConfigStoreFieldValue) -> str:
-    if not isinstance(value, tuple):
-        msg = "active_evaluables requires a tuple of ActiveEvaluable"
-        raise TypeError(msg)
+def _active_evaluables_to_row_text(value: tuple[ActiveEvaluable, ...]) -> str:
     payload = [
         {
             "label": evaluable.label,
@@ -47,7 +45,7 @@ def map_config_store_value_to_row_text(
     """Map a domain value into the value_text column for config_store_fields."""
     match field:
         case ConfigStoreField.ACTIVE_EVALUABLES:
-            return _active_evaluables_to_row_text(value)
+            return _active_evaluables_to_row_text(cast(tuple[ActiveEvaluable, ...], value))
         case _:
             if not isinstance(value, str):
                 msg = f"{field.value} requires a string value"

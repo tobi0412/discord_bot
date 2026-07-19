@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import cast
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,6 +14,7 @@ from discord_bot.adapters.persistence.config_store_row_mapping import (
 from discord_bot.adapters.persistence.models import ConfigStoreFieldRow
 from discord_bot.adapters.persistence.session_locks import session_lock
 from discord_bot.domain.config_update import (
+    ActiveEvaluable,
     ConfigStoreField,
     ConfigStoreFieldAvailable,
     ConfigStoreFieldResult,
@@ -44,6 +46,19 @@ class SqlAlchemyConfigStore(ConfigStore):
                 subject_id=subject_id,
                 field=field,
             )
+
+    async def get_active_evaluables(
+        self,
+        *,
+        subject_id: SubjectId,
+    ) -> tuple[ActiveEvaluable, ...] | ConfigStoreFieldUnavailable:
+        result = await self.get_field(
+            subject_id=subject_id,
+            field=ConfigStoreField.ACTIVE_EVALUABLES,
+        )
+        if isinstance(result, ConfigStoreFieldUnavailable):
+            return result
+        return cast(tuple[ActiveEvaluable, ...], result.value)
 
     def _get_field_sync(
         self,

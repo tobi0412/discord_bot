@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -363,14 +363,15 @@ def _material_ingested_body(
     return "\n".join(lines)
 
 
-def _format_value(value: ConfigStoreFieldValue) -> str:
-    if isinstance(value, tuple):
-        if not value:
+def _format_value(*, field: ConfigStoreField, value: ConfigStoreFieldValue) -> str:
+    if field is ConfigStoreField.ACTIVE_EVALUABLES:
+        evaluables = cast(tuple[ActiveEvaluable, ...], value)
+        if not evaluables:
             return "sin evaluables activos"
         return ", ".join(
-            f"{item.label} (mínimo {item.assistance_mode_floor.value})" for item in value
+            f"{item.label} (mínimo {item.assistance_mode_floor.value})" for item in evaluables
         )
-    return value
+    return cast(str, value)
 
 
 def _draft_created_body(
@@ -381,12 +382,14 @@ def _draft_created_body(
     lines = [f"Borrador de configuración {draft.draft_id} creado. Campos propuestos:"]
     for proposal in proposals:
         lines.append(
-            f"- {proposal.field.value}: {_format_value(proposal.proposed_value)}"
+            f"- {proposal.field.value}: "
+            f"{_format_value(field=proposal.field, value=proposal.proposed_value)}"
             f' (fuente: "{proposal.source_fragment}")'
         )
         if proposal.conflicts_with_current and proposal.current_value is not None:
             lines.append(
-                f"  ⚠ difiere del valor publicado actual: {_format_value(proposal.current_value)}"
+                "  ⚠ difiere del valor publicado actual: "
+                f"{_format_value(field=proposal.field, value=proposal.current_value)}"
             )
     lines.append(
         "Ningún campo fue publicado. Confirmá campo por campo con el borrador "

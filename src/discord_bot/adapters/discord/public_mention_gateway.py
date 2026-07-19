@@ -20,6 +20,7 @@ from discord_bot.domain.crisis import (
 from discord_bot.domain.models import (
     AssistanceMode,
     CrisisThreadRef,
+    DiscordChannelId,
     DiscordSurface,
     GuildId,
     OriginVisibility,
@@ -267,7 +268,7 @@ class StudentMessageGateway:
         if registration is None:
             return False
 
-        channel_id = str(message.channel.id)
+        channel_id = DiscordChannelId(str(message.channel.id))
         crisis_parent_id = str(registration.teacher_crisis_channel_id)
         channel_parent_id = getattr(message.channel, "parent_id", None)
         if channel_parent_id is not None and str(channel_parent_id) == crisis_parent_id:
@@ -659,7 +660,7 @@ class StudentMessageGateway:
             role=ParticipantRole.STUDENT,
             channel=ChannelMetadata(
                 discord_surface=None,
-                channel_id=str(message.channel.id),
+                channel_id=DiscordChannelId(str(message.channel.id)),
                 guild_id=None,
             ),
             validated_code=validated_code,

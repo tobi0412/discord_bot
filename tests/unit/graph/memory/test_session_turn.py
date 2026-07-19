@@ -10,6 +10,7 @@ from langgraph.store.memory import InMemoryStore
 from discord_bot.domain.config_update import ConfigStoreField
 from discord_bot.domain.models import (
     AssistanceMode,
+    DiscordChannelId,
     DiscordSurface,
     OriginVisibility,
     ParticipantRole,
@@ -83,7 +84,7 @@ def _ctx(
                 if origin_visibility == OriginVisibility.PUBLIC
                 else None
             ),
-            channel_id="1",
+            channel_id=DiscordChannelId("1"),
             guild_id=None,
         ),
         validated_code=None,

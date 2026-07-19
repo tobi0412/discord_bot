@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from discord_bot.domain.config_update import (
-    ConfigStoreField,
+    ActiveEvaluable,
     ConfigStoreFieldUnavailable,
 )
 from discord_bot.domain.models import (
@@ -95,18 +95,13 @@ class ConfigStoreOutputPolicy(OutputPolicy):
         subject_id: SubjectId,
         inbound_message: str,
     ) -> AssistanceMode:
-        config_result = await self._config_store.get_field(
-            subject_id=subject_id,
-            field=ConfigStoreField.ACTIVE_EVALUABLES,
-        )
-        if isinstance(config_result, ConfigStoreFieldUnavailable):
-            return AssistanceMode.REFUSE_SOLUTION
-        evaluables = config_result.value
-        if not isinstance(evaluables, tuple):
+        evaluables = await self._config_store.get_active_evaluables(subject_id=subject_id)
+        if isinstance(evaluables, ConfigStoreFieldUnavailable):
+            # Fail closed: missing active_evaluables → strictest assistance mode.
             return AssistanceMode.REFUSE_SOLUTION
         return _max_assistance_mode(
             AssistanceMode.NORMAL,
-            *(item.assistance_mode_floor for item in evaluables),
+            *_evaluable_floors(evaluables),
             _solution_request_bump(inbound_message),
         )
 
@@ -121,20 +116,16 @@ class ConfigStoreOutputPolicy(OutputPolicy):
         ):
             return OutputPolicyBlocked(reason=BlockedReason.PRIVACY)
 
-        config_result = await self._config_store.get_field(
+        evaluables = await self._config_store.get_active_evaluables(
             subject_id=request.subject_id,
-            field=ConfigStoreField.ACTIVE_EVALUABLES,
         )
-        if isinstance(config_result, ConfigStoreFieldUnavailable):
-            return OutputPolicyUnavailable()
-
-        evaluables = config_result.value
-        if not isinstance(evaluables, tuple):
+        if isinstance(evaluables, ConfigStoreFieldUnavailable):
+            # Fail closed: missing active_evaluables → do not publish.
             return OutputPolicyUnavailable()
 
         assistance_mode = _max_assistance_mode(
             AssistanceMode.NORMAL,
-            *(item.assistance_mode_floor for item in evaluables),
+            *_evaluable_floors(evaluables),
             request.fragment.requested_assistance_mode or AssistanceMode.NORMAL,
             _solution_request_bump(request.inbound_message),
         )
@@ -144,3 +135,7 @@ class ConfigStoreOutputPolicy(OutputPolicy):
         ):
             return OutputPolicyBlocked(reason=BlockedReason.PEDAGOGICAL)
         return OutputPolicyApproved(assistance_mode=assistance_mode)
+
+
+def _evaluable_floors(evaluables: tuple[ActiveEvaluable, ...]) -> tuple[AssistanceMode, ...]:
+    return tuple(item.assistance_mode_floor for item in evaluables)
