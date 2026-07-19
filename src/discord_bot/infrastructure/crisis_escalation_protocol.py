@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from discord_bot.domain.models import (
+from discord_bot.domain.crisis import (
     CrisisCaseClosed,
-    CrisisCaseId,
     CrisisDmHistoryFetchFailed,
     CrisisDmHistoryFetchUnavailable,
     CrisisEscalationCompleted,
@@ -30,6 +29,7 @@ from discord_bot.domain.models import (
     CrisisTranscriptExpansionPublishUnavailable,
     CrisisTranscriptExpansionUnavailable,
 )
+from discord_bot.domain.models import CrisisCaseId
 from discord_bot.domain.ports.crisis_case_store import CrisisCaseStore
 from discord_bot.domain.ports.crisis_dm_history_reader import CrisisDmHistoryReader
 from discord_bot.domain.ports.crisis_thread_gateway import CrisisThreadGateway

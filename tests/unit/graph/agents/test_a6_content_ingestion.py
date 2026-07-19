@@ -6,18 +6,20 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from discord_bot.domain.models import (
-    DiscordSurface,
+from discord_bot.domain.config_update import (
     KbMaterialIngested,
-    ParticipantRole,
-    SubjectId,
     TeacherCommand,
     TeacherIngestRejected,
     TeacherIngestRejectionReason,
     TeacherIngestRequest,
     TeacherIngestUnavailable,
+)
+from discord_bot.domain.kb import VectorSearchCompleted
+from discord_bot.domain.models import (
+    DiscordSurface,
+    ParticipantRole,
+    SubjectId,
     UserId,
-    VectorSearchCompleted,
 )
 from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.graph.pipeline.a6_confirmation import A6ConfirmationRunner

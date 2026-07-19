@@ -12,11 +12,13 @@ from discord_bot.adapters.persistence.config_store_row_mapping import (
 )
 from discord_bot.adapters.persistence.models import ConfigStoreFieldRow
 from discord_bot.adapters.persistence.session_locks import session_lock
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ConfigStoreField,
     ConfigStoreFieldAvailable,
     ConfigStoreFieldResult,
     ConfigStoreFieldUnavailable,
+)
+from discord_bot.domain.models import (
     SourceVersion,
     SubjectId,
 )

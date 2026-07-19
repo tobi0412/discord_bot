@@ -11,8 +11,12 @@ from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.models import DmDisambiguationPendingRow
 from discord_bot.adapters.persistence.session_locks import session_lock
-from discord_bot.domain.models import DmDisambiguationPending, SubjectId, UserId
+from discord_bot.domain.models import (
+    SubjectId,
+    UserId,
+)
 from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationStore
+from discord_bot.domain.turn import DmDisambiguationPending
 
 
 class SqlAlchemyDmDisambiguationStore(DmDisambiguationStore):

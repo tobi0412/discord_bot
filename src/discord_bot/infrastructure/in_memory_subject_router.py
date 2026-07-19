@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from discord_bot.domain.models import (
-    GuildId,
+from discord_bot.domain.models import GuildId
+from discord_bot.domain.ports.dm_subject_candidate_resolver import DmSubjectCandidateResolver
+from discord_bot.domain.ports.subject_registry import SubjectRegistry
+from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouterRequest
+from discord_bot.domain.subject import (
     NeedsDisambiguation,
     Resolved,
     SubjectResolution,
     UnknownGuild,
 )
-from discord_bot.domain.ports.dm_subject_candidate_resolver import DmSubjectCandidateResolver
-from discord_bot.domain.ports.subject_registry import SubjectRegistry
-from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouterRequest
 
 
 class InMemorySubjectRouter(SubjectRouter):

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from discord_bot.domain.models import (
-    SubjectId,
+from discord_bot.domain.kb import (
     VectorIndexEntry,
     VectorSearchResult,
     VectorUpsertResult,
 )
+from discord_bot.domain.models import SubjectId
 
 
 class VectorStore(Protocol):

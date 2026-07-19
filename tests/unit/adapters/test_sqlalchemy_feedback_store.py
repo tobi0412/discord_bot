@@ -13,7 +13,8 @@ from discord_bot.adapters.persistence.migrations import upgrade_to_head
 from discord_bot.adapters.persistence.sqlalchemy_feedback_store import (
     SqlAlchemyFeedbackStore,
 )
-from discord_bot.domain.models import FeedbackAxis, SubjectId
+from discord_bot.domain.feedback import FeedbackAxis
+from discord_bot.domain.models import SubjectId
 from discord_bot.domain.ports.feedback_store import FeedbackEntryStored
 
 SUBJECT = SubjectId("algebra")

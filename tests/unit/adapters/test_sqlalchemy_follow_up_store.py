@@ -13,7 +13,10 @@ from discord_bot.adapters.persistence.migrations import upgrade_to_head
 from discord_bot.adapters.persistence.sqlalchemy_follow_up_store import (
     SqlAlchemyFollowUpStore,
 )
-from discord_bot.domain.models import SubjectId, UserId
+from discord_bot.domain.models import (
+    SubjectId,
+    UserId,
+)
 
 SUBJECT = SubjectId("algebra")
 STUDENT = UserId("student-1")

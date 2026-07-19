@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from discord_bot.domain.models import GuildId, SubjectId, SubjectRegistration
+from discord_bot.domain.models import (
+    GuildId,
+    SubjectId,
+)
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
+from discord_bot.domain.subject import SubjectRegistration
 
 
 @dataclass

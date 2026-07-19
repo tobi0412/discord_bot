@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from discord_bot.domain.models import GuildId, GuildProvisioningResult
+from discord_bot.domain.models import GuildId
+from discord_bot.domain.subject import GuildProvisioningResult
 
 
 class GuildProvisioningGateway(Protocol):

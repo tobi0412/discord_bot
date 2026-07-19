@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import asyncio
 
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ActiveEvaluable,
-    AssistanceMode,
     ConfigStoreField,
+)
+from discord_bot.domain.models import (
+    AssistanceMode,
     DiscordSurface,
     OriginVisibility,
     SourceVersion,
-    SpecialistReply,
     SubjectId,
     UserId,
 )
@@ -23,6 +24,7 @@ from discord_bot.domain.ports.output_policy import (
     OutputPolicyRequest,
     OutputPolicyResult,
 )
+from discord_bot.domain.turn import SpecialistReply
 from discord_bot.graph.publishing.publish_fragment import (
     PublishFragmentDelivered,
     PublishFragmentDispatchUnavailable,

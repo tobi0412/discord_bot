@@ -16,7 +16,11 @@ from discord_bot.adapters.discord.guild_provisioning import (
     TEACHER_ROLE_NAME,
     DiscordGuildProvisioningGateway,
 )
-from discord_bot.domain.models import GuildId, GuildProvisioningBlocked, GuildSubjectInfrastructure
+from discord_bot.domain.models import GuildId
+from discord_bot.domain.subject import (
+    GuildProvisioningBlocked,
+    GuildSubjectInfrastructure,
+)
 
 
 async def test_existing_channels_and_roles_are_discovered_without_creation() -> None:

@@ -7,10 +7,12 @@ from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
     GuildId,
+    SubjectId,
+)
+from discord_bot.domain.subject import (
     GuildProvisioningBlocked,
     GuildProvisioningResult,
     GuildSubjectInfrastructure,
-    SubjectId,
     SubjectProvisioningAlreadyExists,
     SubjectProvisioningCreated,
 )

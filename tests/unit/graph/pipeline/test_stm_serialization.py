@@ -14,10 +14,12 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
 from discord_bot.domain.models import (
-    ActiveSpecialist,
     OriginVisibility,
-    StmSnapshot,
     SubjectId,
+)
+from discord_bot.domain.turn import (
+    ActiveSpecialist,
+    StmSnapshot,
 )
 from discord_bot.graph.pipeline.turn_graph import build_turn_graph
 

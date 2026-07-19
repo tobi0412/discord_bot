@@ -13,25 +13,19 @@ from discord_bot.adapters.discord.teacher_document_extraction import (
     TeacherDocumentRejected,
     extract_from_attachment,
 )
-from discord_bot.domain.models import (
-    AssistanceMode,
-    ChannelMetadata,
+from discord_bot.domain.crisis import (
     CrisisThreadCommandRequest,
     CrisisThreadCommandResult,
+)
+from discord_bot.domain.models import (
+    AssistanceMode,
     CrisisThreadRef,
     DiscordSurface,
-    DmDisambiguationPending,
     GuildId,
-    InputExtractionRejected,
-    NeedsDisambiguation,
     OriginVisibility,
     ParticipantRole,
-    Resolved,
     SubjectId,
-    SubjectRegistration,
-    TurnContext,
     UserId,
-    ValidatedCode,
 )
 from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationStore
 from discord_bot.domain.ports.dm_subject_binding import DmSubjectBinding
@@ -48,6 +42,18 @@ from discord_bot.domain.ports.outbound_dispatcher import (
 )
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
 from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouterRequest
+from discord_bot.domain.subject import (
+    NeedsDisambiguation,
+    Resolved,
+    SubjectRegistration,
+)
+from discord_bot.domain.turn import (
+    ChannelMetadata,
+    DmDisambiguationPending,
+    InputExtractionRejected,
+    TurnContext,
+    ValidatedCode,
+)
 
 DM_DISAMBIGUATION_TTL = timedelta(minutes=30)
 

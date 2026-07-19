@@ -13,7 +13,11 @@ from discord_bot.adapters.persistence.migrations import upgrade_to_head
 from discord_bot.adapters.persistence.sqlalchemy_dm_disambiguation_store import (
     SqlAlchemyDmDisambiguationStore,
 )
-from discord_bot.domain.models import DmDisambiguationPending, SubjectId, UserId
+from discord_bot.domain.models import (
+    SubjectId,
+    UserId,
+)
+from discord_bot.domain.turn import DmDisambiguationPending
 
 
 async def test_sqlalchemy_dm_disambiguation_store_saves_loads_and_clears_pending() -> None:

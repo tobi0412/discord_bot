@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from discord_bot.domain.kb import KbMaterial
 from discord_bot.domain.models import (
-    KbMaterial,
     KbMaterialId,
     SourceVersion,
     SubjectId,

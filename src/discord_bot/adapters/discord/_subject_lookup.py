@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from discord_bot.domain.models import GuildId, SubjectId
+from discord_bot.domain.models import (
+    GuildId,
+    SubjectId,
+)
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
 
 

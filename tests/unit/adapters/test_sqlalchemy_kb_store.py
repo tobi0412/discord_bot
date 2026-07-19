@@ -11,7 +11,10 @@ from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.migrations import upgrade_to_head
 from discord_bot.adapters.persistence.sqlalchemy_kb_store import SqlAlchemyKbStore
-from discord_bot.domain.models import SubjectId, UserId
+from discord_bot.domain.models import (
+    SubjectId,
+    UserId,
+)
 from discord_bot.domain.ports.kb_store import KbMaterialWritten
 
 SUBJECT = SubjectId("algebra")

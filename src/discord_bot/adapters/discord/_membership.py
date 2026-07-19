@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from discord_bot.domain.models import DiscordSurface, ParticipantRole, SubjectRegistration
+from discord_bot.domain.models import (
+    DiscordSurface,
+    ParticipantRole,
+)
+from discord_bot.domain.subject import SubjectRegistration
 
 
 def participant_role(

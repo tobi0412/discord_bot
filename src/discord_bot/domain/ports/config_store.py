@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from discord_bot.domain.models import ConfigStoreField, ConfigStoreFieldResult, SubjectId
+from discord_bot.domain.config_update import (
+    ConfigStoreField,
+    ConfigStoreFieldResult,
+)
+from discord_bot.domain.models import SubjectId
 
 
 class ConfigStore(Protocol):

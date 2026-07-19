@@ -11,11 +11,13 @@ from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
     GuildId,
+)
+from discord_bot.domain.ports.guild_provisioning import GuildProvisioningGateway
+from discord_bot.domain.subject import (
     GuildProvisioningBlocked,
     GuildProvisioningResult,
     GuildSubjectInfrastructure,
 )
-from discord_bot.domain.ports.guild_provisioning import GuildProvisioningGateway
 
 STUDENT_PUBLIC_CHANNEL_NAME = "bot-estudiantes"
 TEACHER_MATERIAL_CHANNEL_NAME = "bot-material-docente"

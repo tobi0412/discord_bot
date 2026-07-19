@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from discord_bot.domain.models import (
     GuildId,
-    NeedsDisambiguation,
-    Resolved,
     SubjectId,
-    UnknownGuild,
     UserId,
 )
 from discord_bot.domain.ports.subject_router import SubjectRouterRequest
+from discord_bot.domain.subject import (
+    NeedsDisambiguation,
+    Resolved,
+    UnknownGuild,
+)
 from discord_bot.infrastructure.dm_subject_candidate_resolver import (
     RegistryBackedDmSubjectCandidateResolver,
 )

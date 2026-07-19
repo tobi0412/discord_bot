@@ -62,15 +62,15 @@ from discord_bot.adapters.scheduler import PeriodicAgentScheduler
 from discord_bot.application.feedback_digest import FeedbackDigestService
 from discord_bot.application.kb_indexing import KbIndexRebuilt, KbVectorIndexRebuild
 from discord_bot.application.subject_provisioning import SubjectProvisioningService
-from discord_bot.domain.models import (
-    ActiveSpecialist,
-    AssistanceMode,
+from discord_bot.domain.config_update import (
     ConfigUpdateConfirmationRequest,
-    GuildId,
-    GuildProvisioningBlocked,
-    SubjectId,
     TeacherIngestRequest,
     TeacherIngestResult,
+)
+from discord_bot.domain.models import (
+    AssistanceMode,
+    GuildId,
+    SubjectId,
     UserId,
 )
 from discord_bot.domain.ports.config_store import ConfigStore
@@ -85,6 +85,8 @@ from discord_bot.domain.ports.outbound_dispatcher import (
 from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
+from discord_bot.domain.subject import GuildProvisioningBlocked
+from discord_bot.domain.turn import ActiveSpecialist
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.agents.a2_tutor import A2TutorAgent
 from discord_bot.graph.agents.a3_admin import A3AdminAgent

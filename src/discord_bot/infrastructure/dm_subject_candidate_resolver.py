@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from discord_bot.domain.models import SubjectId, UserId
+from discord_bot.domain.models import (
+    SubjectId,
+    UserId,
+)
 from discord_bot.domain.ports.discord_membership import DiscordMembershipReader
 from discord_bot.domain.ports.dm_subject_candidate_resolver import DmSubjectCandidateResolver
 from discord_bot.domain.ports.subject_registry import SubjectRegistry

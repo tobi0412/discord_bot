@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from discord_bot.domain.models import DmDisambiguationPending, UserId
+from discord_bot.domain.models import UserId
 from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationStore
+from discord_bot.domain.turn import DmDisambiguationPending
 
 
 class FakeDmDisambiguationStore(DmDisambiguationStore):

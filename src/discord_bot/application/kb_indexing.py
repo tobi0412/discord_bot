@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from discord_bot.domain.kb_chunking import chunk_kb_material
-from discord_bot.domain.models import (
+from discord_bot.domain.kb import (
     KbMaterial,
-    SubjectId,
     VectorIndexEntry,
     VectorUpserted,
 )
+from discord_bot.domain.kb_chunking import chunk_kb_material
+from discord_bot.domain.models import SubjectId
 from discord_bot.domain.ports.embedding_client import (
     TextEmbeddingClient,
     TextEmbeddingsCreated,

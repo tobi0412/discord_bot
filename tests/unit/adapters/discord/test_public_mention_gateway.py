@@ -22,21 +22,25 @@ from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
     DiscordSurface,
-    DmDisambiguationPending,
     GuildId,
-    GuildProvisioningResult,
-    GuildSubjectInfrastructure,
-    InputExtractionRejectionReason,
     OriginVisibility,
     ParticipantRole,
     SubjectDisplayName,
     SubjectId,
-    SubjectRegistration,
-    TurnContext,
     UserId,
-    ValidatedCode,
 )
 from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
+from discord_bot.domain.subject import (
+    GuildProvisioningResult,
+    GuildSubjectInfrastructure,
+    SubjectRegistration,
+)
+from discord_bot.domain.turn import (
+    DmDisambiguationPending,
+    InputExtractionRejectionReason,
+    TurnContext,
+    ValidatedCode,
+)
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.infrastructure.dm_subject_candidate_resolver import (
     RegistryBackedDmSubjectCandidateResolver,

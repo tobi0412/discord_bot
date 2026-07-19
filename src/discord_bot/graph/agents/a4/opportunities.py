@@ -6,7 +6,11 @@ from datetime import datetime, timedelta
 
 from langgraph.store.base import BaseStore
 
-from discord_bot.domain.models import FollowUpOpportunity, SubjectId, UserId
+from discord_bot.domain.models import (
+    FollowUpOpportunity,
+    SubjectId,
+    UserId,
+)
 from discord_bot.graph.memory.session_memory import search_all
 
 OPPORTUNITY_LOOKBACK = timedelta(days=6)

@@ -7,9 +7,9 @@ from dataclasses import dataclass, field
 
 import pytest
 
+from discord_bot.domain.crisis import CrisisEscalationCompleted
 from discord_bot.domain.models import (
     AssistanceMode,
-    CrisisEscalationCompleted,
     CrisisLevel,
     CrisisThreadRef,
     OriginVisibility,

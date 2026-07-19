@@ -8,11 +8,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
 from discord_bot.domain.models import (
-    ActiveSpecialist,
     OriginVisibility,
-    StmSnapshot,
     SubjectId,
     UserId,
+)
+from discord_bot.domain.turn import (
+    ActiveSpecialist,
+    StmSnapshot,
 )
 from discord_bot.graph.memory.memory_admin import CheckpointerStudentMemoryAdmin
 from discord_bot.graph.memory.session_memory import SessionMemory, SessionPointer

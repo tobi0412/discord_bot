@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ActiveEvaluable,
-    AssistanceMode,
     ConfigStoreField,
+)
+from discord_bot.domain.models import (
+    AssistanceMode,
     CrisisLevel,
     DiscordSurface,
     OriginVisibility,
     SourceVersion,
-    SpecialistReply,
     SubjectId,
 )
 from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
@@ -21,6 +22,7 @@ from discord_bot.domain.ports.output_policy import (
     OutputPolicyRequest,
     OutputPolicyUnavailable,
 )
+from discord_bot.domain.turn import SpecialistReply
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from tests.fakes.config_store import FakeConfigStore
 

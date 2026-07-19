@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from discord_bot.domain.models import KbChunk, KbChunkId, KbMaterial
+from discord_bot.domain.kb import (
+    KbChunk,
+    KbMaterial,
+)
+from discord_bot.domain.models import KbChunkId
 
 MAX_CHUNK_CHARS = 1200
 

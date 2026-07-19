@@ -7,14 +7,16 @@ from discord_bot.application.kb_indexing import (
     KbIndexRebuilt,
     KbVectorIndexRebuild,
 )
+from discord_bot.domain.kb import (
+    VectorIndexEntry,
+    VectorSearchCompleted,
+)
 from discord_bot.domain.models import (
     KbChunkId,
     KbMaterialId,
     SourceVersion,
     SubjectId,
     UserId,
-    VectorIndexEntry,
-    VectorSearchCompleted,
 )
 from tests.fakes.embedding_client import FakeTextEmbeddingClient
 from tests.fakes.kb_store import FakeKbStore

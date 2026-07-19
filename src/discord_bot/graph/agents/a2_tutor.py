@@ -17,13 +17,13 @@ from langgraph.prebuilt import ToolNode
 from langgraph.runtime import Runtime, get_runtime
 from pydantic import BaseModel, ConfigDict
 
+from discord_bot.domain.kb import (
+    KbMaterial,
+    VectorSearchCompleted,
+)
 from discord_bot.domain.models import (
     AssistanceMode,
-    KbMaterial,
-    SpecialistReply,
     SubjectId,
-    ValidatedCode,
-    VectorSearchCompleted,
 )
 from discord_bot.domain.ports.embedding_client import (
     TextEmbeddingClient,
@@ -31,6 +31,10 @@ from discord_bot.domain.ports.embedding_client import (
 )
 from discord_bot.domain.ports.kb_store import KbStore
 from discord_bot.domain.ports.vector_store import VectorStore
+from discord_bot.domain.turn import (
+    SpecialistReply,
+    ValidatedCode,
+)
 from discord_bot.graph.tool_calling import (
     invoke_tool_model,
     structured_tool_call,

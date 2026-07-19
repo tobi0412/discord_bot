@@ -17,18 +17,18 @@ from discord_bot.adapters.discord.feedback_command_gateway import (
     FeedbackCommandGateway,
 )
 from discord_bot.adapters.discord.teacher_slash_commands import register_feedback_commands
+from discord_bot.domain.crisis import CRISIS_SUPPORT_BODY
 from discord_bot.domain.models import (
-    CRISIS_SUPPORT_BODY,
     CrisisLevel,
     DiscordChannelId,
     DiscordRoleId,
     GuildId,
-    SpecialistReply,
     SubjectDisplayName,
     SubjectId,
-    SubjectRegistration,
     UserId,
 )
+from discord_bot.domain.subject import SubjectRegistration
+from discord_bot.domain.turn import SpecialistReply
 from discord_bot.graph.agents.a5_feedback import FEEDBACK_STORED_BODY
 from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
 

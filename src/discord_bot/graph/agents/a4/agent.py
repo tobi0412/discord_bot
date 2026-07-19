@@ -12,7 +12,6 @@ from langgraph.store.base import BaseStore
 from discord_bot.domain.models import (
     AssistanceMode,
     FollowUpOpportunity,
-    SubjectRegistration,
     UserId,
 )
 from discord_bot.domain.ports.crisis_case_store import CrisisCaseStore
@@ -23,6 +22,7 @@ from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatchRequest,
     PublishTarget,
 )
+from discord_bot.domain.subject import SubjectRegistration
 from discord_bot.graph.agents.a4.opportunities import list_follow_up_opportunities
 from discord_bot.graph.agents.a4.predicates import _in_quiet_hours, _select_relevant
 

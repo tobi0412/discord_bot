@@ -14,13 +14,15 @@ from discord_bot.adapters.persistence.models import CrisisCaseRow, CrisisTranscr
 from discord_bot.adapters.persistence.sqlalchemy_crisis_case_store import (
     SqlAlchemyCrisisCaseStore,
 )
-from discord_bot.domain.models import (
+from discord_bot.domain.crisis import (
     CrisisCaseClosureAudit,
+    CrisisPackage,
+    CrisisTranscriptAccessAudit,
+)
+from discord_bot.domain.models import (
     CrisisCaseId,
     CrisisLevel,
-    CrisisPackage,
     CrisisThreadRef,
-    CrisisTranscriptAccessAudit,
     OriginVisibility,
     SubjectId,
     UserId,

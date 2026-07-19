@@ -15,7 +15,7 @@ from discord_bot.adapters.discord._discord_shims import (
     discord_error_reason,
     parse_snowflake,
 )
-from discord_bot.domain.models import DiscordSurface, SubjectRegistration
+from discord_bot.domain.models import DiscordSurface
 from discord_bot.domain.ports.outbound_delivery_observer import OutboundDeliveryObserver
 from discord_bot.domain.ports.outbound_delivery_retry import OutboundDeliveryRetryPolicy
 from discord_bot.domain.ports.outbound_dispatcher import (
@@ -29,6 +29,7 @@ from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundEmbed,
 )
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
+from discord_bot.domain.subject import SubjectRegistration
 
 Sleeper = Callable[[float], Awaitable[None]]
 

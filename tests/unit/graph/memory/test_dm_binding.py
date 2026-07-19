@@ -6,7 +6,10 @@ from datetime import UTC, datetime, timedelta
 
 from langgraph.store.memory import InMemoryStore
 
-from discord_bot.domain.models import SubjectId, UserId
+from discord_bot.domain.models import (
+    SubjectId,
+    UserId,
+)
 from discord_bot.graph.memory.dm_binding import StoreDmSubjectBinding
 
 _USER = UserId("u1")

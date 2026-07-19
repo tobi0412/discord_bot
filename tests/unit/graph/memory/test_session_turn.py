@@ -7,22 +7,24 @@ from datetime import UTC, datetime, timedelta
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
+from discord_bot.domain.config_update import ConfigStoreField
 from discord_bot.domain.models import (
-    ActiveSpecialist,
     AssistanceMode,
-    ChannelMetadata,
-    ConfigStoreField,
     DiscordSurface,
     OriginVisibility,
     ParticipantRole,
     SourceVersion,
-    SpecialistReply,
-    StmSnapshot,
     SubjectId,
-    TurnContext,
     UserId,
 )
 from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
+from discord_bot.domain.turn import (
+    ActiveSpecialist,
+    ChannelMetadata,
+    SpecialistReply,
+    StmSnapshot,
+    TurnContext,
+)
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.memory.session_memory import SessionMemory, SessionPointer
 from discord_bot.graph.memory.session_turn import (

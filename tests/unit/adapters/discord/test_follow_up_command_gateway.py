@@ -23,9 +23,9 @@ from discord_bot.domain.models import (
     GuildId,
     SubjectDisplayName,
     SubjectId,
-    SubjectRegistration,
     UserId,
 )
+from discord_bot.domain.subject import SubjectRegistration
 from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
 
 SUBJECT = SubjectId("math")

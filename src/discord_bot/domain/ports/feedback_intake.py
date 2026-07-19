@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from discord_bot.domain.models import SpecialistReply, SubjectId
+from discord_bot.domain.models import SubjectId
+from discord_bot.domain.turn import SpecialistReply
 
 
 class FeedbackIntake(Protocol):

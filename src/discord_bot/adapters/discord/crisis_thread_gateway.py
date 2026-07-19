@@ -16,7 +16,7 @@ from discord_bot.adapters.discord._discord_shims import (
     discord_error_reason,
     parse_snowflake,
 )
-from discord_bot.domain.models import (
+from discord_bot.domain.crisis import (
     CrisisDmHistoryFetched,
     CrisisDmHistoryFetchFailed,
     CrisisDmHistoryFetchResult,
@@ -28,7 +28,6 @@ from discord_bot.domain.models import (
     CrisisThreadDeliveryFailed,
     CrisisThreadDeliveryUnavailable,
     CrisisThreadNotFound,
-    CrisisThreadRef,
     CrisisThreadUpdated,
     CrisisThreadUpdateResult,
     CrisisTranscriptExpansion,
@@ -36,6 +35,9 @@ from discord_bot.domain.models import (
     CrisisTranscriptExpansionPublishFailed,
     CrisisTranscriptExpansionPublishResult,
     CrisisTranscriptExpansionPublishUnavailable,
+)
+from discord_bot.domain.models import (
+    CrisisThreadRef,
     SubjectId,
     UserId,
 )

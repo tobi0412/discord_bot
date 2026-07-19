@@ -1,13 +1,13 @@
 """Behavior tests for current-message student code extraction."""
 
-from discord_bot.domain.models import (
-    InputExtractionRejected,
-    InputExtractionRejectionReason,
-    ValidatedCode,
-)
 from discord_bot.domain.ports.input_extractor import (
     InputExtractionCompleted,
     StudentCodeAttachment,
+)
+from discord_bot.domain.turn import (
+    InputExtractionRejected,
+    InputExtractionRejectionReason,
+    ValidatedCode,
 )
 from discord_bot.infrastructure.input_extractor import (
     MAX_CODE_BYTES,

@@ -1,10 +1,10 @@
 """Pure A6 source-fragment validation tests."""
 
+from discord_bot.domain.config_update import ConfigStoreField
 from discord_bot.domain.config_update_extraction import (
     ConfigUpdateExtractionCandidate,
     validate_config_update_candidates,
 )
-from discord_bot.domain.models import ConfigStoreField
 
 
 def test_config_update_candidates_require_verbatim_source_fragments() -> None:

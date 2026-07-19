@@ -10,26 +10,28 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ActiveEvaluable,
-    AssistanceMode,
     ConfigStoreField,
     ConfigUpdateConfirmationRequest,
     ConfigUpdateConfirmed,
     ConfigUpdateDraftCreated,
     ConfigUpdateDraftFieldStatus,
-    ConfigUpdateDraftId,
     ConfigUpdateDraftNotFound,
     ConfigUpdateNoConfirmableFields,
-    DiscordSurface,
-    ParticipantRole,
-    SourceVersion,
-    SubjectId,
     TeacherCommand,
     TeacherIngestRejected,
     TeacherIngestRejectionReason,
     TeacherIngestRequest,
     TeacherIngestUnavailable,
+)
+from discord_bot.domain.models import (
+    AssistanceMode,
+    ConfigUpdateDraftId,
+    DiscordSurface,
+    ParticipantRole,
+    SourceVersion,
+    SubjectId,
     UserId,
 )
 from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator

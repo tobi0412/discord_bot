@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ConfigStoreField,
     ConfigStoreFieldValue,
+)
+from discord_bot.domain.models import (
     SourceVersion,
     SubjectId,
 )

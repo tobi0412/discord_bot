@@ -9,17 +9,19 @@ from datetime import time
 
 from discord_bot.domain.models import (
     GuildId,
-    GuildProvisioningBlocked,
-    GuildSubjectInfrastructure,
     SubjectDisplayName,
     SubjectId,
+)
+from discord_bot.domain.ports.guild_provisioning import GuildProvisioningGateway
+from discord_bot.domain.ports.subject_registry import SubjectRegistrationWriter, SubjectRegistry
+from discord_bot.domain.subject import (
+    GuildProvisioningBlocked,
+    GuildSubjectInfrastructure,
     SubjectProvisioningAlreadyExists,
     SubjectProvisioningCreated,
     SubjectProvisioningResult,
     SubjectRegistration,
 )
-from discord_bot.domain.ports.guild_provisioning import GuildProvisioningGateway
-from discord_bot.domain.ports.subject_registry import SubjectRegistrationWriter, SubjectRegistry
 
 DEFAULT_COURSE_TIMEZONE = "America/Argentina/Buenos_Aires"
 DEFAULT_QUIET_HOURS_START = time(2, 0)

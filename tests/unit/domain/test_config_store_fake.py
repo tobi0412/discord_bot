@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ActiveEvaluable,
-    AssistanceMode,
     ConfigStoreField,
     ConfigStoreFieldAvailable,
     ConfigStoreFieldUnavailable,
+)
+from discord_bot.domain.models import (
+    AssistanceMode,
     SourceVersion,
     SubjectId,
 )

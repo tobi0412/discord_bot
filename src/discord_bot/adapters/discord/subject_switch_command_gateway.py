@@ -7,7 +7,11 @@ import unicodedata
 import discord
 from discord import app_commands
 
-from discord_bot.domain.models import SubjectDisplayName, SubjectId, UserId
+from discord_bot.domain.models import (
+    SubjectDisplayName,
+    SubjectId,
+    UserId,
+)
 from discord_bot.domain.ports.dm_subject_binding import DmSubjectBinding
 from discord_bot.domain.ports.dm_subject_candidate_resolver import DmSubjectCandidateResolver
 from discord_bot.domain.ports.subject_registry import SubjectRegistry

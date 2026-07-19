@@ -18,9 +18,15 @@ from discord_bot.adapters.discord.teacher_command_gateway import (
     TeacherCommandGateway,
 )
 from discord_bot.adapters.discord.teacher_slash_commands import register_teacher_commands
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ConfigStoreField,
     ConfigUpdateConfirmationRequest,
+    TeacherCommand,
+    TeacherIngestRequest,
+    TeacherIngestResult,
+    TeacherIngestUnavailable,
+)
+from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
     DiscordSurface,
@@ -28,12 +34,8 @@ from discord_bot.domain.models import (
     ParticipantRole,
     SubjectDisplayName,
     SubjectId,
-    SubjectRegistration,
-    TeacherCommand,
-    TeacherIngestRequest,
-    TeacherIngestResult,
-    TeacherIngestUnavailable,
 )
+from discord_bot.domain.subject import SubjectRegistration
 from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
 
 SUBJECT = SubjectId("math")

@@ -8,7 +8,11 @@ from typing import Protocol, cast
 import discord
 
 from discord_bot.adapters.discord._discord_shims import parse_snowflake
-from discord_bot.domain.models import DiscordRoleId, GuildId, UserId
+from discord_bot.domain.models import (
+    DiscordRoleId,
+    GuildId,
+    UserId,
+)
 from discord_bot.domain.ports.discord_membership import DiscordMembershipReader
 
 

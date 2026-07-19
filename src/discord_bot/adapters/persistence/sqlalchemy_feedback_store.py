@@ -14,9 +14,11 @@ from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.models import FeedbackEntryRow
 from discord_bot.adapters.persistence.session_locks import session_lock
-from discord_bot.domain.models import (
+from discord_bot.domain.feedback import (
     FeedbackAxis,
     FeedbackEntry,
+)
+from discord_bot.domain.models import (
     FeedbackEntryId,
     SubjectId,
 )

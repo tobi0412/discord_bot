@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from langgraph.checkpoint.memory import InMemorySaver
 
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ActiveEvaluable,
-    AssistanceMode,
     ConfigStoreField,
+)
+from discord_bot.domain.models import (
+    AssistanceMode,
     SourceVersion,
     SubjectId,
 )

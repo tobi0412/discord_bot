@@ -14,8 +14,8 @@ from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.models import KbMaterialRow
 from discord_bot.adapters.persistence.session_locks import session_lock
+from discord_bot.domain.kb import KbMaterial
 from discord_bot.domain.models import (
-    KbMaterial,
     KbMaterialId,
     SourceVersion,
     SubjectId,

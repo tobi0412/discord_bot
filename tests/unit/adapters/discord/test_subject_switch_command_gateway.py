@@ -24,7 +24,12 @@ from discord_bot.adapters.discord.subject_switch_command_gateway import (
 )
 from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
 from discord_bot.adapters.discord.teacher_slash_commands import register_feedback_commands
-from discord_bot.domain.models import GuildId, SubjectDisplayName, SubjectId, UserId
+from discord_bot.domain.models import (
+    GuildId,
+    SubjectDisplayName,
+    SubjectId,
+    UserId,
+)
 
 STUDENT_A = UserId("student-a")
 STUDENT_B = UserId("student-b")

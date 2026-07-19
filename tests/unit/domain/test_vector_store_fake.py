@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from discord_bot.domain.models import (
+from discord_bot.domain.kb import (
     KbChunk,
-    KbChunkId,
-    KbMaterialId,
-    SourceVersion,
-    SubjectId,
     VectorIndexEntry,
     VectorSearchCompleted,
     VectorSearchHit,
     VectorStoreUnavailable,
     VectorUpserted,
+)
+from discord_bot.domain.models import (
+    KbChunkId,
+    KbMaterialId,
+    SourceVersion,
+    SubjectId,
 )
 from tests.fakes.vector_store import FakeVectorStore
 

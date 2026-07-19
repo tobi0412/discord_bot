@@ -19,8 +19,8 @@ from discord_bot.domain.models import (
     GuildId,
     SubjectDisplayName,
     SubjectId,
-    SubjectRegistration,
 )
+from discord_bot.domain.subject import SubjectRegistration
 
 
 def _database_url() -> str:

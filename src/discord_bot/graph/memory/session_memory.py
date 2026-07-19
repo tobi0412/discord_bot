@@ -17,8 +17,13 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.store.base import BaseStore, Item
 
 from discord_bot.domain.memory_visibility import memory_origin_is_visible
-from discord_bot.domain.models import OriginVisibility, StmSnapshot, SubjectId, UserId
+from discord_bot.domain.models import (
+    OriginVisibility,
+    SubjectId,
+    UserId,
+)
 from discord_bot.domain.session_resolver import SessionPointer
+from discord_bot.domain.turn import StmSnapshot
 
 _SESSION_NS = "session"
 _LTM_NS = "ltm"

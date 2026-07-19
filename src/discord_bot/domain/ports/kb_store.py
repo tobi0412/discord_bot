@@ -5,7 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from discord_bot.domain.models import KbMaterial, SubjectId, UserId
+from discord_bot.domain.kb import KbMaterial
+from discord_bot.domain.models import (
+    SubjectId,
+    UserId,
+)
 
 
 @dataclass(frozen=True, slots=True)

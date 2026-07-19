@@ -11,6 +11,10 @@ from langchain_core.runnables import Runnable, RunnableLambda
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel
 
+from discord_bot.domain.kb import (
+    VectorIndexEntry,
+    VectorSearchResult,
+)
 from discord_bot.domain.models import (
     AssistanceMode,
     KbChunkId,
@@ -18,15 +22,13 @@ from discord_bot.domain.models import (
     SourceVersion,
     SubjectId,
     UserId,
-    ValidatedCode,
-    VectorIndexEntry,
-    VectorSearchResult,
 )
 from discord_bot.domain.ports.embedding_client import (
     TextEmbeddingClient,
     TextEmbeddingResult,
 )
 from discord_bot.domain.ports.vector_store import VectorStore
+from discord_bot.domain.turn import ValidatedCode
 from discord_bot.graph.agents.a2_tutor import (
     NO_MATERIAL_BODY,
     RETRIEVAL_UNAVAILABLE_BODY,

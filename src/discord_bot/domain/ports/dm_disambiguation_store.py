@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from discord_bot.domain.models import DmDisambiguationPending, UserId
+from discord_bot.domain.models import UserId
+from discord_bot.domain.turn import DmDisambiguationPending
 
 
 class DmDisambiguationStore(Protocol):

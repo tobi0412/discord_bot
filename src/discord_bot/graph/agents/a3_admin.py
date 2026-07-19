@@ -23,19 +23,23 @@ from langgraph.prebuilt import ToolNode, ToolRuntime
 from langgraph.runtime import Runtime
 from pydantic import BaseModel, SkipValidation
 
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ActiveEvaluable,
     AdminDeferReason,
-    AssistanceMode,
     ConfigStoreField,
     ConfigStoreFieldAvailable,
     ConfigStoreFieldResult,
     ConfigStoreFieldValue,
-    SpecialistReply,
+)
+from discord_bot.domain.models import (
+    AssistanceMode,
     SubjectId,
-    ValidatedCode,
 )
 from discord_bot.domain.ports.config_store import ConfigStore
+from discord_bot.domain.turn import (
+    SpecialistReply,
+    ValidatedCode,
+)
 from discord_bot.graph.tool_calling import invoke_tool_model
 
 MAX_CONFIG_FIELD_READS = len(ConfigStoreField)

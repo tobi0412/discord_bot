@@ -5,7 +5,11 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
-from discord_bot.domain.models import FollowUpPreferences, SubjectId, UserId
+from discord_bot.domain.models import (
+    FollowUpPreferences,
+    SubjectId,
+    UserId,
+)
 
 
 class FollowUpStore(Protocol):

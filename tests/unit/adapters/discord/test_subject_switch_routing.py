@@ -13,12 +13,12 @@ from discord_bot.adapters.discord.subject_switch_command_gateway import (
 )
 from discord_bot.domain.models import (
     GuildId,
-    Resolved,
     SubjectDisplayName,
     SubjectId,
     UserId,
 )
 from discord_bot.domain.ports.subject_router import SubjectRouterRequest
+from discord_bot.domain.subject import Resolved
 from discord_bot.graph.memory.dm_binding import StoreDmSubjectBinding
 from discord_bot.infrastructure.dm_subject_candidate_resolver import (
     RegistryBackedDmSubjectCandidateResolver,

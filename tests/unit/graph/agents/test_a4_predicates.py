@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, time, timedelta
 
-from discord_bot.domain.models import FollowUpOpportunity, SubjectId, UserId
+from discord_bot.domain.models import (
+    FollowUpOpportunity,
+    SubjectId,
+    UserId,
+)
 from discord_bot.graph.agents.a4.predicates import (
     _in_quiet_hours,
     _in_window,

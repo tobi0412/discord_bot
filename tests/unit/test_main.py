@@ -8,7 +8,8 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from discord_bot.domain.models import GuildId, GuildProvisioningBlocked
+from discord_bot.domain.models import GuildId
+from discord_bot.domain.subject import GuildProvisioningBlocked
 from discord_bot.main import (
     _GuildJoinHandler,
     build_live_discord_client,

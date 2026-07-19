@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from discord_bot.domain.models import GuildId, SubjectId, UserId
+from discord_bot.domain.models import (
+    GuildId,
+    SubjectId,
+    UserId,
+)
 from discord_bot.infrastructure.dm_subject_candidate_resolver import (
     RegistryBackedDmSubjectCandidateResolver,
 )

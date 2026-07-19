@@ -8,7 +8,6 @@ from discord_bot.domain.models import (
     CrisisLevel,
     DiscordSurface,
     OriginVisibility,
-    SpecialistReply,
     SubjectId,
     UserId,
 )
@@ -28,6 +27,7 @@ from discord_bot.domain.ports.safety_classifier import (
     SafetyClassificationUnavailable,
     SafetyClassifier,
 )
+from discord_bot.domain.turn import SpecialistReply
 
 _TRANSFER_BLOCK_LEVELS: frozenset[CrisisLevel] = frozenset(
     {

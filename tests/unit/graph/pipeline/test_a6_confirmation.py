@@ -10,22 +10,24 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ConfigStoreField,
     ConfigUpdateConfirmationRequest,
     ConfigUpdateConfirmed,
     ConfigUpdateDraftCreated,
     ConfigUpdateDraftFieldStatus,
-    ConfigUpdateDraftId,
     ConfigUpdateDraftNotFound,
     ConfigUpdateNoConfirmableFields,
-    DiscordSurface,
-    ParticipantRole,
-    SubjectId,
     TeacherCommand,
     TeacherIngestRejected,
     TeacherIngestRequest,
     TeacherIngestUnavailable,
+)
+from discord_bot.domain.models import (
+    ConfigUpdateDraftId,
+    DiscordSurface,
+    ParticipantRole,
+    SubjectId,
     UserId,
 )
 from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator

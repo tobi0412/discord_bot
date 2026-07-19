@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from discord_bot.domain.models import StmSnapshot, SubjectId, UserId
+from discord_bot.domain.models import (
+    SubjectId,
+    UserId,
+)
+from discord_bot.domain.turn import StmSnapshot
 
 
 class StudentMemoryAdmin(Protocol):

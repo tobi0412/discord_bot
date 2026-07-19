@@ -5,7 +5,11 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from discord_bot.application.feedback_digest import FeedbackDigestService
-from discord_bot.domain.models import CrisisLevel, FeedbackAxis, SubjectId
+from discord_bot.domain.feedback import FeedbackAxis
+from discord_bot.domain.models import (
+    CrisisLevel,
+    SubjectId,
+)
 from discord_bot.graph.agents.a5_feedback import (
     FEEDBACK_STORED_BODY,
     FEEDBACK_UNAVAILABLE_BODY,

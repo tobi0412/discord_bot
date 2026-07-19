@@ -9,7 +9,11 @@ from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.models import FollowUpPreferencesRow
 from discord_bot.adapters.persistence.session_locks import session_lock
-from discord_bot.domain.models import FollowUpPreferences, SubjectId, UserId
+from discord_bot.domain.models import (
+    FollowUpPreferences,
+    SubjectId,
+    UserId,
+)
 from discord_bot.domain.ports.follow_up_store import FollowUpStore
 
 

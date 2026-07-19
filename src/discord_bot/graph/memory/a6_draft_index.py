@@ -8,7 +8,10 @@ from typing import Any
 
 from langgraph.store.base import BaseStore
 
-from discord_bot.domain.models import ConfigUpdateDraftId, SubjectId
+from discord_bot.domain.models import (
+    ConfigUpdateDraftId,
+    SubjectId,
+)
 from discord_bot.graph.memory.session_memory import search_all
 
 _DRAFT_ROOT = "a6_draft"

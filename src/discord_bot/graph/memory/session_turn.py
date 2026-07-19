@@ -16,17 +16,13 @@ from typing import cast
 
 from langgraph.graph.state import CompiledStateGraph
 
+from discord_bot.domain.crisis import CrisisEscalationResult
 from discord_bot.domain.memory_visibility import memory_origin_is_visible
 from discord_bot.domain.models import (
-    ActiveSpecialist,
-    CrisisEscalationResult,
     CrisisLevel,
     OriginVisibility,
-    SpecialistSubTask,
-    StmSnapshot,
     SubjectId,
     TerminalKind,
-    TurnContext,
     UserId,
 )
 from discord_bot.domain.ports.assistance_mode_resolver import AssistanceModeResolver
@@ -40,6 +36,12 @@ from discord_bot.domain.session_resolver import (
     SessionReuse,
     reconcile_session_pointer,
     resolve_session,
+)
+from discord_bot.domain.turn import (
+    ActiveSpecialist,
+    SpecialistSubTask,
+    StmSnapshot,
+    TurnContext,
 )
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.agents.specialist import SpecialistRegistry

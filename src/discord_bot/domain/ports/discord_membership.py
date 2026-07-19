@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from discord_bot.domain.models import DiscordRoleId, GuildId, UserId
+from discord_bot.domain.models import (
+    DiscordRoleId,
+    GuildId,
+    UserId,
+)
 
 
 class DiscordMembershipReader(Protocol):

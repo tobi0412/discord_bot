@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from discord_bot.domain.models import (
-    KbChunkId,
-    SubjectId,
+from discord_bot.domain.kb import (
     VectorIndexEntry,
     VectorSearchCompleted,
     VectorSearchHit,
@@ -12,6 +10,10 @@ from discord_bot.domain.models import (
     VectorStoreUnavailable,
     VectorUpserted,
     VectorUpsertResult,
+)
+from discord_bot.domain.models import (
+    KbChunkId,
+    SubjectId,
 )
 
 

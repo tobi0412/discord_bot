@@ -10,11 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.session_locks import session_lock
-from discord_bot.domain.models import (
-    KbChunkId,
-    KbMaterialId,
-    SourceVersion,
-    SubjectId,
+from discord_bot.domain.kb import (
     VectorIndexEntry,
     VectorSearchCompleted,
     VectorSearchHit,
@@ -22,6 +18,12 @@ from discord_bot.domain.models import (
     VectorStoreUnavailable,
     VectorUpserted,
     VectorUpsertResult,
+)
+from discord_bot.domain.models import (
+    KbChunkId,
+    KbMaterialId,
+    SourceVersion,
+    SubjectId,
 )
 from discord_bot.domain.ports.vector_store import VectorStore
 

@@ -13,7 +13,10 @@ from datetime import UTC, datetime, timedelta
 
 from langgraph.store.base import BaseStore
 
-from discord_bot.domain.models import SubjectId, UserId
+from discord_bot.domain.models import (
+    SubjectId,
+    UserId,
+)
 from discord_bot.domain.session_resolver import DEFAULT_SESSION_INACTIVITY_TIMEOUT
 
 _DM_BINDING_NS = "dm_binding"

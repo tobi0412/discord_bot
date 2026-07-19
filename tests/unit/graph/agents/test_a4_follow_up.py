@@ -7,8 +7,8 @@ from datetime import UTC, datetime, time, timedelta
 from langchain_core.messages import AIMessage
 from langgraph.store.memory import InMemoryStore
 
+from discord_bot.domain.crisis import CrisisCase
 from discord_bot.domain.models import (
-    CrisisCase,
     CrisisCaseId,
     CrisisLevel,
     DiscordChannelId,
@@ -17,9 +17,9 @@ from discord_bot.domain.models import (
     GuildId,
     SubjectDisplayName,
     SubjectId,
-    SubjectRegistration,
     UserId,
 )
+from discord_bot.domain.subject import SubjectRegistration
 from discord_bot.graph.agents.a4 import A4FollowUpAgent
 from tests.fakes.chat_model import FakeChatModel
 from tests.fakes.crisis_case_store import FakeCrisisCaseStore

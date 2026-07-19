@@ -11,7 +11,6 @@ from discord_bot.domain.models import (
     AssistanceMode,
     DiscordSurface,
     SubjectId,
-    SubjectRegistration,
     UserId,
 )
 from discord_bot.domain.ports.digest_builder import DigestBuilder
@@ -24,6 +23,7 @@ from discord_bot.domain.ports.outbound_dispatcher import (
 )
 from discord_bot.domain.ports.retention_sweep_runner import RetentionSweepRunner
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
+from discord_bot.domain.subject import SubjectRegistration
 
 logger = logging.getLogger(__name__)
 

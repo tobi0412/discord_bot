@@ -11,34 +11,38 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field
 
 from discord_bot.application.kb_indexing import embed_material_chunks
-from discord_bot.domain.config_update_extraction import (
-    ConfigUpdateExtractionCandidate,
-    validate_config_update_candidates,
-)
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ActiveEvaluable,
-    AssistanceMode,
     ConfigStoreField,
     ConfigStoreFieldAvailable,
     ConfigStoreFieldValue,
     ConfigUpdateDraft,
     ConfigUpdateDraftCreated,
     ConfigUpdateDraftField,
-    ConfigUpdateDraftId,
     ConfigUpdateFieldProposal,
     ConfigUpdateNoConfirmableFields,
     ConfigUpdatePublishedField,
-    DiscordSurface,
-    KbMaterial,
     KbMaterialIngested,
-    ParticipantRole,
-    SourceVersion,
     TeacherIngestRejected,
     TeacherIngestRejectionReason,
     TeacherIngestRequest,
     TeacherIngestResult,
     TeacherIngestUnavailable,
+)
+from discord_bot.domain.config_update_extraction import (
+    ConfigUpdateExtractionCandidate,
+    validate_config_update_candidates,
+)
+from discord_bot.domain.kb import (
+    KbMaterial,
     VectorUpserted,
+)
+from discord_bot.domain.models import (
+    AssistanceMode,
+    ConfigUpdateDraftId,
+    DiscordSurface,
+    ParticipantRole,
+    SourceVersion,
 )
 from discord_bot.domain.ports.config_store import ConfigStore
 from discord_bot.domain.ports.embedding_client import TextEmbeddingClient

@@ -10,10 +10,10 @@ from langgraph.store.memory import InMemoryStore
 from discord_bot.domain.models import (
     ConfigUpdateDraftId,
     OriginVisibility,
-    StmSnapshot,
     SubjectId,
     UserId,
 )
+from discord_bot.domain.turn import StmSnapshot
 from discord_bot.graph.memory.a6_draft_index import A6DraftIndex
 from discord_bot.graph.memory.dm_binding import StoreDmSubjectBinding
 from discord_bot.graph.memory.retention_sweep import RetentionSweep

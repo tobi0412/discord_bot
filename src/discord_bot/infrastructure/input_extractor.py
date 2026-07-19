@@ -7,15 +7,15 @@ import unicodedata
 from collections.abc import Sequence
 from pathlib import PurePosixPath
 
-from discord_bot.domain.models import (
-    InputExtractionRejected,
-    InputExtractionRejectionReason,
-    ValidatedCode,
-)
 from discord_bot.domain.ports.input_extractor import (
     InputExtractionCompleted,
     InputExtractionResult,
     StudentCodeAttachment,
+)
+from discord_bot.domain.turn import (
+    InputExtractionRejected,
+    InputExtractionRejectionReason,
+    ValidatedCode,
 )
 
 _FENCED_CODE = re.compile(

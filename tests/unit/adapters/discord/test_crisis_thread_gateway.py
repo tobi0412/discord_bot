@@ -7,29 +7,31 @@ from datetime import UTC, datetime, time
 import discord
 
 from discord_bot.adapters.discord.crisis_thread_gateway import DiscordCrisisThreadGateway
-from discord_bot.domain.models import (
-    CrisisCaseId,
+from discord_bot.domain.crisis import (
     CrisisDmHistoryFetched,
     CrisisDmHistoryFetchFailed,
-    CrisisLevel,
     CrisisPackage,
     CrisisThreadCreated,
     CrisisThreadDeliveryFailed,
     CrisisThreadNotFound,
-    CrisisThreadRef,
     CrisisThreadUpdated,
     CrisisTranscriptExpansion,
     CrisisTranscriptExpansionPublished,
     CrisisTranscriptExpansionPublishFailed,
+)
+from discord_bot.domain.models import (
+    CrisisCaseId,
+    CrisisLevel,
+    CrisisThreadRef,
     DiscordChannelId,
     DiscordRoleId,
     GuildId,
     OriginVisibility,
     SubjectDisplayName,
     SubjectId,
-    SubjectRegistration,
     UserId,
 )
+from discord_bot.domain.subject import SubjectRegistration
 from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
 
 SUBJECT = SubjectId("math")

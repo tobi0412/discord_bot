@@ -6,10 +6,12 @@ from collections.abc import Mapping
 from typing import Protocol
 
 from discord_bot.domain.models import (
-    ActiveSpecialist,
     AssistanceMode,
-    SpecialistReply,
     SubjectId,
+)
+from discord_bot.domain.turn import (
+    ActiveSpecialist,
+    SpecialistReply,
     ValidatedCode,
 )
 

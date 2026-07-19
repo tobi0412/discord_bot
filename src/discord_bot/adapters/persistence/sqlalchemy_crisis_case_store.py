@@ -15,14 +15,16 @@ from discord_bot.adapters.persistence.models import (
     CrisisTranscriptAccessAuditRow,
 )
 from discord_bot.adapters.persistence.session_locks import session_lock
-from discord_bot.domain.models import (
+from discord_bot.domain.crisis import (
     CrisisCase,
     CrisisCaseClosureAudit,
+    CrisisPackage,
+    CrisisTranscriptAccessAudit,
+)
+from discord_bot.domain.models import (
     CrisisCaseId,
     CrisisLevel,
-    CrisisPackage,
     CrisisThreadRef,
-    CrisisTranscriptAccessAudit,
     SubjectId,
     UserId,
 )

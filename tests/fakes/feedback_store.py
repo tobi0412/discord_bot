@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from discord_bot.domain.models import (
+from discord_bot.domain.feedback import (
     FeedbackAxis,
     FeedbackEntry,
+)
+from discord_bot.domain.models import (
     FeedbackEntryId,
     SubjectId,
 )

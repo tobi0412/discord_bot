@@ -16,14 +16,16 @@ from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.migrations import upgrade_to_head
 from discord_bot.adapters.persistence.pgvector_vector_store import PgVectorVectorStore
+from discord_bot.domain.kb import (
+    VectorIndexEntry,
+    VectorSearchCompleted,
+    VectorUpserted,
+)
 from discord_bot.domain.models import (
     KbChunkId,
     KbMaterialId,
     SourceVersion,
     SubjectId,
-    VectorIndexEntry,
-    VectorSearchCompleted,
-    VectorUpserted,
 )
 
 _DATABASE_URL = os.environ.get("PGVECTOR_DATABASE_URL")

@@ -7,7 +7,11 @@ from typing import Any, TypedDict
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 
-from discord_bot.domain.models import StmSnapshot, SubjectId, UserId
+from discord_bot.domain.models import (
+    SubjectId,
+    UserId,
+)
+from discord_bot.domain.turn import StmSnapshot
 from discord_bot.graph.memory.session_memory import session_thread_id
 
 

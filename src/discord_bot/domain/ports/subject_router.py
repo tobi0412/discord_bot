@@ -8,9 +8,9 @@ from typing import Protocol
 from discord_bot.domain.models import (
     GuildId,
     SubjectId,
-    SubjectResolution,
     UserId,
 )
+from discord_bot.domain.subject import SubjectResolution
 
 
 @dataclass(frozen=True, slots=True)

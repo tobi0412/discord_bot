@@ -11,12 +11,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.sqlalchemy_config_store import SqlAlchemyConfigStore
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ActiveEvaluable,
-    AssistanceMode,
     ConfigStoreField,
     ConfigStoreFieldAvailable,
     ConfigStoreFieldUnavailable,
+)
+from discord_bot.domain.models import (
+    AssistanceMode,
     SourceVersion,
     SubjectId,
 )

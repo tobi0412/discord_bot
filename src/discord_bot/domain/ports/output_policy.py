@@ -10,10 +10,10 @@ from discord_bot.domain.models import (
     AssistanceMode,
     CrisisLevel,
     OriginVisibility,
-    SpecialistReply,
     SubjectId,
 )
 from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
+from discord_bot.domain.turn import SpecialistReply
 
 
 class BlockedReason(StrEnum):

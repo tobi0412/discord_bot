@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from discord_bot.domain.models import DiscordRoleId, GuildId, UserId
+from discord_bot.domain.models import (
+    DiscordRoleId,
+    GuildId,
+    UserId,
+)
 from discord_bot.domain.ports.discord_membership import DiscordMembershipReader
 
 

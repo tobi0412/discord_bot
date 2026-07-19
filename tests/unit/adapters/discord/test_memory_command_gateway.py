@@ -15,15 +15,17 @@ from discord_bot.adapters.discord.memory_command_gateway import (
     MemoryCommandGateway,
 )
 from discord_bot.domain.models import (
-    ActiveSpecialist,
     DiscordChannelId,
     DiscordRoleId,
     GuildId,
-    StmSnapshot,
     SubjectDisplayName,
     SubjectId,
-    SubjectRegistration,
     UserId,
+)
+from discord_bot.domain.subject import SubjectRegistration
+from discord_bot.domain.turn import (
+    ActiveSpecialist,
+    StmSnapshot,
 )
 from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
 

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from discord_bot.domain.models import (
-    ActiveSpecialist,
     GuildId,
     SubjectDisplayName,
     SubjectId,
 )
+from discord_bot.domain.turn import ActiveSpecialist
 from discord_bot.graph.agents.a1_coordinator import (
     A1BoundaryReply,
     A1Coordinator,

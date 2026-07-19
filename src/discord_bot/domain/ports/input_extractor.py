@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from discord_bot.domain.models import (
+from discord_bot.domain.turn import (
     InputExtractionRejected,
     ValidatedCode,
 )

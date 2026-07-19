@@ -9,9 +9,11 @@ from discord_bot.adapters.persistence.config_store_row_mapping import (
 )
 from discord_bot.adapters.persistence.migrations import upgrade_to_head
 from discord_bot.adapters.persistence.models import ConfigStoreFieldRow
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ConfigStoreField,
     ConfigStoreFieldValue,
+)
+from discord_bot.domain.models import (
     SourceVersion,
     SubjectId,
 )

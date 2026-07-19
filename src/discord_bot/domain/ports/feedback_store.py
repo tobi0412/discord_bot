@@ -6,7 +6,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from discord_bot.domain.models import FeedbackAxis, FeedbackEntry, SubjectId
+from discord_bot.domain.feedback import (
+    FeedbackAxis,
+    FeedbackEntry,
+)
+from discord_bot.domain.models import SubjectId
 
 
 @dataclass(frozen=True, slots=True)

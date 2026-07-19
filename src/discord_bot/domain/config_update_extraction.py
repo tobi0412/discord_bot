@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from discord_bot.domain.models import ConfigStoreField, ConfigStoreFieldValue
+from discord_bot.domain.config_update import (
+    ConfigStoreField,
+    ConfigStoreFieldValue,
+)
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,18 +6,20 @@ from collections.abc import Callable, Sequence
 from typing import Protocol
 
 from discord_bot.adapters.discord._membership import participant_role, surface_for_channel
-from discord_bot.domain.models import (
-    AssistanceMode,
+from discord_bot.domain.config_update import (
     ConfigStoreField,
     ConfigUpdateConfirmationRequest,
+    TeacherCommand,
+    TeacherIngestRequest,
+    TeacherIngestResult,
+)
+from discord_bot.domain.models import (
+    AssistanceMode,
     ConfigUpdateDraftId,
     DiscordSurface,
     GuildId,
     ParticipantRole,
     SubjectId,
-    TeacherCommand,
-    TeacherIngestRequest,
-    TeacherIngestResult,
     UserId,
 )
 from discord_bot.domain.ports.digest_builder import DigestBuilder

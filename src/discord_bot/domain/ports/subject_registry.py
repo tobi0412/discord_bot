@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from discord_bot.domain.models import GuildId, SubjectId, SubjectRegistration
+from discord_bot.domain.models import (
+    GuildId,
+    SubjectId,
+)
+from discord_bot.domain.subject import SubjectRegistration
 
 
 class SubjectRegistry(Protocol):

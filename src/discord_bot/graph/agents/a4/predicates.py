@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from datetime import datetime, time, timedelta
 
-from discord_bot.domain.models import FollowUpOpportunity, UserId
+from discord_bot.domain.models import (
+    FollowUpOpportunity,
+    UserId,
+)
 
 MIN_DAYS_AFTER_SESSION = 2
 MAX_DAYS_AFTER_SESSION = 5

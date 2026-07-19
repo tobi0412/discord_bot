@@ -5,19 +5,21 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from discord_bot.domain.models import (
-    AgentResult,
     AssistanceMode,
-    ChannelMetadata,
     CrisisLevel,
     DiscordSurface,
     GuildId,
     OriginVisibility,
     ParticipantRole,
+    SubjectId,
+    UserId,
+)
+from discord_bot.domain.turn import (
+    AgentResult,
+    ChannelMetadata,
     SpecialistReply,
     StmSnapshot,
-    SubjectId,
     TurnContext,
-    UserId,
     ValidatedCode,
 )
 

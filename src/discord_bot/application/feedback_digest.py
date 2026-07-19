@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from discord_bot.domain.models import FEEDBACK_STORAGE_AXES, FeedbackEntry, SubjectId
+from discord_bot.domain.feedback import (
+    FEEDBACK_STORAGE_AXES,
+    FeedbackEntry,
+)
+from discord_bot.domain.models import SubjectId
 from discord_bot.domain.ports.feedback_store import FeedbackStore
 
 DEFAULT_DIGEST_WINDOW = timedelta(days=7)

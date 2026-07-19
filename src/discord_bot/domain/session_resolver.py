@@ -12,7 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from discord_bot.domain.models import OriginVisibility, StmSnapshot
+from discord_bot.domain.models import OriginVisibility
+from discord_bot.domain.turn import StmSnapshot
 
 DEFAULT_SESSION_INACTIVITY_TIMEOUT = timedelta(minutes=30)
 

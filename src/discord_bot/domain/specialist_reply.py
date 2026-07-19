@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from discord_bot.domain.models import SpecialistReply
+from discord_bot.domain.turn import SpecialistReply
 
 
 def specialist_unavailable_reply() -> SpecialistReply:

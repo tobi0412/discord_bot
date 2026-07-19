@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from discord_bot.adapters.discord._subject_lookup import subject_for_guild_or_none
-from discord_bot.domain.models import StmSnapshot, UserId
+from discord_bot.domain.models import UserId
 from discord_bot.domain.ports.follow_up_store import FollowUpStore
 from discord_bot.domain.ports.student_memory_admin import StudentMemoryAdmin
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
+from discord_bot.domain.turn import StmSnapshot
 
 MEMORY_UNREGISTERED_REPLY = (
     "Este servidor no está registrado para ninguna materia; no puedo acceder a tu memoria."

@@ -10,12 +10,12 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, create_model
 
-from discord_bot.domain.models import (
+from discord_bot.domain.models import SubjectId
+from discord_bot.domain.subject import SubjectRegistration
+from discord_bot.domain.turn import (
     ActiveSpecialist,
     SpecialistReply,
     SpecialistSubTask,
-    SubjectId,
-    SubjectRegistration,
 )
 from discord_bot.graph.tool_calling import structured_tool_call
 

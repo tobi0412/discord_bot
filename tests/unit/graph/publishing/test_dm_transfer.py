@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from discord_bot.domain.config_update import ConfigStoreField
 from discord_bot.domain.models import (
-    ConfigStoreField,
     CrisisLevel,
     DiscordSurface,
     SourceVersion,

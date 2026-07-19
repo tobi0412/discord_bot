@@ -16,7 +16,7 @@ from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
 from langgraph.types import Command, interrupt
 
-from discord_bot.domain.models import (
+from discord_bot.domain.config_update import (
     ActiveEvaluable,
     ConfigStoreField,
     ConfigStoreFieldAvailable,
@@ -25,7 +25,6 @@ from discord_bot.domain.models import (
     ConfigUpdateConfirmed,
     ConfigUpdateDraftCreated,
     ConfigUpdateDraftFieldStatus,
-    ConfigUpdateDraftId,
     ConfigUpdateDraftNotFound,
     ConfigUpdatePublishedField,
     TeacherIngestRejected,
@@ -33,6 +32,7 @@ from discord_bot.domain.models import (
     TeacherIngestResult,
     TeacherIngestUnavailable,
 )
+from discord_bot.domain.models import ConfigUpdateDraftId
 from discord_bot.domain.ports.config_store import ConfigStore
 from discord_bot.domain.ports.config_store_writer import (
     ConfigStoreFieldPublished,

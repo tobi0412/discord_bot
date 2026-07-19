@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from discord_bot.domain.models import (
     CrisisLevel,
     OriginVisibility,
-    SpecialistReply,
     SubjectId,
     UserId,
 )
@@ -24,6 +23,7 @@ from discord_bot.domain.ports.output_policy import (
     OutputPolicyRequest,
     OutputPolicyUnavailable,
 )
+from discord_bot.domain.turn import SpecialistReply
 
 
 @dataclass(frozen=True, slots=True)

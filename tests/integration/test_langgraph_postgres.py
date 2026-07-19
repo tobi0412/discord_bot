@@ -16,21 +16,23 @@ from uuid import uuid4
 import pytest
 from langgraph.graph import END, START, StateGraph
 
+from discord_bot.domain.config_update import ConfigStoreField
 from discord_bot.domain.models import (
-    ActiveSpecialist,
     AssistanceMode,
-    ChannelMetadata,
-    ConfigStoreField,
     DiscordSurface,
     OriginVisibility,
     ParticipantRole,
     SourceVersion,
-    SpecialistReply,
     SubjectId,
-    TurnContext,
     UserId,
 )
 from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
+from discord_bot.domain.turn import (
+    ActiveSpecialist,
+    ChannelMetadata,
+    SpecialistReply,
+    TurnContext,
+)
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.memory.session_memory import SessionMemory
 from discord_bot.graph.memory.session_turn import SessionTurnRunner, StudentTurnCompleted
