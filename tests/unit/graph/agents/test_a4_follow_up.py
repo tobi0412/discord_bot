@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, time, timedelta
 
 from langchain_core.messages import AIMessage
+from langgraph.graph import END, START
 from langgraph.store.memory import InMemoryStore
 
 from discord_bot.domain.crisis import CrisisCase
@@ -14,13 +15,14 @@ from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
     FollowUpOpportunity,
+    FollowUpPreferences,
     GuildId,
     SubjectDisplayName,
     SubjectId,
     UserId,
 )
 from discord_bot.domain.subject import SubjectRegistration
-from discord_bot.graph.agents.a4 import A4FollowUpAgent
+from discord_bot.graph.agents.a4_follow_up import A4FollowUpAgent, build_a4_graph
 from tests.fakes.chat_model import FakeChatModel
 from tests.fakes.crisis_case_store import FakeCrisisCaseStore
 from tests.fakes.follow_up import FakeFollowUpStore
@@ -29,6 +31,26 @@ from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 SUBJECT = SubjectId("algebra")
 STUDENT = UserId("student-1")
 NOW = datetime(2026, 7, 8, 15, 0, tzinfo=UTC)
+
+
+def test_a4_graph_has_visible_linear_shape() -> None:
+    graph = build_a4_graph().get_graph()
+
+    assert set(graph.nodes) == {
+        START,
+        "eligibility",
+        "draft",
+        "attach_opt_out",
+        "dispatch",
+        END,
+    }
+    assert {(edge.source, edge.target) for edge in graph.edges} == {
+        (START, "eligibility"),
+        ("eligibility", "draft"),
+        ("draft", "attach_opt_out"),
+        ("attach_opt_out", "dispatch"),
+        ("dispatch", END),
+    }
 
 
 def _registration(
@@ -107,6 +129,34 @@ async def _opt_in(store: FakeFollowUpStore) -> None:
     )
 
 
+class OptOutAfterEligibilityStore(FakeFollowUpStore):
+    """Simulate an opt-out after selection but before the dispatch node."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._armed = False
+
+    def arm(self) -> None:
+        self._armed = True
+
+    async def get_preferences(
+        self,
+        *,
+        user_id: UserId,
+        subject_id: SubjectId,
+    ) -> FollowUpPreferences:
+        preferences = await super().get_preferences(user_id=user_id, subject_id=subject_id)
+        if self._armed:
+            self._armed = False
+            await self.set_follow_up(
+                user_id=user_id,
+                subject_id=subject_id,
+                enabled=False,
+                dm_contactable=True,
+            )
+        return preferences
+
+
 async def test_opted_in_student_gets_one_soft_dm_with_opt_out_note() -> None:
     agent, store, dispatcher = _agent(opportunities=(_opportunity(),))
     await _opt_in(store)
@@ -140,6 +190,18 @@ async def test_opt_out_stops_contact() -> None:
     await store.set_follow_up(
         user_id=STUDENT, subject_id=SUBJECT, enabled=False, dm_contactable=True
     )
+
+    sent = await agent.run_cycle(registration=_registration())
+
+    assert sent == 0
+    assert dispatcher.publishes == []
+
+
+async def test_opt_out_after_eligibility_is_rechecked_before_dispatch() -> None:
+    store = OptOutAfterEligibilityStore()
+    agent, _, dispatcher = _agent(opportunities=(_opportunity(),), store=store)
+    await _opt_in(store)
+    store.arm()
 
     sent = await agent.run_cycle(registration=_registration())
 

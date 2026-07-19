@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from langgraph.checkpoint.memory import InMemorySaver
+
 from discord_bot.domain.models import (
     GuildId,
     SubjectDisplayName,
@@ -12,9 +14,28 @@ from discord_bot.graph.agents.a1_coordinator import (
     A1BoundaryReply,
     A1Coordinator,
     A1Decomposition,
+    build_a1_graph,
 )
 from tests.fakes.chat_model import FakeToolCallingChatModel, tool_call, tool_calls
 from tests.fakes.subject_registry import make_subject_registration
+
+
+def test_a1_graph_has_visible_linear_routing_nodes() -> None:
+    graph = build_a1_graph(InMemorySaver()).get_graph()
+
+    assert set(graph.nodes) == {
+        "__start__",
+        "heuristic_hints",
+        "classify_or_decompose",
+        "boundary_or_route",
+        "__end__",
+    }
+    assert {(edge.source, edge.target) for edge in graph.edges} == {
+        ("__start__", "heuristic_hints"),
+        ("heuristic_hints", "classify_or_decompose"),
+        ("classify_or_decompose", "boundary_or_route"),
+        ("boundary_or_route", "__end__"),
+    }
 
 
 async def test_a1_interprets_subject_choice_from_display_name_text() -> None:

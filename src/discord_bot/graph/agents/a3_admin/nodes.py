@@ -1,48 +1,34 @@
-"""A3 administrative orientation as a bounded native-tool subgraph."""
+"""Node callables and deterministic rendering for A3."""
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from typing import Annotated, Any, TypedDict, cast
+from typing import Any, cast
 
-from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import (
-    AIMessage,
-    AnyMessage,
-    HumanMessage,
-    SystemMessage,
-    ToolMessage,
-)
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.tool import ToolCall
-from langchain_core.tools import InjectedToolArg, tool
-from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.graph import END, START, StateGraph, add_messages
-from langgraph.graph.state import CompiledStateGraph
-from langgraph.prebuilt import ToolNode, ToolRuntime
 from langgraph.runtime import Runtime
-from pydantic import BaseModel, SkipValidation
 
 from discord_bot.domain.config_update import (
     ActiveEvaluable,
     AdminDeferReason,
     ConfigStoreField,
-    ConfigStoreFieldResult,
     ConfigStoreFieldValue,
 )
-from discord_bot.domain.models import (
-    AssistanceMode,
-    SubjectId,
+from discord_bot.domain.turn import SpecialistReply
+from discord_bot.graph.agents.a3_admin.state import (
+    A3Context,
+    A3State,
+    ConfigFieldLookup,
 )
-from discord_bot.domain.ports.config_store import ConfigStore
-from discord_bot.domain.turn import (
-    SpecialistReply,
-    ValidatedCode,
+from discord_bot.graph.agents.a3_admin.tools import (
+    A3_TOOLS,
+    DeferAdminArguments,
+    GetConfigFieldArguments,
 )
 from discord_bot.graph.tool_calling import invoke_tool_model
 
 MAX_CONFIG_FIELD_READS = len(ConfigStoreField)
-A3_RECURSION_LIMIT = MAX_CONFIG_FIELD_READS * 3 + 4
 
 
 def _compile_patterns(*patterns: str) -> tuple[re.Pattern[str], ...]:
@@ -58,91 +44,16 @@ _PERSONAL_CASE_PATTERNS = _compile_patterns(
     r"\bme (?:corresponde|justifican|anotan|inscriben)\b",
 )
 
-_A3_SYSTEM = (
-    "Orientá consultas administrativas usando solamente las herramientas. "
-    "Para información general publicada, llamá get_config_field una vez por cada "
-    "campo necesario: dates, rules, modality o active_evaluables. "
-    "Usá defer_admin para casos personales, pedidos fuera del dominio administrativo "
-    "o consultas que no puedas mapear con seguridad. No inventes ni redactes la respuesta: "
-    "la aplicación la construye de forma determinística desde Config Store."
-)
 
-
-class GetConfigFieldArguments(BaseModel):
-    """Arguments for one bounded Config Store read."""
-
-    field: ConfigStoreField
-
-
-class DeferAdminArguments(BaseModel):
-    """Explicit A3 abstention or handoff."""
-
-    reason: AdminDeferReason
-
-
-@dataclass(frozen=True, slots=True)
-class ConfigFieldLookup:
-    """One executed Config Store read and its typed result."""
-
-    field: ConfigStoreField
-    result: ConfigStoreFieldResult
-
-
-@dataclass(frozen=True, slots=True)
-class A3Context:
-    """Run-scoped dependencies and isolation key; never model arguments."""
-
-    subject_id: SubjectId
-    config_store: Annotated[ConfigStore, SkipValidation]
-    chat_model: Annotated[BaseChatModel, SkipValidation]
-    human_referral: str
-
-
-class A3State(TypedDict, total=False):
-    """Messages plus bounded read-loop state."""
-
-    messages: Annotated[list[AnyMessage], add_messages]
-    model_calls: int
-    read_count: int
-    lookups: tuple[ConfigFieldLookup, ...]
-    defer_reason: AdminDeferReason | None
-    reply: SpecialistReply
-
-
-@tool(response_format="content_and_artifact")
-async def get_config_field(
-    field: ConfigStoreField,
-    runtime: Annotated[ToolRuntime[A3Context, A3State], InjectedToolArg],
-) -> tuple[str, ConfigFieldLookup]:
-    """Read one published administrative field from Config Store."""
-    context = runtime.context
-    result = await context.config_store.get_field(
-        subject_id=context.subject_id,
-        field=field,
-    )
-    published = result.published()
-    if published is not None:
-        _value, source_version = published
-        content = f"{field.value} is available from source version {source_version}."
-    else:
-        content = f"{field.value} is not published."
-    return content, ConfigFieldLookup(field=field, result=result)
-
-
-@tool(response_format="content_and_artifact")
-def defer_admin(reason: AdminDeferReason) -> tuple[str, AdminDeferReason]:
-    """Abstain or hand off without answering administratively."""
-    return f"Administrative handling deferred: {reason.value}.", reason
-
-
-_A3_TOOLS = (get_config_field, defer_admin)
-
-
-async def _model_node(state: A3State, runtime: Runtime[A3Context]) -> dict[str, Any]:
+async def model_node(state: A3State, runtime: Runtime[A3Context]) -> dict[str, Any]:
+    """Take one bounded model turn, unless the deterministic personal-case rule applies."""
     model_calls = state.get("model_calls", 0)
+    if model_calls == 0 and _is_personal_admin_case(_latest_human_message(state)):
+        return {"defer_reason": AdminDeferReason.PERSONAL_ADMIN_CASE}
+
     response = await invoke_tool_model(
         model=runtime.context.chat_model,
-        tools=_A3_TOOLS,
+        tools=A3_TOOLS,
         tool_choice="required" if model_calls == 0 else "auto",
         messages=state["messages"],
     )
@@ -159,12 +70,14 @@ async def _model_node(state: A3State, runtime: Runtime[A3Context]) -> dict[str, 
     }
 
 
-def _route_after_model(state: A3State) -> str:
+def route_after_model(state: A3State) -> str:
+    """Execute selected tools or render the deterministic reply."""
     last = state["messages"][-1]
     return "tools" if isinstance(last, AIMessage) and last.tool_calls else "render"
 
 
-def _collect_tool_results(state: A3State) -> dict[str, Any]:
+def collect_tool_results(state: A3State) -> dict[str, Any]:
+    """Collect ToolNode artifacts into typed A3 state."""
     tool_messages: list[ToolMessage] = []
     for message in reversed(state["messages"]):
         if isinstance(message, AIMessage):
@@ -188,7 +101,8 @@ def _collect_tool_results(state: A3State) -> dict[str, Any]:
     }
 
 
-def _route_after_tools(state: A3State) -> str:
+def route_after_tools(state: A3State) -> str:
+    """Continue the bounded read loop or render its collected provenance."""
     if state.get("defer_reason") is not None:
         return "render"
     if state.get("read_count", 0) >= MAX_CONFIG_FIELD_READS:
@@ -196,7 +110,8 @@ def _route_after_tools(state: A3State) -> str:
     return "model"
 
 
-def _render_node(state: A3State, runtime: Runtime[A3Context]) -> dict[str, SpecialistReply]:
+def render_node(state: A3State, runtime: Runtime[A3Context]) -> dict[str, SpecialistReply]:
+    """Render a reply only from deterministic state and Config Store artifacts."""
     defer_reason = state.get("defer_reason")
     if defer_reason is AdminDeferReason.PERSONAL_ADMIN_CASE:
         reply = SpecialistReply(
@@ -219,77 +134,6 @@ def _render_node(state: A3State, runtime: Runtime[A3Context]) -> dict[str, Speci
             handoff_required=False,
         )
     return {"reply": reply}
-
-
-def build_a3_graph(
-    checkpointer: BaseCheckpointSaver[Any] | None = None,
-) -> CompiledStateGraph[A3State, A3Context, A3State, A3State]:
-    """Compile the explicit model → ToolNode → collect bounded read loop."""
-    graph: StateGraph[A3State, A3Context, A3State, A3State] = StateGraph(
-        A3State,
-        context_schema=A3Context,
-    )
-    graph.add_node("model", _model_node)
-    graph.add_node("tools", ToolNode(_A3_TOOLS, handle_tool_errors=False))
-    graph.add_node("collect", _collect_tool_results)
-    graph.add_node("render", _render_node)
-    graph.add_edge(START, "model")
-    graph.add_conditional_edges("model", _route_after_model, ["tools", "render"])
-    graph.add_edge("tools", "collect")
-    graph.add_conditional_edges("collect", _route_after_tools, ["model", "render"])
-    graph.add_edge("render", END)
-    return graph.compile(checkpointer=checkpointer)
-
-
-class A3AdminAgent:
-    """Reactive administrative orientation from Config Store."""
-
-    def __init__(
-        self,
-        *,
-        config_store: ConfigStore,
-        chat_model: BaseChatModel,
-        human_referral: str,
-    ) -> None:
-        self._config_store = config_store
-        self._chat_model = chat_model
-        self._human_referral = human_referral
-        self._graph = build_a3_graph()
-
-    async def handle(
-        self,
-        *,
-        subject_id: SubjectId,
-        message: str,
-        assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
-        validated_code: ValidatedCode | None = None,
-    ) -> SpecialistReply:
-        del assistance_mode, validated_code
-        if _is_personal_admin_case(message):
-            return SpecialistReply(
-                body=_personal_case_reply(human_referral=self._human_referral),
-                handoff_required=False,
-            )
-        result = await self._graph.ainvoke(
-            {
-                "messages": [
-                    SystemMessage(content=_A3_SYSTEM),
-                    HumanMessage(content=message),
-                ],
-                "model_calls": 0,
-                "read_count": 0,
-                "lookups": (),
-                "defer_reason": None,
-            },
-            context=A3Context(
-                subject_id=subject_id,
-                config_store=self._config_store,
-                chat_model=self._chat_model,
-                human_referral=self._human_referral,
-            ),
-            config={"recursion_limit": A3_RECURSION_LIMIT},
-        )
-        return cast(SpecialistReply, result["reply"])
 
 
 def _bounded_valid_calls(
@@ -321,6 +165,13 @@ def _bounded_valid_calls(
                 continue
             selected.append(call)
     return selected
+
+
+def _latest_human_message(state: A3State) -> str:
+    for message in reversed(state["messages"]):
+        if isinstance(message, HumanMessage) and isinstance(message.content, str):
+            return message.content
+    return ""
 
 
 def _is_personal_admin_case(message: str) -> bool:

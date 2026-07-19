@@ -140,6 +140,22 @@ _Avoid_: putting SDK-free use-cases here, importing `adapters`, building the Pos
 A concrete class in `graph/agents/`. Produces decisions or drafts; never writes to Discord or stores directly.
 _Avoid_: port, service (in prose — "agent" or "A1" etc. is fine)
 
+**agent_package**:
+One directory `graph/agents/aN_<role>/` (e.g. `a1_coordinator`, `a2_tutor`) owning that logical agent's compiled graph, nodes, executed tools, prompts, and local state schemas (`graph.py`, `nodes.py`, `tools.py`, `prompts.py`, `state.py`, thin `__init__.py` facade).
+_Avoid_: flat top-level agent module, prompts/tools inline across unrelated packages
+
+**agent_graph**:
+The compiled LangGraph `StateGraph` for one logical agent (A1–A6). Invoked via the agent facade (`handle`, A4 cycle, or A6 confirmation runner) — not collapsed into bare `turn_graph` callables.
+_Avoid_: specialist as a single LLM call with no graph, collapsing nested A2/A3 graphs
+
+**agent_reasoning_pattern**:
+The named reasoning style documented for a logical agent: router/classifier, tool-using (ReAct-ish), retrieve-then-answer, reflection, planner, or human-in-the-loop. Product contracts in `docs/agents.md` still own behavior; the pattern name is how the graph is taught and traced.
+_Avoid_: undefined “just call the LLM”, open-ended planner for every agent
+
+**bounded_react_retrieval**:
+A2’s retrieval loop: the model may call executed `search_kb` at most a fixed number of rounds (cap 3) before answering or handing off, enforced by the agent graph — not by hoping the model stops.
+_Avoid_: unbounded tool loops, single-shot-only when multi-hop is enabled, multi-hop without a hard bound
+
 **agent_prompt**:
 Domain-level assembly object for LLM-backed agent calls (a pure port-free rule in `domain/`). It names the prompt areas the team uses in design discussions — role/persona, context, instruction, constraints/guardrails, output format, examples, and user input — before serializing them into the `LLMClient` request. It is not teacher-configurable course content, not a domain port, and must not place raw prompt/completion text in LangSmith metadata.
 _Avoid_: prompt template as product truth, LangChain prompt object in application, storing student input in static instructions

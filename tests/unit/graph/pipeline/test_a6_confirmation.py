@@ -30,7 +30,7 @@ from discord_bot.domain.models import (
     SubjectId,
     UserId,
 )
-from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
+from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator, build_a6_graph
 from discord_bot.graph.memory.a6_draft_index import (
     A6DraftIndex,
     a6_confirmation_thread_id,
@@ -43,6 +43,19 @@ from tests.fakes.config_store_writer import FakeConfigStoreWriter
 SUBJECT = SubjectId("algebra")
 TEACHER = UserId("teacher-1")
 NOW = datetime(2026, 7, 8, 12, 0, tzinfo=UTC)
+
+
+def test_a6_graph_has_explicit_confirmation_flow() -> None:
+    graph = build_a6_graph(InMemorySaver()).get_graph()
+
+    assert {"extract", "pause", "resume_guard", "publish"} <= set(graph.nodes)
+    edges = {(edge.source, edge.target) for edge in graph.edges}
+    assert {
+        ("__start__", "extract"),
+        ("extract", "pause"),
+        ("pause", "resume_guard"),
+        ("resume_guard", "publish"),
+    } <= edges
 
 
 def _request() -> TeacherIngestRequest:

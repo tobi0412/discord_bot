@@ -9,7 +9,7 @@ from discord_bot.domain.models import (
     SubjectId,
     UserId,
 )
-from discord_bot.graph.agents.a4.predicates import (
+from discord_bot.graph.agents.a4_follow_up.predicates import (
     _in_quiet_hours,
     _in_window,
     _relevance_key,

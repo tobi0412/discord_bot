@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from langgraph.checkpoint.memory import InMemorySaver
+
 from discord_bot.application.feedback_digest import FeedbackDigestService
 from discord_bot.domain.feedback import FeedbackAxis
 from discord_bot.domain.models import (
@@ -15,7 +17,9 @@ from discord_bot.graph.agents.a5_feedback import (
     FEEDBACK_UNAVAILABLE_BODY,
     HOSTILE_FEEDBACK_BODY,
     A5FeedbackAgent,
+    build_a5_graph,
 )
+from discord_bot.graph.agents.a5_feedback.state import A5Context
 from tests.fakes.chat_model import FakeToolCallingChatModel, tool_call, tool_calls
 from tests.fakes.feedback_store import FakeFeedbackStore
 from tests.fakes.safety_classifier import FakeSafetyClassifier
@@ -39,6 +43,47 @@ def _agent(
         chat_model=chat_model or FakeToolCallingChatModel([classification("cursada")]),
         safety_classifier=safety or FakeSafetyClassifier(),
     )
+
+
+def test_a5_graph_has_visible_linear_feedback_flow() -> None:
+    graph = build_a5_graph(InMemorySaver()).get_graph()
+
+    assert {"normalize", "classify", "store_or_reject"} <= set(graph.nodes)
+    edges = {(edge.source, edge.target) for edge in graph.edges}
+    assert edges == {
+        ("__start__", "normalize"),
+        ("normalize", "classify"),
+        ("classify", "store_or_reject"),
+        ("store_or_reject", "__end__"),
+    }
+
+
+async def test_a5_checkpointed_graph_clears_prior_turn_reply() -> None:
+    store = FakeFeedbackStore()
+    model = FakeToolCallingChatModel([classification("material"), classification("not_feedback")])
+    graph = build_a5_graph(InMemorySaver())
+    context = A5Context(
+        subject_id=SUBJECT,
+        feedback_store=store,
+        chat_model=model,
+        safety_classifier=FakeSafetyClassifier(),
+    )
+    config = {"configurable": {"thread_id": "a5-two-turns"}}
+
+    first = await graph.ainvoke(
+        {"message": "/feedback faltan ejemplos"},
+        context=context,
+        config=config,
+    )
+    second = await graph.ainvoke(
+        {"message": "¿Cuándo es el parcial?"},
+        context=context,
+        config=config,
+    )
+
+    assert first["reply"].body == FEEDBACK_STORED_BODY
+    assert second["reply"].handoff_required is True
+    assert len(store.entries) == 1
 
 
 async def test_feedback_is_stored_anonymized_by_axis_with_confirmation() -> None:

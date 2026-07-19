@@ -88,7 +88,7 @@ from discord_bot.domain.turn import ActiveSpecialist
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.agents.a2_tutor import A2TutorAgent
 from discord_bot.graph.agents.a3_admin import A3AdminAgent
-from discord_bot.graph.agents.a4 import A4FollowUpAgent
+from discord_bot.graph.agents.a4_follow_up import A4FollowUpAgent
 from discord_bot.graph.agents.a5_feedback import A5FeedbackAgent
 from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.graph.agents.specialist import SpecialistRegistry
