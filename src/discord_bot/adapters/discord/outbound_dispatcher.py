@@ -8,7 +8,13 @@ from typing import Protocol, cast
 
 import discord
 
-from discord_bot.adapters.discord._discord_shims import discord_error_reason, parse_snowflake
+from discord_bot.adapters.discord._discord_shims import (
+    DiscordMessageable,
+    as_messageable,
+    as_user,
+    discord_error_reason,
+    parse_snowflake,
+)
 from discord_bot.domain.models import DiscordSurface, SubjectRegistration
 from discord_bot.domain.ports.outbound_delivery_observer import OutboundDeliveryObserver
 from discord_bot.domain.ports.outbound_delivery_retry import OutboundDeliveryRetryPolicy
@@ -25,11 +31,6 @@ from discord_bot.domain.ports.outbound_dispatcher import (
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
 
 Sleeper = Callable[[float], Awaitable[None]]
-
-
-class DiscordMessageable(Protocol):
-    async def send(self, content: str = "", **kwargs: object) -> object:
-        """Send a message, optionally with rich Discord kwargs."""
 
 
 class DiscordInteractionEditor(Protocol):
@@ -60,11 +61,6 @@ class DiscordClient(Protocol):
 
     def get_interaction(self, interaction_id: int) -> object | None:
         """Return a cached interaction for edit delivery, when present."""
-
-
-class DiscordUser(Protocol):
-    async def create_dm(self) -> object:
-        """Return a DM channel for this user."""
 
 
 _SURFACE_CHANNEL_ATTRIBUTES: Mapping[DiscordSurface, str] = {
@@ -143,20 +139,9 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         if snowflake is None:
             return OutboundDispatchFailed(reason="invalid_discord_id"), 0
 
-        channel = self._client.get_channel(snowflake)
-        if channel is None:
-            try:
-                channel = await self._client.fetch_channel(snowflake)
-            except discord.NotFound:
-                return OutboundDispatchFailed(reason="channel_not_found"), 0
-        messageable = _as_messageable(channel)
-        if messageable is None:
-            return OutboundDispatchFailed(reason="channel_not_sendable"), 0
-
-        return await self._deliver_with_retry(
-            messageable,
+        return await self._resolve_and_deliver(
+            snowflake,
             request,
-            channel_id=snowflake,
             forbidden_reason="discord_permission_denied",
         )
 
@@ -179,13 +164,26 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         if snowflake is None:
             return OutboundDispatchFailed(reason="invalid_discord_id"), 0
 
+        return await self._resolve_and_deliver(
+            snowflake,
+            request,
+            forbidden_reason="discord_permission_denied",
+        )
+
+    async def _resolve_and_deliver(
+        self,
+        snowflake: int,
+        request: OutboundDispatchRequest,
+        *,
+        forbidden_reason: str,
+    ) -> tuple[OutboundDispatchResult, int]:
         channel = self._client.get_channel(snowflake)
         if channel is None:
             try:
                 channel = await self._client.fetch_channel(snowflake)
             except discord.NotFound:
                 return OutboundDispatchFailed(reason="channel_not_found"), 0
-        messageable = _as_messageable(channel)
+        messageable = as_messageable(channel)
         if messageable is None:
             return OutboundDispatchFailed(reason="channel_not_sendable"), 0
 
@@ -193,7 +191,7 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
             messageable,
             request,
             channel_id=snowflake,
-            forbidden_reason="discord_permission_denied",
+            forbidden_reason=forbidden_reason,
         )
 
     async def _dispatch_dm(
@@ -213,7 +211,7 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
             except discord.Forbidden:
                 return OutboundDispatchFailed(reason="dm_blocked_or_forbidden"), 0
 
-        user = _as_user(user_candidate)
+        user = as_user(user_candidate)
         if user is None:
             return OutboundDispatchFailed(reason="dm_user_not_found"), 0
 
@@ -224,7 +222,7 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         except discord.NotFound:
             return OutboundDispatchFailed(reason="discord_not_found"), 0
 
-        messageable = _as_messageable(dm_channel)
+        messageable = as_messageable(dm_channel)
         if messageable is None:
             return OutboundDispatchFailed(reason="channel_not_sendable"), 0
 
@@ -288,22 +286,25 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         forbidden_reason: str,
     ) -> tuple[OutboundDispatchResult, int]:
         max_attempts = 1 if self._retry_policy is None else self._retry_policy.max_attempts
+        last_failure = OutboundDispatchFailed(reason="discord_unexpected_error")
 
         for attempt_index in range(max_attempts):
             try:
                 await attempt()
             except Exception as exc:
-                failure = _failure_from_send_exception(exc, forbidden_reason)
-                if self._retry_policy is None or not _should_retry_send(exc, self._retry_policy):
-                    return failure, attempt_index + 1
-                if attempt_index + 1 >= max_attempts:
-                    return failure, max_attempts
+                last_failure = _failure_from_send_exception(exc, forbidden_reason)
+                if (
+                    self._retry_policy is not None
+                    and _should_retry_send(exc, self._retry_policy)
+                    and attempt_index + 1 < max_attempts
+                ):
+                    await self._sleeper(self._retry_policy.backoff_seconds(attempt_index))
+                    continue
+                return last_failure, attempt_index + 1
             else:
                 return OutboundDispatchDelivered(), attempt_index + 1
 
-            await self._sleeper(self._retry_policy.backoff_seconds(attempt_index))
-
-        raise RuntimeError("unreachable retry loop exit")
+        return last_failure, max_attempts
 
     def _record_final_outcome(
         self,
@@ -404,18 +405,6 @@ def _surface_channel_id(
     if channel_id == "":
         return None
     return channel_id
-
-
-def _as_messageable(candidate: object | None) -> DiscordMessageable | None:
-    if candidate is None or not callable(getattr(candidate, "send", None)):
-        return None
-    return cast(DiscordMessageable, candidate)
-
-
-def _as_user(candidate: object | None) -> DiscordUser | None:
-    if candidate is None or not callable(getattr(candidate, "create_dm", None)):
-        return None
-    return cast(DiscordUser, candidate)
 
 
 def _as_interaction_editor(candidate: object | None) -> DiscordInteractionEditor | None:

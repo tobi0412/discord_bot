@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from discord_bot.adapters.discord._subject_lookup import subject_for_guild_or_none
 from discord_bot.domain.models import (
     CRISIS_ESCALATION_LEVELS,
     CRISIS_SUPPORT_BODY,
     CrisisPackage,
-    GuildId,
     OriginVisibility,
-    SubjectId,
     UserId,
 )
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
@@ -58,7 +57,7 @@ class FeedbackCommandGateway:
         user_id: str,
         message: str,
     ) -> str:
-        subject_id = await self._resolve_subject(guild_id)
+        subject_id = await subject_for_guild_or_none(self._subject_registry, guild_id)
         if subject_id is None:
             return FEEDBACK_UNREGISTERED_REPLY
 
@@ -92,8 +91,3 @@ class FeedbackCommandGateway:
         if not reply.body:
             return FEEDBACK_UNAVAILABLE_REPLY
         return reply.body
-
-    async def _resolve_subject(self, guild_id: str | None) -> SubjectId | None:
-        if guild_id is None:
-            return None
-        return await self._subject_registry.subject_for_guild(GuildId(guild_id))

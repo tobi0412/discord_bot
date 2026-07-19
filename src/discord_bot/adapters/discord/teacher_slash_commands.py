@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import logging
+from collections.abc import Awaitable, Callable
 
 import discord
 from discord import app_commands
@@ -12,33 +12,29 @@ from discord_bot.adapters.discord.follow_up_command_gateway import FollowUpComma
 from discord_bot.adapters.discord.memory_command_gateway import MemoryCommandGateway
 from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
 from discord_bot.adapters.discord.teacher_document_extraction import (
-    MAX_DOCUMENT_BYTES,
-    TeacherDocumentExtractionResult,
     TeacherDocumentRejected,
-    extract_teacher_document,
-    is_supported_document,
+    extract_from_attachment,
 )
-
-LOGGER = logging.getLogger(__name__)
 
 MISSING_MATERIAL_REPLY = (
     "No recibí contenido: escribí el material en `contenido` o adjuntá un "
     "archivo .txt/.md en `archivo`."
 )
 
+ReplyFactory = Callable[[], Awaitable[str]]
 
-async def _extract_slash_attachment(
-    attachment: discord.Attachment,
-) -> TeacherDocumentExtractionResult:
-    if not is_supported_document(attachment.filename) or attachment.size > MAX_DOCUMENT_BYTES:
-        return extract_teacher_document(
-            filename=attachment.filename, size=attachment.size, data=None
-        )
-    try:
-        data: bytes | None = await attachment.read()
-    except discord.HTTPException:
-        data = None
-    return extract_teacher_document(filename=attachment.filename, size=attachment.size, data=data)
+
+def _guild_id(interaction: discord.Interaction) -> str | None:
+    return str(interaction.guild_id) if interaction.guild_id else None
+
+
+async def _run_ephemeral(
+    interaction: discord.Interaction,
+    reply_factory: ReplyFactory,
+) -> None:
+    await interaction.response.defer(ephemeral=True)
+    reply = await reply_factory()
+    await interaction.followup.send(reply, ephemeral=True)
 
 
 def _interaction_role_ids(interaction: discord.Interaction) -> tuple[str, ...]:
@@ -59,15 +55,16 @@ def register_teacher_commands(
     )
     @app_commands.describe(texto="Texto con las novedades (fechas, reglas, modalidad)")
     async def actualizar_catedra(interaction: discord.Interaction, texto: str) -> None:
-        await interaction.response.defer(ephemeral=True)
-        reply = await gateway.handle_actualizar_catedra(
-            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
-            channel_id=str(interaction.channel_id),
-            user_id=str(interaction.user.id),
-            role_ids=_interaction_role_ids(interaction),
-            text=texto,
+        await _run_ephemeral(
+            interaction,
+            lambda: gateway.handle_actualizar_catedra(
+                guild_id=_guild_id(interaction),
+                channel_id=str(interaction.channel_id),
+                user_id=str(interaction.user.id),
+                role_ids=_interaction_role_ids(interaction),
+                text=texto,
+            ),
         )
-        await interaction.followup.send(reply, ephemeral=True)
 
     @app_commands.command(
         name="confirmar-catedra",
@@ -82,16 +79,17 @@ def register_teacher_commands(
         borrador: str,
         campos: str,
     ) -> None:
-        await interaction.response.defer(ephemeral=True)
-        reply = await gateway.handle_confirmar_catedra(
-            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
-            channel_id=str(interaction.channel_id),
-            user_id=str(interaction.user.id),
-            role_ids=_interaction_role_ids(interaction),
-            draft_id=borrador,
-            fields_raw=campos,
+        await _run_ephemeral(
+            interaction,
+            lambda: gateway.handle_confirmar_catedra(
+                guild_id=_guild_id(interaction),
+                channel_id=str(interaction.channel_id),
+                user_id=str(interaction.user.id),
+                role_ids=_interaction_role_ids(interaction),
+                draft_id=borrador,
+                fields_raw=campos,
+            ),
         )
-        await interaction.followup.send(reply, ephemeral=True)
 
     @app_commands.command(
         name="incorporar-material",
@@ -112,7 +110,7 @@ def register_teacher_commands(
         content = (contenido or "").strip()
         source_label = fuente
         if archivo is not None:
-            extraction = await _extract_slash_attachment(archivo)
+            extraction = await extract_from_attachment(archivo)
             if isinstance(extraction, TeacherDocumentRejected):
                 await interaction.followup.send(extraction.body, ephemeral=True)
                 return
@@ -122,7 +120,7 @@ def register_teacher_commands(
             await interaction.followup.send(MISSING_MATERIAL_REPLY, ephemeral=True)
             return
         reply = await gateway.handle_incorporar_material(
-            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
+            guild_id=_guild_id(interaction),
             channel_id=str(interaction.channel_id),
             user_id=str(interaction.user.id),
             role_ids=_interaction_role_ids(interaction),
@@ -136,19 +134,44 @@ def register_teacher_commands(
         description="Publicar el resumen de feedback voluntario en el canal de digest",
     )
     async def digest_feedback(interaction: discord.Interaction) -> None:
-        await interaction.response.defer(ephemeral=True)
-        reply = await gateway.handle_digest_feedback(
-            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
-            channel_id=str(interaction.channel_id),
-            user_id=str(interaction.user.id),
-            role_ids=_interaction_role_ids(interaction),
+        await _run_ephemeral(
+            interaction,
+            lambda: gateway.handle_digest_feedback(
+                guild_id=_guild_id(interaction),
+                channel_id=str(interaction.channel_id),
+                user_id=str(interaction.user.id),
+                role_ids=_interaction_role_ids(interaction),
+            ),
         )
-        await interaction.followup.send(reply, ephemeral=True)
 
     tree.add_command(actualizar_catedra)
     tree.add_command(confirmar_catedra)
     tree.add_command(incorporar_material)
     tree.add_command(digest_feedback)
+
+
+def _register_seguimiento_command(
+    tree: app_commands.CommandTree,
+    gateway: FollowUpCommandGateway,
+    *,
+    name: str,
+    description: str,
+    enabled: bool,
+) -> None:
+    follow_up_enabled = enabled
+
+    @app_commands.command(name=name, description=description)
+    async def seguimiento(interaction: discord.Interaction) -> None:
+        async def reply() -> str:
+            return await gateway.handle_seguimiento(
+                guild_id=_guild_id(interaction),
+                user_id=str(interaction.user.id),
+                enabled=follow_up_enabled,
+            )
+
+        await _run_ephemeral(interaction, reply)
+
+    tree.add_command(seguimiento)
 
 
 def register_follow_up_commands(
@@ -157,34 +180,20 @@ def register_follow_up_commands(
 ) -> None:
     """Register the student follow-up opt-in slash commands."""
 
-    @app_commands.command(
+    _register_seguimiento_command(
+        tree,
+        gateway,
         name="seguimiento-activar",
         description="Activar el seguimiento proactivo por DM para esta materia",
+        enabled=True,
     )
-    async def seguimiento_activar(interaction: discord.Interaction) -> None:
-        await interaction.response.defer(ephemeral=True)
-        reply = await gateway.handle_seguimiento(
-            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
-            user_id=str(interaction.user.id),
-            enabled=True,
-        )
-        await interaction.followup.send(reply, ephemeral=True)
-
-    @app_commands.command(
+    _register_seguimiento_command(
+        tree,
+        gateway,
         name="seguimiento-desactivar",
         description="Desactivar el seguimiento proactivo por DM para esta materia",
+        enabled=False,
     )
-    async def seguimiento_desactivar(interaction: discord.Interaction) -> None:
-        await interaction.response.defer(ephemeral=True)
-        reply = await gateway.handle_seguimiento(
-            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
-            user_id=str(interaction.user.id),
-            enabled=False,
-        )
-        await interaction.followup.send(reply, ephemeral=True)
-
-    tree.add_command(seguimiento_activar)
-    tree.add_command(seguimiento_desactivar)
 
 
 def register_feedback_commands(
@@ -201,13 +210,14 @@ def register_feedback_commands(
         mensaje="Tu comentario sobre la cursada, el material o el asistente",
     )
     async def feedback(interaction: discord.Interaction, mensaje: str) -> None:
-        await interaction.response.defer(ephemeral=True)
-        reply = await gateway.handle_feedback(
-            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
-            user_id=str(interaction.user.id),
-            message=mensaje,
+        await _run_ephemeral(
+            interaction,
+            lambda: gateway.handle_feedback(
+                guild_id=_guild_id(interaction),
+                user_id=str(interaction.user.id),
+                message=mensaje,
+            ),
         )
-        await interaction.followup.send(reply, ephemeral=True)
 
     tree.add_command(feedback)
 
@@ -223,36 +233,39 @@ def register_memory_commands(
         description="Ver el resumen de tu memoria guardada para esta materia",
     )
     async def mi_historial(interaction: discord.Interaction) -> None:
-        await interaction.response.defer(ephemeral=True)
-        reply = await gateway.handle_mi_historial(
-            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
-            user_id=str(interaction.user.id),
+        await _run_ephemeral(
+            interaction,
+            lambda: gateway.handle_mi_historial(
+                guild_id=_guild_id(interaction),
+                user_id=str(interaction.user.id),
+            ),
         )
-        await interaction.followup.send(reply, ephemeral=True)
 
     @app_commands.command(
         name="borrar-historial",
         description="Borrar tu memoria guardada para esta materia",
     )
     async def borrar_historial(interaction: discord.Interaction) -> None:
-        await interaction.response.defer(ephemeral=True)
-        reply = await gateway.handle_borrar_historial(
-            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
-            user_id=str(interaction.user.id),
+        await _run_ephemeral(
+            interaction,
+            lambda: gateway.handle_borrar_historial(
+                guild_id=_guild_id(interaction),
+                user_id=str(interaction.user.id),
+            ),
         )
-        await interaction.followup.send(reply, ephemeral=True)
 
     @app_commands.command(
         name="restablecer-perfil",
         description="Restablecer tu perfil y preferencias para esta materia",
     )
     async def restablecer_perfil(interaction: discord.Interaction) -> None:
-        await interaction.response.defer(ephemeral=True)
-        reply = await gateway.handle_restablecer_perfil(
-            guild_id=str(interaction.guild_id) if interaction.guild_id else None,
-            user_id=str(interaction.user.id),
+        await _run_ephemeral(
+            interaction,
+            lambda: gateway.handle_restablecer_perfil(
+                guild_id=_guild_id(interaction),
+                user_id=str(interaction.user.id),
+            ),
         )
-        await interaction.followup.send(reply, ephemeral=True)
 
     tree.add_command(mi_historial)
     tree.add_command(borrar_historial)

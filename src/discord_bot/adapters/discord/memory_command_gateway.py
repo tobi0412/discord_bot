@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from discord_bot.domain.models import GuildId, StmSnapshot, SubjectId, UserId
+from discord_bot.adapters.discord._subject_lookup import subject_for_guild_or_none
+from discord_bot.domain.models import StmSnapshot, UserId
 from discord_bot.domain.ports.follow_up_store import FollowUpStore
 from discord_bot.domain.ports.student_memory_admin import StudentMemoryAdmin
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
@@ -43,7 +44,7 @@ class MemoryCommandGateway:
         self._follow_up_store = follow_up_store
 
     async def handle_mi_historial(self, *, guild_id: str | None, user_id: str) -> str:
-        subject_id = await self._resolve_subject(guild_id)
+        subject_id = await subject_for_guild_or_none(self._subject_registry, guild_id)
         if subject_id is None:
             return MEMORY_UNREGISTERED_REPLY
         snapshot = await self._admin.summary(user_id=UserId(user_id), subject_id=subject_id)
@@ -52,25 +53,20 @@ class MemoryCommandGateway:
         return _summary_reply(snapshot)
 
     async def handle_borrar_historial(self, *, guild_id: str | None, user_id: str) -> str:
-        subject_id = await self._resolve_subject(guild_id)
+        subject_id = await subject_for_guild_or_none(self._subject_registry, guild_id)
         if subject_id is None:
             return MEMORY_UNREGISTERED_REPLY
         await self._admin.clear(user_id=UserId(user_id), subject_id=subject_id)
         return MEMORY_CLEARED_REPLY
 
     async def handle_restablecer_perfil(self, *, guild_id: str | None, user_id: str) -> str:
-        subject_id = await self._resolve_subject(guild_id)
+        subject_id = await subject_for_guild_or_none(self._subject_registry, guild_id)
         if subject_id is None:
             return MEMORY_UNREGISTERED_REPLY
         await self._follow_up_store.reset_preferences(
             user_id=UserId(user_id), subject_id=subject_id
         )
         return PROFILE_RESET_REPLY
-
-    async def _resolve_subject(self, guild_id: str | None) -> SubjectId | None:
-        if guild_id is None:
-            return None
-        return await self._subject_registry.subject_for_guild(GuildId(guild_id))
 
 
 def _summary_reply(snapshot: StmSnapshot) -> str:

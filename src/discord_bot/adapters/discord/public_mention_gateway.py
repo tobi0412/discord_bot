@@ -8,12 +8,10 @@ from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
+from discord_bot.adapters.discord._membership import participant_role
 from discord_bot.adapters.discord.teacher_document_extraction import (
-    MAX_DOCUMENT_BYTES,
-    TeacherDocumentExtractionResult,
     TeacherDocumentRejected,
-    extract_teacher_document,
-    is_supported_document,
+    extract_from_attachment,
 )
 from discord_bot.domain.models import (
     AssistanceMode,
@@ -202,24 +200,6 @@ def _student_code_attachments(message: DiscordMessage) -> tuple[StudentCodeAttac
     )
 
 
-async def _extract_attachment(
-    attachment: DiscordAttachment,
-) -> TeacherDocumentExtractionResult:
-    if not is_supported_document(attachment.filename):
-        return extract_teacher_document(
-            filename=attachment.filename, size=attachment.size, data=None
-        )
-    if attachment.size > MAX_DOCUMENT_BYTES:
-        return extract_teacher_document(
-            filename=attachment.filename, size=attachment.size, data=None
-        )
-    try:
-        data = await attachment.read()
-    except Exception:
-        data = None
-    return extract_teacher_document(filename=attachment.filename, size=attachment.size, data=data)
-
-
 class StudentMessageGateway:
     """Accept public @mentions and DMs, then hand sanitized turns to the application."""
 
@@ -323,7 +303,10 @@ class StudentMessageGateway:
                 user_id=UserId(str(message.author.id)),
                 message=extraction.message,
                 origin_visibility=OriginVisibility.PUBLIC,
-                role=_participant_role(author=message.author, registration=registration),
+                role=participant_role(
+                    role_ids=tuple(str(role.id) for role in message.author.roles),
+                    registration=registration,
+                ),
                 channel=ChannelMetadata(
                     discord_surface=DiscordSurface.STUDENT_PUBLIC,
                     channel_id=channel_id,
@@ -349,7 +332,10 @@ class StudentMessageGateway:
     ) -> bool:
         if self._crisis_command_handler is None:
             return False
-        role = _participant_role(author=message.author, registration=registration)
+        role = participant_role(
+            role_ids=tuple(str(role.id) for role in message.author.roles),
+            registration=registration,
+        )
         if role not in (ParticipantRole.TEACHER, ParticipantRole.ASSISTANT):
             return False
         stripped = _strip_bot_mention(message.content, bot_user_id=bot_user_id)
@@ -408,7 +394,7 @@ class StudentMessageGateway:
 
         attachment = _first_attachment(message)
         if attachment is not None:
-            extraction = await _extract_attachment(attachment)
+            extraction = await extract_from_attachment(attachment)
             if isinstance(extraction, TeacherDocumentRejected):
                 await self._dispatch_channel_note(
                     body=extraction.body,
@@ -696,21 +682,6 @@ def _mentions_bot(mentions: Sequence[DiscordMention], bot_user_id: str) -> bool:
 def _strip_bot_mention(content: str, *, bot_user_id: str) -> str:
     pattern = re.compile(rf"<@!?{re.escape(bot_user_id)}>")
     return pattern.sub("", content).strip()
-
-
-def _participant_role(
-    *,
-    author: DiscordAuthor,
-    registration: SubjectRegistration,
-) -> ParticipantRole:
-    role_ids = {str(role.id) for role in author.roles}
-    if str(registration.teacher_role_id) in role_ids:
-        return ParticipantRole.TEACHER
-    if str(registration.assistant_role_id) in role_ids:
-        return ParticipantRole.ASSISTANT
-    if str(registration.student_role_id) in role_ids:
-        return ParticipantRole.STUDENT
-    return ParticipantRole.UNKNOWN
 
 
 def _no_subject_prompt() -> str:

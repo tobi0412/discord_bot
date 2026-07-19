@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
+from discord_bot.adapters.discord._membership import participant_role, surface_for_channel
 from discord_bot.domain.models import (
     AssistanceMode,
     ConfigStoreField,
@@ -14,7 +15,6 @@ from discord_bot.domain.models import (
     GuildId,
     ParticipantRole,
     SubjectId,
-    SubjectRegistration,
     TeacherCommand,
     TeacherIngestRequest,
     TeacherIngestResult,
@@ -98,10 +98,10 @@ class TeacherCommandGateway:
         if registration is None:
             return UNREGISTERED_GUILD_REPLY
 
-        surface = _surface_for_channel(channel_id=channel_id, registration=registration)
+        surface = surface_for_channel(channel_id=channel_id, registration=registration)
         if surface not in (DiscordSurface.TEACHER_MATERIAL, DiscordSurface.TEACHER_DIGEST):
             return WRONG_CHANNEL_REPLY
-        role = _participant_role(role_ids=role_ids, registration=registration)
+        role = participant_role(role_ids=role_ids, registration=registration)
         if role not in (ParticipantRole.TEACHER, ParticipantRole.ASSISTANT):
             return UNAUTHORIZED_DIGEST_REPLY
 
@@ -211,11 +211,11 @@ class TeacherCommandGateway:
         if registration is None:
             return UNREGISTERED_GUILD_REPLY
 
-        surface = _surface_for_channel(channel_id=channel_id, registration=registration)
+        surface = surface_for_channel(channel_id=channel_id, registration=registration)
         if surface is not DiscordSurface.TEACHER_MATERIAL:
             return WRONG_CHANNEL_REPLY
 
-        role = _participant_role(role_ids=role_ids, registration=registration)
+        role = participant_role(role_ids=role_ids, registration=registration)
         request = builder(subject_id, role, surface)
         result = await self._ingest_handler(request)
         return await self._publish_result(
@@ -256,32 +256,3 @@ def _parse_fields(fields_raw: str) -> tuple[ConfigStoreField, ...] | None:
         except ValueError:
             return None
     return tuple(fields)
-
-
-def _surface_for_channel(
-    *,
-    channel_id: str,
-    registration: SubjectRegistration,
-) -> DiscordSurface | None:
-    mapping = {
-        str(registration.student_public_channel_id): DiscordSurface.STUDENT_PUBLIC,
-        str(registration.teacher_material_channel_id): DiscordSurface.TEACHER_MATERIAL,
-        str(registration.teacher_digest_channel_id): DiscordSurface.TEACHER_DIGEST,
-        str(registration.teacher_crisis_channel_id): DiscordSurface.TEACHER_CRISIS,
-    }
-    return mapping.get(str(channel_id))
-
-
-def _participant_role(
-    *,
-    role_ids: Sequence[str],
-    registration: SubjectRegistration,
-) -> ParticipantRole:
-    normalized = {str(role_id) for role_id in role_ids}
-    if str(registration.teacher_role_id) in normalized:
-        return ParticipantRole.TEACHER
-    if str(registration.assistant_role_id) in normalized:
-        return ParticipantRole.ASSISTANT
-    if str(registration.student_role_id) in normalized:
-        return ParticipantRole.STUDENT
-    return ParticipantRole.UNKNOWN

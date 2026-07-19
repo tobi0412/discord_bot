@@ -9,7 +9,13 @@ from typing import Protocol, cast
 
 import discord
 
-from discord_bot.adapters.discord._discord_shims import discord_error_reason, parse_snowflake
+from discord_bot.adapters.discord._discord_shims import (
+    DiscordMessageable,
+    as_messageable,
+    as_user,
+    discord_error_reason,
+    parse_snowflake,
+)
 from discord_bot.domain.models import (
     CrisisDmHistoryFetched,
     CrisisDmHistoryFetchFailed,
@@ -38,19 +44,9 @@ from discord_bot.domain.ports.crisis_thread_gateway import CrisisThreadGateway
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
 
 
-class DiscordMessageable(Protocol):
-    async def send(self, content: str = "", **kwargs: object) -> object:
-        """Send a message to a Discord channel/thread."""
-
-
 class DiscordThreadParent(Protocol):
     async def create_thread(self, **kwargs: object) -> object:
         """Create a Discord thread under this channel."""
-
-
-class DiscordUser(Protocol):
-    async def create_dm(self) -> object:
-        """Return a DM channel for this user."""
 
 
 class DiscordHistoryChannel(Protocol):
@@ -129,7 +125,7 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
 
         try:
             thread_candidate = await parent.create_thread(name=f"crisis-{package.case_id}")
-            thread = _as_messageable(thread_candidate)
+            thread = as_messageable(thread_candidate)
             if thread is None:
                 return CrisisThreadDeliveryFailed(reason="thread_not_sendable")
             await thread.send(_format_package(package))
@@ -218,7 +214,7 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
             except Exception as exc:
                 return _dm_fetch_failure_from_exception(exc)
 
-        user = _as_user(user_candidate)
+        user = as_user(user_candidate)
         if user is None:
             return CrisisDmHistoryFetchFailed(reason="dm_user_not_found")
 
@@ -261,7 +257,7 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
             return channel
         if isinstance(channel, CrisisThreadDeliveryUnavailable):
             return channel
-        thread = _as_messageable(channel)
+        thread = as_messageable(channel)
         if thread is None:
             return CrisisThreadDeliveryFailed(reason="thread_not_sendable")
         return thread
@@ -377,18 +373,6 @@ def _as_thread_parent(candidate: object | None) -> DiscordThreadParent | None:
     if candidate is None or not callable(getattr(candidate, "create_thread", None)):
         return None
     return cast(DiscordThreadParent, candidate)
-
-
-def _as_messageable(candidate: object | None) -> DiscordMessageable | None:
-    if candidate is None or not callable(getattr(candidate, "send", None)):
-        return None
-    return cast(DiscordMessageable, candidate)
-
-
-def _as_user(candidate: object | None) -> DiscordUser | None:
-    if candidate is None or not callable(getattr(candidate, "create_dm", None)):
-        return None
-    return cast(DiscordUser, candidate)
 
 
 def _as_history_channel(candidate: object | None) -> DiscordHistoryChannel | None:
