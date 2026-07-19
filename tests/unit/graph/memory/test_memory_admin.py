@@ -76,6 +76,33 @@ async def test_summary_none_when_session_expired() -> None:
     assert await admin.summary(user_id=_USER, subject_id=_SUBJECT) is None
 
 
+async def test_summary_reconciles_stale_pointer_against_checkpoint() -> None:
+    # Regression: the pointer mirror is stale (its last_turn_at would read as
+    # expired), but the checkpoint STM shows recent activity. summary must
+    # reconcile like the runner/sweep and return the snapshot, not "no memory".
+    store, saver = InMemoryStore(), InMemorySaver()
+    mem = SessionMemory(store=store, saver=saver)
+    await mem.put_pointer(
+        user_id=_USER,
+        subject_id=_SUBJECT,
+        pointer=SessionPointer(
+            "t-1", _NOW - timedelta(minutes=45), "límites", OriginVisibility.PUBLIC
+        ),
+    )
+    recent = StmSnapshot(
+        subject_id=_SUBJECT,
+        active_intent="límites",
+        last_turn_at=_NOW - timedelta(minutes=5),
+        confidence=None,
+        active_specialist=ActiveSpecialist.TUTOR,
+    )
+    await write_stm_checkpoint(
+        saver, user_id=_USER, subject_id=_SUBJECT, session_token="t-1", snapshot=recent
+    )
+    admin = _admin(mem, FakeDmSubjectBinding(), [_NOW])
+    assert await admin.summary(user_id=_USER, subject_id=_SUBJECT) == recent
+
+
 async def test_clear_wipes_partition_and_matching_binding() -> None:
     store, saver = InMemoryStore(), InMemorySaver()
     mem = SessionMemory(store=store, saver=saver)

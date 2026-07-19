@@ -9,6 +9,7 @@ from typing import Protocol, cast
 
 import discord
 
+from discord_bot.adapters.discord._discord_shims import discord_error_reason, parse_snowflake
 from discord_bot.domain.models import (
     CrisisDmHistoryFetched,
     CrisisDmHistoryFetchFailed,
@@ -206,7 +207,7 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
         if not self._client.is_ready():
             return CrisisDmHistoryFetchUnavailable()
 
-        snowflake = _parse_snowflake(str(user_id))
+        snowflake = parse_snowflake(str(user_id))
         if snowflake is None:
             return CrisisDmHistoryFetchFailed(reason="invalid_discord_id")
 
@@ -242,7 +243,7 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
         if registration is None:
             return CrisisThreadDeliveryFailed(reason="subject_registration_missing")
 
-        snowflake = _parse_snowflake(str(registration.teacher_crisis_channel_id))
+        snowflake = parse_snowflake(str(registration.teacher_crisis_channel_id))
         if snowflake is None:
             return CrisisThreadDeliveryFailed(reason="invalid_discord_id")
 
@@ -252,7 +253,7 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
         self,
         thread_ref: CrisisThreadRef,
     ) -> _ThreadLookupResult:
-        snowflake = _parse_snowflake(str(thread_ref))
+        snowflake = parse_snowflake(str(thread_ref))
         if snowflake is None:
             return CrisisThreadDeliveryFailed(reason="invalid_discord_id")
         channel = await self._channel_by_id(snowflake, not_found_reason="crisis_thread_not_found")
@@ -345,46 +346,31 @@ def _history_message_from_discord(message: object, *, student_id: int) -> Crisis
 def _thread_failure_from_exception(
     exc: BaseException,
 ) -> CrisisThreadDeliveryFailed:
-    if isinstance(exc, discord.Forbidden):
-        return CrisisThreadDeliveryFailed(reason="discord_permission_denied")
-    if isinstance(exc, discord.NotFound):
-        return CrisisThreadDeliveryFailed(reason="discord_not_found")
-    if isinstance(exc, discord.HTTPException):
-        return CrisisThreadDeliveryFailed(reason="discord_http_error")
-    return CrisisThreadDeliveryFailed(reason="discord_unexpected_error")
+    return CrisisThreadDeliveryFailed(
+        reason=discord_error_reason(
+            exc, forbidden="discord_permission_denied", not_found="discord_not_found"
+        )
+    )
 
 
 def _transcript_publish_failure_from_exception(
     exc: BaseException,
 ) -> CrisisTranscriptExpansionPublishFailed:
-    if isinstance(exc, discord.Forbidden):
-        return CrisisTranscriptExpansionPublishFailed(reason="discord_permission_denied")
-    if isinstance(exc, discord.NotFound):
-        return CrisisTranscriptExpansionPublishFailed(reason="discord_not_found")
-    if isinstance(exc, discord.HTTPException):
-        return CrisisTranscriptExpansionPublishFailed(reason="discord_http_error")
-    return CrisisTranscriptExpansionPublishFailed(reason="discord_unexpected_error")
+    return CrisisTranscriptExpansionPublishFailed(
+        reason=discord_error_reason(
+            exc, forbidden="discord_permission_denied", not_found="discord_not_found"
+        )
+    )
 
 
 def _dm_fetch_failure_from_exception(
     exc: BaseException,
 ) -> CrisisDmHistoryFetchFailed:
-    if isinstance(exc, discord.Forbidden):
-        return CrisisDmHistoryFetchFailed(reason="dm_blocked_or_forbidden")
-    if isinstance(exc, discord.NotFound):
-        return CrisisDmHistoryFetchFailed(reason="dm_user_not_found")
-    if isinstance(exc, discord.HTTPException):
-        return CrisisDmHistoryFetchFailed(reason="discord_http_error")
-    return CrisisDmHistoryFetchFailed(reason="discord_unexpected_error")
-
-
-def _parse_snowflake(raw_value: str) -> int | None:
-    if raw_value.strip() == "":
-        return None
-    try:
-        return int(raw_value)
-    except ValueError:
-        return None
+    return CrisisDmHistoryFetchFailed(
+        reason=discord_error_reason(
+            exc, forbidden="dm_blocked_or_forbidden", not_found="dm_user_not_found"
+        )
+    )
 
 
 def _as_thread_parent(candidate: object | None) -> DiscordThreadParent | None:

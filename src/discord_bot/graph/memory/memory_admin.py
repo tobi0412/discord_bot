@@ -17,6 +17,7 @@ from discord_bot.domain.ports.dm_subject_binding import DmSubjectBinding
 from discord_bot.domain.session_resolver import (
     DEFAULT_SESSION_INACTIVITY_TIMEOUT,
     SessionReuse,
+    reconcile_session_pointer,
     resolve_session,
 )
 from discord_bot.graph.memory.session_memory import SessionMemory
@@ -42,17 +43,24 @@ class CheckpointerStudentMemoryAdmin:
         pointer = await self._session_memory.get_pointer(user_id=user_id, subject_id=subject_id)
         if pointer is None:
             return None
+        # Reconcile against the checkpoint before deciding expiry: persistence can
+        # outpace the pointer mirror, so a raw pointer.last_turn_at may be stale and
+        # wrongly read as expired. This matches the runner and the retention sweep.
+        checkpoint_stm = await self._session_memory.read_stm(
+            user_id=user_id, subject_id=subject_id, session_token=pointer.session_token
+        )
+        effective_pointer = reconcile_session_pointer(
+            pointer=pointer, checkpoint_stm=checkpoint_stm
+        )
         decision = resolve_session(
-            session_token=pointer.session_token,
-            last_turn_at=pointer.last_turn_at,
+            session_token=effective_pointer.session_token if effective_pointer else None,
+            last_turn_at=effective_pointer.last_turn_at if effective_pointer else None,
             now=self._now(),
             timeout=self._timeout,
         )
         if not isinstance(decision, SessionReuse):
             return None
-        return await self._session_memory.read_stm(
-            user_id=user_id, subject_id=subject_id, session_token=decision.session_token
-        )
+        return checkpoint_stm
 
     async def clear(self, *, user_id: UserId, subject_id: SubjectId) -> None:
         await self._session_memory.clear_session(user_id=user_id, subject_id=subject_id)

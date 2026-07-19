@@ -25,3 +25,6 @@ wheels/
 # Test coverage
 .coverage
 htmlcov/
+
+# Tickets
+docs/tickets/

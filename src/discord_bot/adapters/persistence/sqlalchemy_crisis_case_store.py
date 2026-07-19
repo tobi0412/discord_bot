@@ -14,6 +14,7 @@ from discord_bot.adapters.persistence.models import (
     CrisisCaseRow,
     CrisisTranscriptAccessAuditRow,
 )
+from discord_bot.adapters.persistence.session_locks import session_lock
 from discord_bot.domain.models import (
     CrisisCase,
     CrisisCaseClosureAudit,
@@ -43,7 +44,7 @@ class SqlAlchemyCrisisCaseStore(CrisisCaseStore):
     ) -> None:
         self._session = session
         self._case_id_factory = case_id_factory or _default_case_id
-        self._lock = asyncio.Lock()
+        self._lock = session_lock(session)
 
     async def find_active_case(
         self,

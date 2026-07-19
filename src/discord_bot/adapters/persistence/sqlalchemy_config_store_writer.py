@@ -18,6 +18,7 @@ from discord_bot.adapters.persistence.models import (
     ConfigStoreFieldHistoryRow,
     ConfigStoreFieldRow,
 )
+from discord_bot.adapters.persistence.session_locks import session_lock
 from discord_bot.domain.models import (
     ConfigStoreField,
     ConfigStoreFieldValue,
@@ -51,7 +52,7 @@ class SqlAlchemyConfigStoreWriter(ConfigStoreWriter):
         self._session = session
         self._now = now or (lambda: datetime.now(UTC))
         self._source_version_factory = source_version_factory or _default_source_version
-        self._lock = asyncio.Lock()
+        self._lock = session_lock(session)
 
     async def publish_field(
         self,

@@ -11,6 +11,7 @@ from discord_bot.adapters.persistence.config_store_row_mapping import (
     map_row_text_to_config_store_value,
 )
 from discord_bot.adapters.persistence.models import ConfigStoreFieldRow
+from discord_bot.adapters.persistence.session_locks import session_lock
 from discord_bot.domain.models import (
     ConfigStoreField,
     ConfigStoreFieldAvailable,
@@ -27,7 +28,7 @@ class SqlAlchemyConfigStore(ConfigStore):
 
     def __init__(self, session: Session) -> None:
         self._session = session
-        self._lock = asyncio.Lock()
+        self._lock = session_lock(session)
 
     async def get_field(
         self,
@@ -61,8 +62,3 @@ class SqlAlchemyConfigStore(ConfigStore):
             value=value,
             source_version=SourceVersion(row.source_version),
         )
-
-
-def config_store_from_session(session: Session) -> ConfigStore:
-    """Return a ConfigStore backed by the given SQLAlchemy session."""
-    return SqlAlchemyConfigStore(session)

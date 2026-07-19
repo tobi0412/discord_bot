@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.models import DmDisambiguationPendingRow
+from discord_bot.adapters.persistence.session_locks import session_lock
 from discord_bot.domain.models import DmDisambiguationPending, SubjectId, UserId
 from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationStore
 
@@ -20,7 +21,7 @@ class SqlAlchemyDmDisambiguationStore(DmDisambiguationStore):
     def __init__(self, session: Session, *, now: Callable[[], datetime] | None = None) -> None:
         self._session = session
         self._now = now or (lambda: datetime.now(UTC))
-        self._lock = asyncio.Lock()
+        self._lock = session_lock(session)
 
     async def load_pending(self, *, user_id: UserId) -> DmDisambiguationPending | None:
         async with self._lock:

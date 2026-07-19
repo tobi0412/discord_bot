@@ -21,7 +21,6 @@ from discord_bot.adapters.discord.teacher_document_extraction import (
 
 LOGGER = logging.getLogger(__name__)
 
-PROCESSING_FALLBACK_REPLY = "No pude procesar el comando; volvé a intentarlo."
 MISSING_MATERIAL_REPLY = (
     "No recibí contenido: escribí el material en `contenido` o adjuntá un "
     "archivo .txt/.md en `archivo`."

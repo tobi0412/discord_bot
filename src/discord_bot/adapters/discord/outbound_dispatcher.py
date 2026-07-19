@@ -8,6 +8,7 @@ from typing import Protocol, cast
 
 import discord
 
+from discord_bot.adapters.discord._discord_shims import discord_error_reason, parse_snowflake
 from discord_bot.domain.models import DiscordSurface, SubjectRegistration
 from discord_bot.domain.ports.outbound_delivery_observer import OutboundDeliveryObserver
 from discord_bot.domain.ports.outbound_delivery_retry import OutboundDeliveryRetryPolicy
@@ -138,7 +139,7 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         self,
         request: OutboundDispatchRequest,
     ) -> tuple[OutboundDispatchResult, int]:
-        snowflake = _parse_snowflake(request.publish_target.channel_id or "")
+        snowflake = parse_snowflake(request.publish_target.channel_id or "")
         if snowflake is None:
             return OutboundDispatchFailed(reason="invalid_discord_id"), 0
 
@@ -174,7 +175,7 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         if channel_id is None:
             return OutboundDispatchFailed(reason="surface_channel_missing"), 0
 
-        snowflake = _parse_snowflake(channel_id)
+        snowflake = parse_snowflake(channel_id)
         if snowflake is None:
             return OutboundDispatchFailed(reason="invalid_discord_id"), 0
 
@@ -199,7 +200,7 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         self,
         request: OutboundDispatchRequest,
     ) -> tuple[OutboundDispatchResult, int]:
-        snowflake = _parse_snowflake(str(request.user_id).strip())
+        snowflake = parse_snowflake(str(request.user_id).strip())
         if snowflake is None:
             return OutboundDispatchFailed(reason="invalid_discord_id"), 0
 
@@ -262,7 +263,7 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
             return OutboundDispatchFailed(reason="edit_target_missing"), 0
 
         edit_target = delivery_options.edit_target
-        interaction_id = _parse_snowflake(edit_target.interaction_id)
+        interaction_id = parse_snowflake(edit_target.interaction_id)
         if interaction_id is None:
             return OutboundDispatchFailed(reason="invalid_edit_target"), 0
 
@@ -343,7 +344,7 @@ def _build_send_kwargs(
     send_kwargs: dict[str, object] = {}
 
     if delivery_options.reply_to_message_id is not None:
-        reply_id = _parse_snowflake(delivery_options.reply_to_message_id)
+        reply_id = parse_snowflake(delivery_options.reply_to_message_id)
         if reply_id is None:
             return OutboundDispatchFailed(reason="invalid_reply_target")
         if channel_id is None:
@@ -377,13 +378,9 @@ def _failure_from_send_exception(
     exc: BaseException,
     forbidden_reason: str,
 ) -> OutboundDispatchFailed:
-    if isinstance(exc, discord.Forbidden):
-        return OutboundDispatchFailed(reason=forbidden_reason)
-    if isinstance(exc, discord.NotFound):
-        return OutboundDispatchFailed(reason="discord_not_found")
-    if isinstance(exc, discord.HTTPException):
-        return OutboundDispatchFailed(reason="discord_http_error")
-    return OutboundDispatchFailed(reason="discord_unexpected_error")
+    return OutboundDispatchFailed(
+        reason=discord_error_reason(exc, forbidden=forbidden_reason, not_found="discord_not_found")
+    )
 
 
 def _should_retry_send(
@@ -407,15 +404,6 @@ def _surface_channel_id(
     if channel_id == "":
         return None
     return channel_id
-
-
-def _parse_snowflake(raw_value: str) -> int | None:
-    if raw_value == "":
-        return None
-    try:
-        return int(raw_value)
-    except ValueError:
-        return None
 
 
 def _as_messageable(candidate: object | None) -> DiscordMessageable | None:

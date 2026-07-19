@@ -8,6 +8,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.models import FollowUpPreferencesRow
+from discord_bot.adapters.persistence.session_locks import session_lock
 from discord_bot.domain.models import FollowUpPreferences, SubjectId, UserId
 from discord_bot.domain.ports.follow_up_store import FollowUpStore
 
@@ -17,7 +18,7 @@ class SqlAlchemyFollowUpStore(FollowUpStore):
 
     def __init__(self, session: Session) -> None:
         self._session = session
-        self._lock = asyncio.Lock()
+        self._lock = session_lock(session)
 
     async def get_preferences(
         self,

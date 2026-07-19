@@ -7,6 +7,7 @@ from typing import Protocol, cast
 
 import discord
 
+from discord_bot.adapters.discord._discord_shims import parse_snowflake
 from discord_bot.domain.models import DiscordRoleId, GuildId, UserId
 from discord_bot.domain.ports.discord_membership import DiscordMembershipReader
 
@@ -48,8 +49,8 @@ class DiscordMembershipReaderAdapter(DiscordMembershipReader):
         guild_id: GuildId,
         role_id: DiscordRoleId,
     ) -> bool:
-        user_snowflake = _parse_snowflake(str(user_id))
-        guild_snowflake = _parse_snowflake(str(guild_id))
+        user_snowflake = parse_snowflake(str(user_id))
+        guild_snowflake = parse_snowflake(str(guild_id))
         if user_snowflake is None or guild_snowflake is None:
             return False
 
@@ -90,12 +91,3 @@ class DiscordMembershipReaderAdapter(DiscordMembershipReader):
         if not hasattr(candidate, "roles"):
             return None
         return cast(DiscordMember, candidate)
-
-
-def _parse_snowflake(raw_value: str) -> int | None:
-    if raw_value.strip() == "":
-        return None
-    try:
-        return int(raw_value)
-    except ValueError:
-        return None

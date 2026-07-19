@@ -31,7 +31,11 @@ from discord_bot.domain.ports.embedding_client import (
 )
 from discord_bot.domain.ports.kb_store import KbStore
 from discord_bot.domain.ports.vector_store import VectorStore
-from discord_bot.graph.tool_calling import invoke_tool_model, validated_tool_arguments
+from discord_bot.graph.tool_calling import (
+    invoke_tool_model,
+    structured_tool_call,
+    validated_tool_arguments,
+)
 
 SEARCH_LIMIT = 5
 DEFAULT_MAX_CHARS_PER_MATERIAL = 1500
@@ -133,9 +137,9 @@ class SearchKbArguments(BaseModel):
 
 
 class TutorAnswerArguments(BaseModel):
-    """A2's single structured candidate answer."""
+    """A2's single structured candidate answer (also the forced-output tool schema)."""
 
-    model_config = ConfigDict(strict=True)
+    model_config = ConfigDict(strict=True, title="tutor_answer")
 
     body: str
     handoff: bool
@@ -199,17 +203,6 @@ async def search_kb(
         f"retrieved {len(selected)} materials",
         _SearchCompleted(materials=tuple(selected)),
     )
-
-
-@tool
-def tutor_answer(
-    body: str,
-    handoff: bool,
-    used: list[int],
-    topic: str | None,
-) -> None:
-    """Return A2's structured answer; this schema is read but never executed."""
-    raise RuntimeError("tutor_answer is a forced structured-output tool and must not execute")
 
 
 _SEARCH_TOOL_NODE = ToolNode([search_kb])
@@ -280,10 +273,9 @@ async def tutor_answer_node(
             )
         }
 
-    response = await invoke_tool_model(
+    parsed = await structured_tool_call(
         model=runtime.context.chat_model,
-        tools=(tutor_answer,),
-        tool_choice="tutor_answer",
+        schema=TutorAnswerArguments,
         messages=_answer_messages(
             message=state["message"],
             materials=outcome.materials,
@@ -291,11 +283,6 @@ async def tutor_answer_node(
             max_chars_per_material=runtime.context.max_chars_per_material,
             validated_code=runtime.context.validated_code,
         ),
-    )
-    parsed = validated_tool_arguments(
-        response,
-        tool_name="tutor_answer",
-        schema=TutorAnswerArguments,
     )
     if parsed is None:
         return {

@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.models import SubjectRegistrationRow
+from discord_bot.adapters.persistence.session_locks import session_lock
 from discord_bot.adapters.persistence.subject_registration_mapping import (
     registration_to_row,
     row_to_registration,
@@ -21,7 +22,7 @@ class SqlAlchemySubjectRegistry(SubjectRegistry):
 
     def __init__(self, session: Session) -> None:
         self._session = session
-        self._lock = asyncio.Lock()
+        self._lock = session_lock(session)
 
     async def subject_for_guild(self, guild_id: GuildId) -> SubjectId | None:
         async with self._lock:
@@ -71,8 +72,3 @@ class SqlAlchemySubjectRegistry(SubjectRegistry):
     def _upsert_registration_sync(self, registration: SubjectRegistration) -> None:
         self._session.merge(registration_to_row(registration))
         self._session.commit()
-
-
-def subject_registry_from_session(session: Session) -> SubjectRegistry:
-    """Return a SubjectRegistry backed by the given SQLAlchemy session."""
-    return SqlAlchemySubjectRegistry(session)

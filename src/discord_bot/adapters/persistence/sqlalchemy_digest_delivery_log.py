@@ -8,6 +8,7 @@ from datetime import date
 from sqlalchemy.orm import Session
 
 from discord_bot.adapters.persistence.models import DigestDeliveryRow
+from discord_bot.adapters.persistence.session_locks import session_lock
 from discord_bot.domain.models import SubjectId
 from discord_bot.domain.ports.digest_delivery_log import DigestDeliveryLog
 
@@ -17,7 +18,7 @@ class SqlAlchemyDigestDeliveryLog(DigestDeliveryLog):
 
     def __init__(self, session: Session) -> None:
         self._session = session
-        self._lock = asyncio.Lock()
+        self._lock = session_lock(session)
 
     async def was_sent(self, *, subject_id: SubjectId, on_date: date) -> bool:
         async with self._lock:

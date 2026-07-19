@@ -17,7 +17,7 @@ from discord_bot.domain.models import (
     SubjectId,
     SubjectRegistration,
 )
-from discord_bot.graph.tool_calling import invoke_tool_model, validated_tool_arguments
+from discord_bot.graph.tool_calling import structured_tool_call
 
 _BOUNDARY_REPLY = SpecialistReply(
     body=("No pude entender bien tu mensaje. Probá reformularlo o consultá a tu docente."),
@@ -167,19 +167,13 @@ class A1Coordinator:
         return targets
 
     async def _llm_targets(self, message: str) -> set[ActiveSpecialist]:
-        response = await invoke_tool_model(
+        routing = await structured_tool_call(
             model=self._chat_model,
-            tools=(RouteToSpecialists,),
-            tool_choice="route_to_specialists",
+            schema=RouteToSpecialists,
             messages=(
                 SystemMessage(content=_A1_LLM_SYSTEM),
                 HumanMessage(content=message),
             ),
-        )
-        routing = validated_tool_arguments(
-            response,
-            tool_name="route_to_specialists",
-            schema=RouteToSpecialists,
         )
         return set(routing.targets) if routing is not None else set()
 
@@ -193,10 +187,9 @@ class A1Coordinator:
         candidate_lines = "\n".join(
             f"- {candidate.subject_id}: {candidate.display_name}" for candidate in candidates
         )
-        response = await invoke_tool_model(
+        choice = await structured_tool_call(
             model=self._chat_model,
-            tools=(schema,),
-            tool_choice="choose_subject",
+            schema=schema,
             messages=(
                 SystemMessage(content=_A1_SUBJECT_CHOICE_SYSTEM),
                 HumanMessage(
@@ -206,11 +199,6 @@ class A1Coordinator:
                     )
                 ),
             ),
-        )
-        choice = validated_tool_arguments(
-            response,
-            tool_name="choose_subject",
-            schema=schema,
         )
         if choice is None or choice.subject_id is None:
             return None

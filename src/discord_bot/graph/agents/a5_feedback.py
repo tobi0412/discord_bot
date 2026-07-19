@@ -21,7 +21,7 @@ from discord_bot.domain.ports.safety_classifier import (
     SafetyClassification,
     SafetyClassifier,
 )
-from discord_bot.graph.tool_calling import invoke_tool_model, validated_tool_arguments
+from discord_bot.graph.tool_calling import structured_tool_call
 
 FEEDBACK_STORED_BODY = (
     "¡Gracias por tu feedback! Lo guardé de forma anónima para la cátedra. "
@@ -122,19 +122,13 @@ class A5FeedbackAgent:
         return SpecialistReply(body=FEEDBACK_STORED_BODY, handoff_required=False)
 
     async def _classify(self, body: str) -> tuple[FeedbackAxis | None, bool]:
-        message = await invoke_tool_model(
+        classification = await structured_tool_call(
             model=self._chat_model,
-            tools=(ClassifyFeedback,),
-            tool_choice="classify_feedback",
+            schema=ClassifyFeedback,
             messages=(
                 SystemMessage(content=_CLASSIFY_SYSTEM),
                 HumanMessage(content=body),
             ),
-        )
-        classification = validated_tool_arguments(
-            message,
-            tool_name="classify_feedback",
-            schema=ClassifyFeedback,
         )
         if classification is None:
             return (None, False)

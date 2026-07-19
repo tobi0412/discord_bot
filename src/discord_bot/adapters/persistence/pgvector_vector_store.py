@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from discord_bot.adapters.persistence.session_locks import session_lock
 from discord_bot.domain.models import (
     KbChunkId,
     KbMaterialId,
@@ -64,7 +65,7 @@ class PgVectorVectorStore(VectorStore):
 
     def __init__(self, session: Session) -> None:
         self._session = session
-        self._lock = asyncio.Lock()
+        self._lock = session_lock(session)
 
     async def upsert_chunks(
         self,

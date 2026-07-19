@@ -9,6 +9,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import Runnable, RunnableLambda
 from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import BaseModel
 
 from discord_bot.domain.models import (
     AssistanceMode,
@@ -32,9 +33,9 @@ from discord_bot.graph.agents.a2_tutor import (
     UNAVAILABLE_BODY,
     A2Context,
     A2TutorAgent,
+    TutorAnswerArguments,
     build_a2_graph,
     search_kb,
-    tutor_answer,
 )
 from tests.fakes.embedding_client import FakeTextEmbeddingClient
 from tests.fakes.kb_store import FakeKbStore
@@ -115,6 +116,10 @@ class RecordingVectorStore(FakeVectorStore):
 def _tool_name(tool: dict[str, Any] | type | Any) -> str:
     if isinstance(tool, dict):
         return str(tool.get("name", ""))
+    if isinstance(tool, type) and issubclass(tool, BaseModel):
+        title = tool.model_config.get("title")
+        if isinstance(title, str):
+            return title
     return str(getattr(tool, "name", getattr(tool, "__name__", "")))
 
 
@@ -237,7 +242,7 @@ async def test_a2_graph_forces_one_search_then_one_structured_answer() -> None:
         (("tutor_answer",), "tutor_answer"),
     ]
     assert set(search_kb.args) == {"query"}
-    assert set(tutor_answer.args) == {"body", "handoff", "used", "topic"}
+    assert set(TutorAnswerArguments.model_fields) == {"body", "handoff", "used", "topic"}
     edges = {(edge.source, edge.target) for edge in graph.get_graph().edges}
     assert edges == {
         ("__start__", "search_kb"),

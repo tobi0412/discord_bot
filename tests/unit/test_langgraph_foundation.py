@@ -118,11 +118,14 @@ def test_build_store_returns_unopened_async_context_manager() -> None:
 # --- settings surface -------------------------------------------------------
 
 
-def test_appsettings_defaults_for_new_model_layer_fields() -> None:
+def test_appsettings_defaults_for_new_model_layer_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("LITELLM_MODEL_REVIEW", "LITELLM_BASE_URL", "LITELLM_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
     settings = AppSettings(
         discord_token="discord-token",
         database_url="postgresql+psycopg://user:password@localhost:5432/discord_bot",
         litellm_model_default="openai/gpt-5-mini",
+        _env_file=None,
     )
 
     assert settings.litellm_model_review == ""
