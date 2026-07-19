@@ -29,7 +29,7 @@ NOW = datetime(2026, 7, 8, 12, 0, tzinfo=UTC)
 
 
 def classification(axis: str, *, hostile: bool = False):
-    return tool_call("classify_feedback", {"axis": axis, "hostile": hostile})
+    return tool_call("ClassifyFeedback", {"axis": axis, "hostile": hostile})
 
 
 def _agent(
@@ -119,7 +119,7 @@ async def test_non_feedback_message_hands_off() -> None:
 
     assert reply.handoff_required is True
     assert store.entries == []
-    assert chat_model.bindings[0][1] == "classify_feedback"
+    assert chat_model.bindings[0][1] == "any"
 
 
 async def test_explicit_non_feedback_abstention_does_not_store() -> None:
@@ -140,7 +140,7 @@ async def test_explicit_malformed_tool_call_never_defaults_or_stores() -> None:
     agent = _agent(
         store=store,
         chat_model=FakeToolCallingChatModel(
-            [tool_call("classify_feedback", {"axis": "invalid", "hostile": False})]
+            [tool_call("ClassifyFeedback", {"axis": "invalid", "hostile": False})]
         ),
     )
 
@@ -150,15 +150,15 @@ async def test_explicit_malformed_tool_call_never_defaults_or_stores() -> None:
     assert store.entries == []
 
 
-async def test_feedback_rejects_multiple_forced_tool_calls() -> None:
+async def test_feedback_uses_first_of_multiple_forced_tool_calls() -> None:
     store = FakeFeedbackStore()
     agent = _agent(
         store=store,
         chat_model=FakeToolCallingChatModel(
             [
                 tool_calls(
-                    ("classify_feedback", {"axis": "cursada", "hostile": False}),
-                    ("classify_feedback", {"axis": "material", "hostile": False}),
+                    ("ClassifyFeedback", {"axis": "cursada", "hostile": False}),
+                    ("ClassifyFeedback", {"axis": "material", "hostile": False}),
                 )
             ]
         ),
@@ -166,8 +166,9 @@ async def test_feedback_rejects_multiple_forced_tool_calls() -> None:
 
     reply = await agent.handle(subject_id=SUBJECT, message="/feedback todo muy bien")
 
-    assert reply.body == FEEDBACK_UNAVAILABLE_BODY
-    assert store.entries == []
+    assert reply.body == FEEDBACK_STORED_BODY
+    assert len(store.entries) == 1
+    assert store.entries[0].axis is FeedbackAxis.CURSADA
 
 
 async def test_hostile_feedback_is_flagged_and_gets_boundary_reply() -> None:

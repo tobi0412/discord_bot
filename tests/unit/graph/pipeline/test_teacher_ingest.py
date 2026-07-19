@@ -64,7 +64,7 @@ EXTRACTION_ARGS = {
 }
 
 EXTRACTION_TOOL_CALL = tool_call(
-    "propose_config_fields",
+    "ProposeConfigFields",
     EXTRACTION_ARGS,
 )
 
@@ -212,7 +212,7 @@ async def test_teacher_update_creates_pending_draft_with_source_fragments() -> N
     assert by_field[ConfigStoreField.DATES].current_value == "Primer parcial: 2026-08-10."
     assert by_field[ConfigStoreField.ACTIVE_EVALUABLES].current_value is None
     assert "draft-1" in result.body
-    assert chat_model.bindings[0][1] == "propose_config_fields"
+    assert chat_model.bindings[0][1] == "any"
     schema = chat_model.bindings[0][0][0].model_json_schema()
     assert set(schema["properties"]) == {"fields"}
 
@@ -220,7 +220,7 @@ async def test_teacher_update_creates_pending_draft_with_source_fragments() -> N
 @pytest.mark.asyncio
 async def test_fragment_missing_from_text_drops_field_and_avoids_draft() -> None:
     bad_extraction = tool_call(
-        "propose_config_fields",
+        "ProposeConfigFields",
         {
             "fields": [
                 {
@@ -242,21 +242,21 @@ async def test_fragment_missing_from_text_drops_field_and_avoids_draft() -> None
 
 
 @pytest.mark.asyncio
-async def test_unparseable_extraction_produces_no_confirmable_fields() -> None:
+async def test_unparseable_extraction_fails_closed_as_unavailable() -> None:
     runner, curator, _, _, lang_store = build_pipeline(
         chat_model=FakeToolCallingChatModel([AIMessage(content="no tool call")])
     )
 
     result = await _ingest(update_request(), runner=runner, curator=curator)
 
-    assert isinstance(result, ConfigUpdateNoConfirmableFields)
+    assert isinstance(result, TeacherIngestUnavailable)
     assert await A6DraftIndex(lang_store).list_refs() == ()
 
 
 @pytest.mark.asyncio
 async def test_empty_proposal_list_is_explicit_abstention() -> None:
     runner, curator, _, _, lang_store = build_pipeline(
-        chat_model=FakeToolCallingChatModel([tool_call("propose_config_fields", {"fields": []})])
+        chat_model=FakeToolCallingChatModel([tool_call("ProposeConfigFields", {"fields": []})])
     )
 
     result = await _ingest(update_request(), runner=runner, curator=curator)
@@ -266,13 +266,13 @@ async def test_empty_proposal_list_is_explicit_abstention() -> None:
 
 
 @pytest.mark.asyncio
-async def test_multiple_forced_proposal_calls_are_rejected() -> None:
+async def test_multiple_forced_proposal_calls_use_first_match() -> None:
     runner, curator, _, _, lang_store = build_pipeline(
         chat_model=FakeToolCallingChatModel(
             [
                 tool_calls(
-                    ("propose_config_fields", EXTRACTION_ARGS),
-                    ("propose_config_fields", {"fields": []}),
+                    ("ProposeConfigFields", EXTRACTION_ARGS),
+                    ("ProposeConfigFields", {"fields": []}),
                 )
             ]
         )
@@ -280,8 +280,8 @@ async def test_multiple_forced_proposal_calls_are_rejected() -> None:
 
     result = await _ingest(update_request(), runner=runner, curator=curator)
 
-    assert isinstance(result, ConfigUpdateNoConfirmableFields)
-    assert await A6DraftIndex(lang_store).list_refs() == ()
+    assert isinstance(result, ConfigUpdateDraftCreated)
+    assert await A6DraftIndex(lang_store).list_refs() != ()
 
 
 @pytest.mark.asyncio
@@ -290,7 +290,7 @@ async def test_field_discriminated_schema_rejects_wrong_value_shape() -> None:
         chat_model=FakeToolCallingChatModel(
             [
                 tool_call(
-                    "propose_config_fields",
+                    "ProposeConfigFields",
                     {
                         "fields": [
                             {
@@ -307,7 +307,7 @@ async def test_field_discriminated_schema_rejects_wrong_value_shape() -> None:
 
     result = await _ingest(update_request(), runner=runner, curator=curator)
 
-    assert isinstance(result, ConfigUpdateNoConfirmableFields)
+    assert isinstance(result, TeacherIngestUnavailable)
     assert await A6DraftIndex(lang_store).list_refs() == ()
 
 

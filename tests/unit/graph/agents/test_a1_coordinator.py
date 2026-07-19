@@ -105,7 +105,7 @@ async def test_a1_rejects_llm_choice_outside_candidate_list() -> None:
         display_name=SubjectDisplayName("Algebra"),
     )
     a1 = A1Coordinator(
-        FakeToolCallingChatModel([tool_call("choose_subject", {"subject_id": "physics"})])
+        FakeToolCallingChatModel([tool_call("ChooseSubject", {"subject_id": "physics"})])
     )
 
     choice = await a1.interpret_subject_choice(
@@ -121,7 +121,7 @@ async def test_a1_routes_with_forced_specialist_tool_without_rewriting_message()
     chat_model = FakeToolCallingChatModel(
         [
             tool_call(
-                "route_to_specialists",
+                "RouteToSpecialists",
                 {"targets": ["a3", "a2"]},
             )
         ]
@@ -131,7 +131,7 @@ async def test_a1_routes_with_forced_specialist_tool_without_rewriting_message()
     result = await a1.route(message=message)
 
     assert isinstance(result, A1Decomposition)
-    assert chat_model.bindings[0][1] == "route_to_specialists"
+    assert chat_model.bindings[0][1] == "any"
     assert result.proposed_active_specialist is ActiveSpecialist.TUTOR
     assert [(task.target, task.message) for task in result.sub_tasks] == [
         (ActiveSpecialist.TUTOR, message),
@@ -140,22 +140,20 @@ async def test_a1_routes_with_forced_specialist_tool_without_rewriting_message()
 
 
 async def test_a1_empty_targets_is_explicit_boundary_abstention() -> None:
-    a1 = A1Coordinator(
-        FakeToolCallingChatModel([tool_call("route_to_specialists", {"targets": []})])
-    )
+    a1 = A1Coordinator(FakeToolCallingChatModel([tool_call("RouteToSpecialists", {"targets": []})]))
 
     result = await a1.route(message="No sé cómo expresar lo que necesito")
 
     assert isinstance(result, A1BoundaryReply)
 
 
-async def test_a1_rejects_multiple_forced_route_calls() -> None:
+async def test_a1_uses_first_of_multiple_forced_route_calls() -> None:
     a1 = A1Coordinator(
         FakeToolCallingChatModel(
             [
                 tool_calls(
-                    ("route_to_specialists", {"targets": ["a2"]}),
-                    ("route_to_specialists", {"targets": ["a3"]}),
+                    ("RouteToSpecialists", {"targets": ["a2"]}),
+                    ("RouteToSpecialists", {"targets": ["a3"]}),
                 )
             ]
         )
@@ -163,7 +161,9 @@ async def test_a1_rejects_multiple_forced_route_calls() -> None:
 
     result = await a1.route(message="Necesito orientación")
 
-    assert isinstance(result, A1BoundaryReply)
+    assert isinstance(result, A1Decomposition)
+    assert result.proposed_active_specialist is ActiveSpecialist.TUTOR
+    assert [task.target for task in result.sub_tasks] == [ActiveSpecialist.TUTOR]
 
 
 async def test_a1_accepts_llm_subject_choice_from_runtime_candidates() -> None:
@@ -178,7 +178,7 @@ async def test_a1_accepts_llm_subject_choice_from_runtime_candidates() -> None:
         display_name=SubjectDisplayName("Estructuras de Datos"),
     )
     chat_model = FakeToolCallingChatModel(
-        [tool_call("choose_subject", {"subject_id": "structures"})]
+        [tool_call("ChooseSubject", {"subject_id": "structures"})]
     )
     a1 = A1Coordinator(chat_model)
 
@@ -202,9 +202,7 @@ async def test_a1_none_subject_choice_is_explicit_abstention() -> None:
         guild_id=GuildId("guild-algebra"),
         display_name=SubjectDisplayName("Algebra"),
     )
-    a1 = A1Coordinator(
-        FakeToolCallingChatModel([tool_call("choose_subject", {"subject_id": None})])
-    )
+    a1 = A1Coordinator(FakeToolCallingChatModel([tool_call("ChooseSubject", {"subject_id": None})]))
 
     choice = await a1.interpret_subject_choice(
         message="ninguna de esas",
@@ -220,10 +218,8 @@ async def test_a1_candidate_named_none_is_selectable_and_distinct_from_abstentio
         guild_id=GuildId("guild-none"),
         display_name=SubjectDisplayName("Teoría de Tipos"),
     )
-    selection_model = FakeToolCallingChatModel(
-        [tool_call("choose_subject", {"subject_id": "none"})]
-    )
-    abstention_model = FakeToolCallingChatModel([tool_call("choose_subject", {"subject_id": None})])
+    selection_model = FakeToolCallingChatModel([tool_call("ChooseSubject", {"subject_id": "none"})])
+    abstention_model = FakeToolCallingChatModel([tool_call("ChooseSubject", {"subject_id": None})])
     selected = A1Coordinator(selection_model)
     abstained = A1Coordinator(abstention_model)
 

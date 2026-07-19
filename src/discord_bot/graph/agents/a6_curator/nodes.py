@@ -72,7 +72,7 @@ from discord_bot.graph.agents.a6_curator.state import (
     ConfigFieldProposal,
     ProposeConfigFields,
 )
-from discord_bot.graph.tool_calling import invoke_tool_model, validated_tool_arguments
+from discord_bot.graph.tool_calling import structured_tool_call
 
 _AUTHORIZED_ROLES = frozenset({ParticipantRole.TEACHER, ParticipantRole.ASSISTANT})
 
@@ -172,25 +172,16 @@ class A6KnowledgeCurator:
         if rejection is not None:
             return rejection
 
-        response = await invoke_tool_model(
+        extraction = await structured_tool_call(
             model=self._chat_model,
-            tools=(ProposeConfigFields,),
-            tool_choice="propose_config_fields",
+            schema=ProposeConfigFields,
             messages=(
                 SystemMessage(content=EXTRACTION_SYSTEM),
                 HumanMessage(content=request.text),
             ),
         )
-        if response is None:
-            return TeacherIngestUnavailable(body=UNAVAILABLE_BODY)
-
-        extraction = validated_tool_arguments(
-            response,
-            tool_name="propose_config_fields",
-            schema=ProposeConfigFields,
-        )
         if extraction is None:
-            return ConfigUpdateNoConfirmableFields(body=NO_FIELDS_BODY)
+            return TeacherIngestUnavailable(body=UNAVAILABLE_BODY)
         candidates = validate_config_update_candidates(
             candidates=tuple(_domain_candidate(item) for item in extraction.fields),
             source_text=request.text,

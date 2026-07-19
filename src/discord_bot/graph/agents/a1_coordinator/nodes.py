@@ -8,7 +8,7 @@ from typing import Any, Literal, cast
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
-from pydantic import ConfigDict, create_model
+from pydantic import create_model
 
 from discord_bot.domain.models import SubjectId
 from discord_bot.domain.subject import SubjectRegistration
@@ -193,7 +193,6 @@ def _subject_choice_schema(
     schema = create_model(
         "ChooseSubject",
         __base__=_ChooseSubject,
-        __config__=ConfigDict(title="choose_subject"),
         subject_id=(nullable_subject_literal, ...),
     )
     return cast(type[_ChooseSubject], schema)

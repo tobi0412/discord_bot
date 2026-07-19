@@ -8,6 +8,7 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import Runnable, RunnableLambda
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel
 
@@ -119,9 +120,7 @@ def _tool_name(tool: dict[str, Any] | type | Any) -> str:
     if isinstance(tool, dict):
         return str(tool.get("name", ""))
     if isinstance(tool, type) and issubclass(tool, BaseModel):
-        title = tool.model_config.get("title")
-        if isinstance(title, str):
-            return title
+        return str(convert_to_openai_tool(tool)["function"]["name"])
     return str(getattr(tool, "name", getattr(tool, "__name__", "")))
 
 
@@ -205,7 +204,7 @@ async def test_a2_graph_forces_one_search_then_one_structured_answer() -> None:
                 "search-1",
             ),
             _tool_call(
-                "tutor_answer",
+                "TutorAnswerArguments",
                 {
                     "body": "La continuidad vincula el límite con el valor de la función.",
                     "handoff": False,
@@ -241,7 +240,7 @@ async def test_a2_graph_forces_one_search_then_one_structured_answer() -> None:
     assert vector_store.searches == [(SUBJECT, 5)]
     assert model.bindings == [
         (("search_kb",), "search_kb"),
-        (("tutor_answer",), "tutor_answer"),
+        (("TutorAnswerArguments",), "any"),
     ]
     assert set(search_kb.args) == {"query"}
     assert set(TutorAnswerArguments.model_fields) == {"body", "handoff", "used", "topic"}
@@ -376,7 +375,7 @@ async def test_plain_prose_cannot_bypass_forced_tutor_answer() -> None:
     assert "respuesta sin la herramienta" not in final["reply"].body
 
 
-async def test_multiple_tutor_answer_calls_are_rejected() -> None:
+async def test_multiple_tutor_answer_calls_use_first_match() -> None:
     kb = await _seeded_kb()
     model = ToolCallingFakeChatModel(
         [
@@ -385,7 +384,7 @@ async def test_multiple_tutor_answer_calls_are_rejected() -> None:
                 content="",
                 tool_calls=[
                     {
-                        "name": "tutor_answer",
+                        "name": "TutorAnswerArguments",
                         "args": {
                             "body": "Primera respuesta.",
                             "handoff": False,
@@ -396,7 +395,7 @@ async def test_multiple_tutor_answer_calls_are_rejected() -> None:
                         "type": "tool_call",
                     },
                     {
-                        "name": "tutor_answer",
+                        "name": "TutorAnswerArguments",
                         "args": {
                             "body": "Segunda respuesta.",
                             "handoff": False,
@@ -419,7 +418,7 @@ async def test_multiple_tutor_answer_calls_are_rejected() -> None:
 
     reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
 
-    assert reply.body == UNAVAILABLE_BODY
+    assert reply.body.startswith("Primera respuesta.")
 
 
 async def test_structured_handoff_preserves_specialist_contract() -> None:
@@ -428,7 +427,7 @@ async def test_structured_handoff_preserves_specialist_contract() -> None:
         [
             _tool_call("search_kb", {"query": "fecha del parcial"}, "search-1"),
             _tool_call(
-                "tutor_answer",
+                "TutorAnswerArguments",
                 {"body": "", "handoff": True, "used": [], "topic": None},
                 "answer-1",
             ),
@@ -457,7 +456,7 @@ async def test_guided_and_refuse_modes_shape_the_answer_prompt() -> None:
             [
                 _tool_call("search_kb", {"query": "ejercicio de continuidad"}, "search-1"),
                 _tool_call(
-                    "tutor_answer",
+                    "TutorAnswerArguments",
                     {"body": "Pista conceptual.", "handoff": False, "used": [1], "topic": None},
                     "answer-1",
                 ),
@@ -487,7 +486,7 @@ async def test_current_message_code_is_dynamic_answer_context_not_retrieval_text
         [
             _tool_call("search_kb", {"query": "error de retorno"}, "search-1"),
             _tool_call(
-                "tutor_answer",
+                "TutorAnswerArguments",
                 {"body": "Revisá el retorno.", "handoff": False, "used": [1], "topic": None},
                 "answer-1",
             ),
@@ -520,7 +519,7 @@ async def test_invalid_memory_topics_are_dropped_after_structured_answer() -> No
             [
                 _tool_call("search_kb", {"query": "continuidad"}, "search-1"),
                 _tool_call(
-                    "tutor_answer",
+                    "TutorAnswerArguments",
                     {"body": "Explicación.", "handoff": False, "used": [1], "topic": topic},
                     "answer-1",
                 ),
@@ -544,7 +543,7 @@ async def test_current_message_code_cannot_be_echo_stored_as_memory_topic() -> N
         [
             _tool_call("search_kb", {"query": "salida de consola"}, "search-1"),
             _tool_call(
-                "tutor_answer",
+                "TutorAnswerArguments",
                 {
                     "body": "Revisá la llamada.",
                     "handoff": False,
@@ -577,7 +576,7 @@ async def test_code_keyword_can_remain_a_conceptual_memory_topic() -> None:
         [
             _tool_call("search_kb", {"query": "sentencia return"}, "search-1"),
             _tool_call(
-                "tutor_answer",
+                "TutorAnswerArguments",
                 {
                     "body": "Revisá qué valor devuelve la función.",
                     "handoff": False,

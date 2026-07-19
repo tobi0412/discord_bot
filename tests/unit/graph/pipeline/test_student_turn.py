@@ -629,7 +629,7 @@ async def test_direct_handoff_reroutes_to_correct_specialist_same_turn() -> None
     admin = HandoffFakeSpecialist()
     tutor = FakeSpecialist("a2")
     a1 = A1Coordinator(
-        FakeToolCallingChatModel([tool_call("route_to_specialists", {"targets": ["a2"]})])
+        FakeToolCallingChatModel([tool_call("RouteToSpecialists", {"targets": ["a2"]})])
     )
 
     result = await harness.run(
@@ -655,7 +655,7 @@ async def test_double_handoff_publishes_safe_reply_without_looping() -> None:
     await harness.seed_session(_active_admin_snapshot())
     admin = HandoffFakeSpecialist()
     a1 = A1Coordinator(
-        FakeToolCallingChatModel([tool_call("route_to_specialists", {"targets": ["a3"]})])
+        FakeToolCallingChatModel([tool_call("RouteToSpecialists", {"targets": ["a3"]})])
     )
 
     result = await harness.run(

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from discord_bot.domain.feedback import FeedbackAxis
 from discord_bot.domain.models import SubjectId
@@ -17,8 +17,6 @@ from discord_bot.domain.turn import SpecialistReply
 
 class ClassifyFeedback(BaseModel):
     """Classify voluntary feedback without executing a tool."""
-
-    model_config = ConfigDict(title="classify_feedback")
 
     axis: FeedbackAxis
     hostile: bool

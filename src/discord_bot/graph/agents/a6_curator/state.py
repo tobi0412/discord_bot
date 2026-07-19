@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, Protocol, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from discord_bot.domain.config_update import (
     ConfigStoreField,
@@ -62,8 +62,6 @@ ConfigFieldProposal = Annotated[
 
 class ProposeConfigFields(BaseModel):
     """Forced structured output for config proposals; never an executed tool."""
-
-    model_config = ConfigDict(title="propose_config_fields")
 
     fields: list[ConfigFieldProposal]
 

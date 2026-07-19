@@ -91,7 +91,7 @@ def _runner(
         chat_model=FakeToolCallingChatModel(
             [
                 tool_call(
-                    "propose_config_fields",
+                    "ProposeConfigFields",
                     {
                         "fields": []
                         if empty_proposal

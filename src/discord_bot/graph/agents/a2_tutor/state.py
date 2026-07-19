@@ -61,7 +61,7 @@ class _SearchToolState(TypedDict):
 class TutorAnswerArguments(BaseModel):
     """A2's single structured candidate answer (also the forced-output tool schema)."""
 
-    model_config = ConfigDict(strict=True, title="tutor_answer")
+    model_config = ConfigDict(strict=True)
 
     body: str
     handoff: bool

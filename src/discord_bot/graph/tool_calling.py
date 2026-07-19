@@ -43,32 +43,30 @@ def validated_tool_arguments[ToolArguments: BaseModel](
         return None
 
 
-def tool_name_for(schema: type[BaseModel]) -> str:
-    """The native tool name LangChain derives from a schema's configured title."""
-    title = schema.model_config.get("title")
-    if not isinstance(title, str):
-        raise ValueError(
-            f"{schema.__name__} must set `model_config = ConfigDict(title=...)` "
-            "to be used as a structured tool call"
-        )
-    return title
-
-
 async def structured_tool_call[ToolArguments: BaseModel](
     *,
     model: BaseChatModel,
     schema: type[ToolArguments],
     messages: Sequence[BaseMessage],
 ) -> ToolArguments | None:
-    """Force one structured tool call for ``schema`` and return its validated args.
+    """Force one structured output for ``schema`` and return the parsed model.
 
-    The tool name is taken from the schema's ``model_config`` title, so callers
-    declare it exactly once (on the schema) instead of repeating a string literal at
-    the bind, ``tool_choice``, and validation sites. Returns ``None`` on model
-    failure or a call that does not validate — callers fail closed on ``None``.
+    Thin fail-closed wrapper around
+    ``model.with_structured_output(..., method="function_calling", include_raw=True)``:
+    transport / ``ainvoke`` raises and missing or mistyped ``parsed`` become ``None``.
     """
-    name = tool_name_for(schema)
-    message = await invoke_tool_model(
-        model=model, tools=(schema,), tool_choice=name, messages=messages
-    )
-    return validated_tool_arguments(message, tool_name=name, schema=schema)
+    try:
+        structured = model.with_structured_output(
+            schema,
+            method="function_calling",
+            include_raw=True,
+        )
+        response = await structured.ainvoke(messages)
+    except Exception:
+        return None
+    if not isinstance(response, dict):
+        return None
+    parsed = response.get("parsed")
+    if not isinstance(parsed, schema):
+        return None
+    return parsed

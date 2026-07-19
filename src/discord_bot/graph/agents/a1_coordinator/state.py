@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Annotated, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from pydantic import BaseModel, ConfigDict, SkipValidation
+from pydantic import BaseModel, SkipValidation
 
 from discord_bot.domain.turn import (
     ActiveSpecialist,
@@ -51,8 +51,6 @@ A1Result = A1Decomposition | A1BoundaryReply
 
 class RouteToSpecialists(BaseModel):
     """Select specialist targets without rewriting the student's message."""
-
-    model_config = ConfigDict(title="route_to_specialists")
 
     targets: list[ActiveSpecialist]
 
