@@ -102,25 +102,20 @@ class CrisisThreadNotFound:
 
 
 @dataclass(frozen=True, slots=True)
-class CrisisThreadDeliveryFailed:
-    """Thread operation failed with a stable restricted reason."""
+class GatewayFailed:
+    """Crisis gateway operation failed with a stable restricted reason."""
 
     reason: str
 
 
 @dataclass(frozen=True, slots=True)
-class CrisisThreadDeliveryUnavailable:
-    """Thread gateway could not run; crisis escalation must fail closed."""
+class GatewayUnavailable:
+    """Crisis gateway could not run; caller must fail closed."""
 
 
-CrisisThreadCreationResult = (
-    CrisisThreadCreated | CrisisThreadDeliveryFailed | CrisisThreadDeliveryUnavailable
-)
+CrisisThreadCreationResult = CrisisThreadCreated | GatewayFailed | GatewayUnavailable
 CrisisThreadUpdateResult = (
-    CrisisThreadUpdated
-    | CrisisThreadNotFound
-    | CrisisThreadDeliveryFailed
-    | CrisisThreadDeliveryUnavailable
+    CrisisThreadUpdated | CrisisThreadNotFound | GatewayFailed | GatewayUnavailable
 )
 
 
@@ -150,21 +145,7 @@ class CrisisDmHistoryFetched:
     messages: tuple[CrisisDmHistoryMessage, ...]
 
 
-@dataclass(frozen=True, slots=True)
-class CrisisDmHistoryFetchFailed:
-    """Discord DM history fetch failed with a stable reason."""
-
-    reason: str
-
-
-@dataclass(frozen=True, slots=True)
-class CrisisDmHistoryFetchUnavailable:
-    """DM history reader could not run."""
-
-
-CrisisDmHistoryFetchResult = (
-    CrisisDmHistoryFetched | CrisisDmHistoryFetchFailed | CrisisDmHistoryFetchUnavailable
-)
+CrisisDmHistoryFetchResult = CrisisDmHistoryFetched | GatewayFailed | GatewayUnavailable
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,22 +167,8 @@ class CrisisTranscriptExpansionPublished:
     message_count: int
 
 
-@dataclass(frozen=True, slots=True)
-class CrisisTranscriptExpansionPublishFailed:
-    """Transcript expansion publish failed with a stable reason."""
-
-    reason: str
-
-
-@dataclass(frozen=True, slots=True)
-class CrisisTranscriptExpansionPublishUnavailable:
-    """Transcript expansion publisher could not run."""
-
-
 CrisisTranscriptExpansionPublishResult = (
-    CrisisTranscriptExpansionPublished
-    | CrisisTranscriptExpansionPublishFailed
-    | CrisisTranscriptExpansionPublishUnavailable
+    CrisisTranscriptExpansionPublished | GatewayFailed | GatewayUnavailable
 )
 
 
@@ -241,24 +208,12 @@ class CrisisCaseClosed:
     safety_hold_until: datetime
 
 
-@dataclass(frozen=True, slots=True)
-class CrisisTranscriptExpansionFailed:
-    """Transcript expansion command failed with a stable reason."""
-
-    reason: str
-
-
-@dataclass(frozen=True, slots=True)
-class CrisisTranscriptExpansionUnavailable:
-    """Transcript expansion command could not run."""
-
-
 CrisisThreadCommandResult = (
     CrisisThreadCommandIgnored
     | CrisisCaseClosed
     | CrisisTranscriptExpansionPublished
-    | CrisisTranscriptExpansionFailed
-    | CrisisTranscriptExpansionUnavailable
+    | GatewayFailed
+    | GatewayUnavailable
 )
 
 
@@ -269,18 +224,4 @@ class CrisisEscalationCompleted:
     thread_ref: CrisisThreadRef
 
 
-@dataclass(frozen=True, slots=True)
-class CrisisEscalationFailed:
-    """Crisis thread operation failed with a stable reason."""
-
-    reason: str
-
-
-@dataclass(frozen=True, slots=True)
-class CrisisEscalationUnavailable:
-    """Crisis escalation could not run; caller must fail closed."""
-
-
-CrisisEscalationResult = (
-    CrisisEscalationCompleted | CrisisEscalationFailed | CrisisEscalationUnavailable
-)
+CrisisEscalationResult = CrisisEscalationCompleted | GatewayFailed | GatewayUnavailable

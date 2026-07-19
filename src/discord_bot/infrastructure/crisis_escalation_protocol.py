@@ -6,28 +6,20 @@ from datetime import timedelta
 
 from discord_bot.domain.crisis import (
     CrisisCaseClosed,
-    CrisisDmHistoryFetchFailed,
-    CrisisDmHistoryFetchUnavailable,
     CrisisEscalationCompleted,
-    CrisisEscalationFailed,
     CrisisEscalationResult,
-    CrisisEscalationUnavailable,
     CrisisPackage,
     CrisisThreadCommandIgnored,
     CrisisThreadCommandRequest,
     CrisisThreadCommandResult,
     CrisisThreadCreated,
-    CrisisThreadDeliveryFailed,
-    CrisisThreadDeliveryUnavailable,
     CrisisThreadNotFound,
     CrisisThreadUpdated,
     CrisisTranscriptAccessAudit,
     CrisisTranscriptExpansion,
-    CrisisTranscriptExpansionFailed,
     CrisisTranscriptExpansionPublished,
-    CrisisTranscriptExpansionPublishFailed,
-    CrisisTranscriptExpansionPublishUnavailable,
-    CrisisTranscriptExpansionUnavailable,
+    GatewayFailed,
+    GatewayUnavailable,
 )
 from discord_bot.domain.models import CrisisCaseId
 from discord_bot.domain.ports.crisis_case_store import CrisisCaseStore
@@ -43,10 +35,10 @@ __all__ = [
     "DEFAULT_SAFETY_HOLD_AFTER_CLOSE",
     "EXPAND_DM_HISTORY_COMMAND",
     "CrisisEscalationCompleted",
-    "CrisisEscalationFailed",
     "CrisisEscalationProtocol",
     "CrisisEscalationResult",
-    "CrisisEscalationUnavailable",
+    "GatewayFailed",
+    "GatewayUnavailable",
 ]
 
 
@@ -81,10 +73,8 @@ class CrisisEscalationProtocol:
             if isinstance(update_result, CrisisThreadUpdated):
                 return CrisisEscalationCompleted(thread_ref=update_result.thread_ref)
             if isinstance(update_result, CrisisThreadNotFound):
-                return CrisisEscalationFailed(reason="crisis_thread_not_found")
-            if isinstance(update_result, CrisisThreadDeliveryUnavailable):
-                return CrisisEscalationUnavailable()
-            return CrisisEscalationFailed(reason=update_result.reason)
+                return GatewayFailed(reason="crisis_thread_not_found")
+            return update_result
 
         create_result = await self._thread_gateway.create_thread(package)
         if isinstance(create_result, CrisisThreadCreated):
@@ -93,11 +83,7 @@ class CrisisEscalationProtocol:
                 thread_ref=create_result.thread_ref,
             )
             return CrisisEscalationCompleted(thread_ref=create_result.thread_ref)
-        if isinstance(create_result, CrisisThreadDeliveryUnavailable):
-            return CrisisEscalationUnavailable()
-        if isinstance(create_result, CrisisThreadDeliveryFailed):
-            return CrisisEscalationFailed(reason=create_result.reason)
-        return CrisisEscalationFailed(reason="unexpected_crisis_thread_result")
+        return create_result
 
     async def handle_thread_text_command(
         self,
@@ -133,28 +119,28 @@ class CrisisEscalationProtocol:
                 outcome="dm_history_reader_unavailable",
                 message_count=0,
             )
-            return CrisisTranscriptExpansionUnavailable()
+            return GatewayUnavailable()
 
         history = await self._dm_history_reader.fetch_dm_history(
             user_id=case.user_id,
             subject_id=case.subject_id,
         )
-        if isinstance(history, CrisisDmHistoryFetchUnavailable):
+        if isinstance(history, GatewayUnavailable):
             await self._audit(
                 request=request,
                 case_id=case.case_id,
                 outcome="fetch_unavailable",
                 message_count=0,
             )
-            return CrisisTranscriptExpansionUnavailable()
-        if isinstance(history, CrisisDmHistoryFetchFailed):
+            return history
+        if isinstance(history, GatewayFailed):
             await self._audit(
                 request=request,
                 case_id=case.case_id,
                 outcome=f"fetch_failed:{history.reason}",
                 message_count=0,
             )
-            return CrisisTranscriptExpansionFailed(reason=history.reason)
+            return history
 
         expansion = CrisisTranscriptExpansion(
             case_id=case.case_id,
@@ -176,23 +162,23 @@ class CrisisEscalationProtocol:
                 message_count=published.message_count,
             )
             return published
-        if isinstance(published, CrisisTranscriptExpansionPublishUnavailable):
+        if isinstance(published, GatewayUnavailable):
             await self._audit(
                 request=request,
                 case_id=case.case_id,
                 outcome="publish_unavailable",
                 message_count=len(history.messages),
             )
-            return CrisisTranscriptExpansionUnavailable()
-        if isinstance(published, CrisisTranscriptExpansionPublishFailed):
+            return published
+        if isinstance(published, GatewayFailed):
             await self._audit(
                 request=request,
                 case_id=case.case_id,
                 outcome=f"publish_failed:{published.reason}",
                 message_count=len(history.messages),
             )
-            return CrisisTranscriptExpansionFailed(reason=published.reason)
-        return CrisisTranscriptExpansionFailed(reason="unexpected_transcript_publish_result")
+            return published
+        return GatewayFailed(reason="unexpected_transcript_publish_result")
 
     async def _audit(
         self,

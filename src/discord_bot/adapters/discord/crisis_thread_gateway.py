@@ -18,23 +18,19 @@ from discord_bot.adapters.discord._discord_shims import (
 )
 from discord_bot.domain.crisis import (
     CrisisDmHistoryFetched,
-    CrisisDmHistoryFetchFailed,
     CrisisDmHistoryFetchResult,
-    CrisisDmHistoryFetchUnavailable,
     CrisisDmHistoryMessage,
     CrisisPackage,
     CrisisThreadCreated,
     CrisisThreadCreationResult,
-    CrisisThreadDeliveryFailed,
-    CrisisThreadDeliveryUnavailable,
     CrisisThreadNotFound,
     CrisisThreadUpdated,
     CrisisThreadUpdateResult,
     CrisisTranscriptExpansion,
     CrisisTranscriptExpansionPublished,
-    CrisisTranscriptExpansionPublishFailed,
     CrisisTranscriptExpansionPublishResult,
-    CrisisTranscriptExpansionPublishUnavailable,
+    GatewayFailed,
+    GatewayUnavailable,
 )
 from discord_bot.domain.models import (
     CrisisThreadRef,
@@ -84,15 +80,8 @@ class DiscordClient(Protocol):
         """Fetch a user from Discord."""
 
 
-_ThreadLookupResult = (
-    DiscordMessageable
-    | CrisisThreadNotFound
-    | CrisisThreadDeliveryFailed
-    | CrisisThreadDeliveryUnavailable
-)
-_ChannelLookupResult = (
-    object | CrisisThreadNotFound | CrisisThreadDeliveryFailed | CrisisThreadDeliveryUnavailable
-)
+_ThreadLookupResult = DiscordMessageable | CrisisThreadNotFound | GatewayFailed | GatewayUnavailable
+_ChannelLookupResult = object | CrisisThreadNotFound | GatewayFailed | GatewayUnavailable
 
 
 class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
@@ -111,32 +100,32 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
 
     async def create_thread(self, package: CrisisPackage) -> CrisisThreadCreationResult:
         if not self._client.is_ready():
-            return CrisisThreadDeliveryUnavailable()
+            return GatewayUnavailable()
         if package.case_id is None:
-            return CrisisThreadDeliveryFailed(reason="crisis_case_id_required")
+            return GatewayFailed(reason="crisis_case_id_required")
 
         channel_result = await self._registered_crisis_channel(package.subject_id)
-        if isinstance(channel_result, CrisisThreadDeliveryFailed):
-            return channel_result
-        if isinstance(channel_result, CrisisThreadDeliveryUnavailable):
+        if isinstance(channel_result, GatewayFailed | GatewayUnavailable):
             return channel_result
 
         parent = _as_thread_parent(channel_result)
         if parent is None:
-            return CrisisThreadDeliveryFailed(reason="channel_not_threadable")
+            return GatewayFailed(reason="channel_not_threadable")
 
         try:
             thread_candidate = await parent.create_thread(name=f"crisis-{package.case_id}")
             thread = as_messageable(thread_candidate)
             if thread is None:
-                return CrisisThreadDeliveryFailed(reason="thread_not_sendable")
+                return GatewayFailed(reason="thread_not_sendable")
             await thread.send(_format_package(package))
         except Exception as exc:
-            return _thread_failure_from_exception(exc)
+            return _gateway_failure_from_exception(
+                exc, forbidden="discord_permission_denied", not_found="discord_not_found"
+            )
 
         thread_ref = _thread_ref_from_candidate(thread_candidate)
         if thread_ref is None:
-            return CrisisThreadDeliveryFailed(reason="thread_id_missing")
+            return GatewayFailed(reason="thread_id_missing")
         return CrisisThreadCreated(thread_ref=thread_ref)
 
     async def update_thread(
@@ -146,18 +135,18 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
         package: CrisisPackage,
     ) -> CrisisThreadUpdateResult:
         if not self._client.is_ready():
-            return CrisisThreadDeliveryUnavailable()
+            return GatewayUnavailable()
 
         thread_result = await self._thread(thread_ref)
-        if isinstance(thread_result, CrisisThreadNotFound | CrisisThreadDeliveryFailed):
-            return thread_result
-        if isinstance(thread_result, CrisisThreadDeliveryUnavailable):
+        if isinstance(thread_result, CrisisThreadNotFound | GatewayFailed | GatewayUnavailable):
             return thread_result
 
         try:
             await thread_result.send(_format_package(package, title="Crisis case update"))
         except Exception as exc:
-            return _thread_failure_from_exception(exc)
+            return _gateway_failure_from_exception(
+                exc, forbidden="discord_permission_denied", not_found="discord_not_found"
+            )
         return CrisisThreadUpdated(thread_ref=thread_ref)
 
     async def publish_transcript_expansion(
@@ -167,15 +156,13 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
         expansion: CrisisTranscriptExpansion,
     ) -> CrisisTranscriptExpansionPublishResult:
         if not self._client.is_ready():
-            return CrisisTranscriptExpansionPublishUnavailable()
+            return GatewayUnavailable()
 
         thread_result = await self._thread(thread_ref)
         if isinstance(thread_result, CrisisThreadNotFound):
-            return CrisisTranscriptExpansionPublishFailed(reason="crisis_thread_not_found")
-        if isinstance(thread_result, CrisisThreadDeliveryUnavailable):
-            return CrisisTranscriptExpansionPublishUnavailable()
-        if isinstance(thread_result, CrisisThreadDeliveryFailed):
-            return CrisisTranscriptExpansionPublishFailed(reason=thread_result.reason)
+            return GatewayFailed(reason="crisis_thread_not_found")
+        if isinstance(thread_result, GatewayFailed | GatewayUnavailable):
+            return thread_result
 
         transcript = _format_expansion(expansion)
         try:
@@ -191,7 +178,9 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
                     file=file,
                 )
         except Exception as exc:
-            return _transcript_publish_failure_from_exception(exc)
+            return _gateway_failure_from_exception(
+                exc, forbidden="discord_permission_denied", not_found="discord_not_found"
+            )
 
         return CrisisTranscriptExpansionPublished(message_count=len(expansion.messages))
 
@@ -203,47 +192,51 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
     ) -> CrisisDmHistoryFetchResult:
         del subject_id
         if not self._client.is_ready():
-            return CrisisDmHistoryFetchUnavailable()
+            return GatewayUnavailable()
 
         snowflake = parse_snowflake(str(user_id))
         if snowflake is None:
-            return CrisisDmHistoryFetchFailed(reason="invalid_discord_id")
+            return GatewayFailed(reason="invalid_discord_id")
 
         user_candidate = self._client.get_user(snowflake)
         if user_candidate is None:
             try:
                 user_candidate = await self._client.fetch_user(snowflake)
             except Exception as exc:
-                return _dm_fetch_failure_from_exception(exc)
+                return _gateway_failure_from_exception(
+                    exc, forbidden="dm_blocked_or_forbidden", not_found="dm_user_not_found"
+                )
 
         user = as_user(user_candidate)
         if user is None:
-            return CrisisDmHistoryFetchFailed(reason="dm_user_not_found")
+            return GatewayFailed(reason="dm_user_not_found")
 
         try:
             dm_channel = await user.create_dm()
             history_channel = _as_history_channel(dm_channel)
             if history_channel is None:
-                return CrisisDmHistoryFetchFailed(reason="dm_history_unavailable")
+                return GatewayFailed(reason="dm_history_unavailable")
             messages = []
             async for message in history_channel.history(limit=None, oldest_first=True):
                 messages.append(_history_message_from_discord(message, student_id=snowflake))
         except Exception as exc:
-            return _dm_fetch_failure_from_exception(exc)
+            return _gateway_failure_from_exception(
+                exc, forbidden="dm_blocked_or_forbidden", not_found="dm_user_not_found"
+            )
 
         return CrisisDmHistoryFetched(messages=tuple(messages))
 
     async def _registered_crisis_channel(
         self,
         subject_id: SubjectId,
-    ) -> object | CrisisThreadDeliveryFailed | CrisisThreadDeliveryUnavailable:
+    ) -> object | GatewayFailed | GatewayUnavailable:
         registration = await self._subject_registry.registration_for_subject(subject_id)
         if registration is None:
-            return CrisisThreadDeliveryFailed(reason="subject_registration_missing")
+            return GatewayFailed(reason="subject_registration_missing")
 
         snowflake = parse_snowflake(str(registration.teacher_crisis_channel_id))
         if snowflake is None:
-            return CrisisThreadDeliveryFailed(reason="invalid_discord_id")
+            return GatewayFailed(reason="invalid_discord_id")
 
         return await self._channel_by_id(snowflake, not_found_reason="channel_not_found")
 
@@ -253,15 +246,13 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
     ) -> _ThreadLookupResult:
         snowflake = parse_snowflake(str(thread_ref))
         if snowflake is None:
-            return CrisisThreadDeliveryFailed(reason="invalid_discord_id")
+            return GatewayFailed(reason="invalid_discord_id")
         channel = await self._channel_by_id(snowflake, not_found_reason="crisis_thread_not_found")
-        if isinstance(channel, CrisisThreadNotFound | CrisisThreadDeliveryFailed):
-            return channel
-        if isinstance(channel, CrisisThreadDeliveryUnavailable):
+        if isinstance(channel, CrisisThreadNotFound | GatewayFailed | GatewayUnavailable):
             return channel
         thread = as_messageable(channel)
         if thread is None:
-            return CrisisThreadDeliveryFailed(reason="thread_not_sendable")
+            return GatewayFailed(reason="thread_not_sendable")
         return thread
 
     async def _channel_by_id(
@@ -278,17 +269,17 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
         except discord.NotFound:
             if not_found_reason == "crisis_thread_not_found":
                 return CrisisThreadNotFound(thread_ref=CrisisThreadRef(str(snowflake)))
-            return CrisisThreadDeliveryFailed(reason=not_found_reason)
+            return GatewayFailed(reason=not_found_reason)
         except discord.Forbidden:
-            return CrisisThreadDeliveryFailed(reason="discord_permission_denied")
+            return GatewayFailed(reason="discord_permission_denied")
         except discord.HTTPException:
-            return CrisisThreadDeliveryFailed(reason="discord_http_error")
+            return GatewayFailed(reason="discord_http_error")
         except Exception:
-            return CrisisThreadDeliveryFailed(reason="discord_unexpected_error")
+            return GatewayFailed(reason="discord_unexpected_error")
         if channel is None:
             if not_found_reason == "crisis_thread_not_found":
                 return CrisisThreadNotFound(thread_ref=CrisisThreadRef(str(snowflake)))
-            return CrisisThreadDeliveryFailed(reason=not_found_reason)
+            return GatewayFailed(reason=not_found_reason)
         return channel
 
 
@@ -341,34 +332,13 @@ def _history_message_from_discord(message: object, *, student_id: int) -> Crisis
     )
 
 
-def _thread_failure_from_exception(
+def _gateway_failure_from_exception(
     exc: BaseException,
-) -> CrisisThreadDeliveryFailed:
-    return CrisisThreadDeliveryFailed(
-        reason=discord_error_reason(
-            exc, forbidden="discord_permission_denied", not_found="discord_not_found"
-        )
-    )
-
-
-def _transcript_publish_failure_from_exception(
-    exc: BaseException,
-) -> CrisisTranscriptExpansionPublishFailed:
-    return CrisisTranscriptExpansionPublishFailed(
-        reason=discord_error_reason(
-            exc, forbidden="discord_permission_denied", not_found="discord_not_found"
-        )
-    )
-
-
-def _dm_fetch_failure_from_exception(
-    exc: BaseException,
-) -> CrisisDmHistoryFetchFailed:
-    return CrisisDmHistoryFetchFailed(
-        reason=discord_error_reason(
-            exc, forbidden="dm_blocked_or_forbidden", not_found="dm_user_not_found"
-        )
-    )
+    *,
+    forbidden: str,
+    not_found: str,
+) -> GatewayFailed:
+    return GatewayFailed(reason=discord_error_reason(exc, forbidden=forbidden, not_found=not_found))
 
 
 def _as_thread_parent(candidate: object | None) -> DiscordThreadParent | None:

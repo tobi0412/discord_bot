@@ -19,6 +19,8 @@ from discord_bot.domain.crisis import (
     CrisisTranscriptAccessAudit,
     CrisisTranscriptExpansion,
     CrisisTranscriptExpansionPublished,
+    GatewayFailed,
+    GatewayUnavailable,
 )
 from discord_bot.domain.models import (
     CrisisCaseId,
@@ -128,20 +130,29 @@ class FakeCrisisThreadGateway:
         self.created_packages: list[CrisisPackage] = []
         self.updated_packages: list[tuple[CrisisThreadRef, CrisisPackage]] = []
         self.published_expansions: list[tuple[CrisisThreadRef, CrisisTranscriptExpansion]] = []
-        self.update_result: CrisisThreadUpdated | CrisisThreadNotFound = CrisisThreadUpdated(
-            thread_ref=THREAD_REF,
+        self.create_result: CrisisThreadCreated | GatewayFailed | GatewayUnavailable = (
+            CrisisThreadCreated(thread_ref=THREAD_REF)
         )
+        self.update_result: (
+            CrisisThreadUpdated | CrisisThreadNotFound | GatewayFailed | GatewayUnavailable
+        ) = CrisisThreadUpdated(thread_ref=THREAD_REF)
+        self.publish_result: (
+            CrisisTranscriptExpansionPublished | GatewayFailed | GatewayUnavailable
+        ) = CrisisTranscriptExpansionPublished(message_count=0)
 
-    async def create_thread(self, package: CrisisPackage) -> CrisisThreadCreated:
+    async def create_thread(
+        self,
+        package: CrisisPackage,
+    ) -> CrisisThreadCreated | GatewayFailed | GatewayUnavailable:
         self.created_packages.append(package)
-        return CrisisThreadCreated(thread_ref=THREAD_REF)
+        return self.create_result
 
     async def update_thread(
         self,
         *,
         thread_ref: CrisisThreadRef,
         package: CrisisPackage,
-    ) -> CrisisThreadUpdated | CrisisThreadNotFound:
+    ) -> CrisisThreadUpdated | CrisisThreadNotFound | GatewayFailed | GatewayUnavailable:
         self.updated_packages.append((thread_ref, package))
         return self.update_result
 
@@ -150,22 +161,26 @@ class FakeCrisisThreadGateway:
         *,
         thread_ref: CrisisThreadRef,
         expansion: CrisisTranscriptExpansion,
-    ) -> CrisisTranscriptExpansionPublished:
+    ) -> CrisisTranscriptExpansionPublished | GatewayFailed | GatewayUnavailable:
         self.published_expansions.append((thread_ref, expansion))
-        return CrisisTranscriptExpansionPublished(message_count=len(expansion.messages))
+        if isinstance(self.publish_result, CrisisTranscriptExpansionPublished):
+            return CrisisTranscriptExpansionPublished(message_count=len(expansion.messages))
+        return self.publish_result
 
 
 class FakeDmHistoryReader:
     def __init__(self) -> None:
         self.fetches: list[tuple[UserId, SubjectId]] = []
-        self.result = CrisisDmHistoryFetched(
-            messages=(
-                CrisisDmHistoryMessage(
-                    occurred_at=NOW,
-                    author_label="student",
-                    content="mensaje viejo",
+        self.result: CrisisDmHistoryFetched | GatewayFailed | GatewayUnavailable = (
+            CrisisDmHistoryFetched(
+                messages=(
+                    CrisisDmHistoryMessage(
+                        occurred_at=NOW,
+                        author_label="student",
+                        content="mensaje viejo",
+                    ),
                 ),
-            ),
+            )
         )
 
     async def fetch_dm_history(
@@ -173,7 +188,7 @@ class FakeDmHistoryReader:
         *,
         user_id: UserId,
         subject_id: SubjectId,
-    ) -> CrisisDmHistoryFetched:
+    ) -> CrisisDmHistoryFetched | GatewayFailed | GatewayUnavailable:
         self.fetches.append((user_id, subject_id))
         return self.result
 
@@ -388,6 +403,268 @@ async def test_thread_command_is_ignored_outside_active_crisis_thread() -> None:
     assert history_reader.fetches == []
     assert gateway.published_expansions == []
     assert store.audits == []
+
+
+async def test_escalation_create_failure_preserves_gateway_reason_token() -> None:
+    store = FakeCrisisCaseStore(active_case=None)
+    gateway = FakeCrisisThreadGateway()
+    gateway.create_result = GatewayFailed(reason="channel_not_found")
+    protocol = CrisisEscalationProtocol(case_store=store, thread_gateway=gateway)
+
+    result = await protocol.escalate(_package())
+
+    assert result == GatewayFailed(reason="channel_not_found")
+    assert store.saved_thread_refs == []
+
+
+async def test_escalation_create_unavailable_fails_closed() -> None:
+    store = FakeCrisisCaseStore(active_case=None)
+    gateway = FakeCrisisThreadGateway()
+    gateway.create_result = GatewayUnavailable()
+    protocol = CrisisEscalationProtocol(case_store=store, thread_gateway=gateway)
+
+    result = await protocol.escalate(_package())
+
+    assert result == GatewayUnavailable()
+    assert store.saved_thread_refs == []
+
+
+async def test_escalation_update_failure_preserves_gateway_reason_token() -> None:
+    existing = CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+    store = FakeCrisisCaseStore(active_case=existing)
+    gateway = FakeCrisisThreadGateway()
+    gateway.update_result = GatewayFailed(reason="discord_permission_denied")
+    protocol = CrisisEscalationProtocol(case_store=store, thread_gateway=gateway)
+
+    result = await protocol.escalate(_package())
+
+    assert result == GatewayFailed(reason="discord_permission_denied")
+    assert gateway.created_packages == []
+
+
+async def test_escalation_update_unavailable_fails_closed() -> None:
+    existing = CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+    store = FakeCrisisCaseStore(active_case=existing)
+    gateway = FakeCrisisThreadGateway()
+    gateway.update_result = GatewayUnavailable()
+    protocol = CrisisEscalationProtocol(case_store=store, thread_gateway=gateway)
+
+    result = await protocol.escalate(_package())
+
+    assert result == GatewayUnavailable()
+    assert gateway.created_packages == []
+
+
+async def test_thread_command_dm_fetch_failure_preserves_reason_token_and_audits() -> None:
+    existing = CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+    store = FakeCrisisCaseStore(active_case=existing)
+    gateway = FakeCrisisThreadGateway()
+    history_reader = FakeDmHistoryReader()
+    history_reader.result = GatewayFailed(reason="dm_user_not_found")
+    protocol = CrisisEscalationProtocol(
+        case_store=store,
+        thread_gateway=gateway,
+        dm_history_reader=history_reader,
+    )
+
+    result = await protocol.handle_thread_text_command(
+        CrisisThreadCommandRequest(
+            thread_ref=THREAD_REF,
+            requester_user_id=UserId("teacher-1"),
+            body="@bot ampliar-historial-dm",
+            requested_at=NOW,
+        ),
+    )
+
+    assert result == GatewayFailed(reason="dm_user_not_found")
+    assert gateway.published_expansions == []
+    assert store.audits == [
+        CrisisTranscriptAccessAudit(
+            case_id=CASE_ID,
+            requester_user_id=UserId("teacher-1"),
+            requested_at=NOW,
+            outcome="fetch_failed:dm_user_not_found",
+            message_count=0,
+        ),
+    ]
+
+
+async def test_thread_command_dm_fetch_unavailable_fails_closed_and_audits() -> None:
+    existing = CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+    store = FakeCrisisCaseStore(active_case=existing)
+    gateway = FakeCrisisThreadGateway()
+    history_reader = FakeDmHistoryReader()
+    history_reader.result = GatewayUnavailable()
+    protocol = CrisisEscalationProtocol(
+        case_store=store,
+        thread_gateway=gateway,
+        dm_history_reader=history_reader,
+    )
+
+    result = await protocol.handle_thread_text_command(
+        CrisisThreadCommandRequest(
+            thread_ref=THREAD_REF,
+            requester_user_id=UserId("teacher-1"),
+            body="@bot ampliar-historial-dm",
+            requested_at=NOW,
+        ),
+    )
+
+    assert result == GatewayUnavailable()
+    assert gateway.published_expansions == []
+    assert store.audits == [
+        CrisisTranscriptAccessAudit(
+            case_id=CASE_ID,
+            requester_user_id=UserId("teacher-1"),
+            requested_at=NOW,
+            outcome="fetch_unavailable",
+            message_count=0,
+        ),
+    ]
+
+
+async def test_thread_command_publish_failure_preserves_reason_token_and_audits() -> None:
+    existing = CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+    store = FakeCrisisCaseStore(active_case=existing)
+    gateway = FakeCrisisThreadGateway()
+    gateway.publish_result = GatewayFailed(
+        reason="discord_permission_denied",
+    )
+    history_reader = FakeDmHistoryReader()
+    protocol = CrisisEscalationProtocol(
+        case_store=store,
+        thread_gateway=gateway,
+        dm_history_reader=history_reader,
+    )
+
+    result = await protocol.handle_thread_text_command(
+        CrisisThreadCommandRequest(
+            thread_ref=THREAD_REF,
+            requester_user_id=UserId("teacher-1"),
+            body="@bot ampliar-historial-dm",
+            requested_at=NOW,
+        ),
+    )
+
+    assert result == GatewayFailed(reason="discord_permission_denied")
+    assert store.audits == [
+        CrisisTranscriptAccessAudit(
+            case_id=CASE_ID,
+            requester_user_id=UserId("teacher-1"),
+            requested_at=NOW,
+            outcome="publish_failed:discord_permission_denied",
+            message_count=1,
+        ),
+    ]
+
+
+async def test_thread_command_publish_unavailable_fails_closed_and_audits() -> None:
+    existing = CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+    store = FakeCrisisCaseStore(active_case=existing)
+    gateway = FakeCrisisThreadGateway()
+    gateway.publish_result = GatewayUnavailable()
+    history_reader = FakeDmHistoryReader()
+    protocol = CrisisEscalationProtocol(
+        case_store=store,
+        thread_gateway=gateway,
+        dm_history_reader=history_reader,
+    )
+
+    result = await protocol.handle_thread_text_command(
+        CrisisThreadCommandRequest(
+            thread_ref=THREAD_REF,
+            requester_user_id=UserId("teacher-1"),
+            body="@bot ampliar-historial-dm",
+            requested_at=NOW,
+        ),
+    )
+
+    assert result == GatewayUnavailable()
+    assert store.audits == [
+        CrisisTranscriptAccessAudit(
+            case_id=CASE_ID,
+            requester_user_id=UserId("teacher-1"),
+            requested_at=NOW,
+            outcome="publish_unavailable",
+            message_count=1,
+        ),
+    ]
+
+
+async def test_thread_command_without_dm_reader_fails_closed_and_audits() -> None:
+    existing = CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+    store = FakeCrisisCaseStore(active_case=existing)
+    gateway = FakeCrisisThreadGateway()
+    protocol = CrisisEscalationProtocol(case_store=store, thread_gateway=gateway)
+
+    result = await protocol.handle_thread_text_command(
+        CrisisThreadCommandRequest(
+            thread_ref=THREAD_REF,
+            requester_user_id=UserId("teacher-1"),
+            body="@bot ampliar-historial-dm",
+            requested_at=NOW,
+        ),
+    )
+
+    assert result == GatewayUnavailable()
+    assert store.audits == [
+        CrisisTranscriptAccessAudit(
+            case_id=CASE_ID,
+            requester_user_id=UserId("teacher-1"),
+            requested_at=NOW,
+            outcome="dm_history_reader_unavailable",
+            message_count=0,
+        ),
+    ]
 
 
 def _package() -> CrisisPackage:

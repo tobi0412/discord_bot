@@ -5,11 +5,11 @@ from __future__ import annotations
 from discord_bot.domain.crisis import (
     CrisisEscalationCompleted,
     CrisisEscalationResult,
-    CrisisEscalationUnavailable,
     CrisisPackage,
     CrisisThreadCommandIgnored,
     CrisisThreadCommandRequest,
     CrisisThreadCommandResult,
+    GatewayUnavailable,
 )
 from discord_bot.domain.models import CrisisThreadRef
 
@@ -25,7 +25,7 @@ class FakeCrisisEscalation:
     async def escalate(self, package: CrisisPackage) -> CrisisEscalationResult:
         self.escalated.append(package)
         if self._unavailable:
-            return CrisisEscalationUnavailable()
+            return GatewayUnavailable()
         return CrisisEscalationCompleted(thread_ref=CrisisThreadRef("thread-1"))
 
     async def handle_thread_text_command(

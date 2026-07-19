@@ -9,15 +9,13 @@ import discord
 from discord_bot.adapters.discord.crisis_thread_gateway import DiscordCrisisThreadGateway
 from discord_bot.domain.crisis import (
     CrisisDmHistoryFetched,
-    CrisisDmHistoryFetchFailed,
     CrisisPackage,
     CrisisThreadCreated,
-    CrisisThreadDeliveryFailed,
     CrisisThreadNotFound,
     CrisisThreadUpdated,
     CrisisTranscriptExpansion,
     CrisisTranscriptExpansionPublished,
-    CrisisTranscriptExpansionPublishFailed,
+    GatewayFailed,
 )
 from discord_bot.domain.models import (
     CrisisCaseId,
@@ -165,7 +163,7 @@ async def test_create_thread_missing_teacher_crisis_channel_returns_stable_failu
 
     result = await gateway.create_thread(_package())
 
-    assert result == CrisisThreadDeliveryFailed(reason="channel_not_found")
+    assert result == GatewayFailed(reason="channel_not_found")
     assert client.fetch_channel_calls == [1004]
 
 
@@ -244,7 +242,7 @@ async def test_fetch_dm_history_failure_returns_stable_reason() -> None:
 
     result = await gateway.fetch_dm_history(user_id=USER, subject_id=SUBJECT)
 
-    assert result == CrisisDmHistoryFetchFailed(reason="dm_user_not_found")
+    assert result == GatewayFailed(reason="dm_user_not_found")
     assert client.fetch_user_calls == [42]
 
 
@@ -291,7 +289,7 @@ async def test_publish_transcript_expansion_maps_permission_error() -> None:
         ),
     )
 
-    assert result == CrisisTranscriptExpansionPublishFailed(reason="discord_permission_denied")
+    assert result == GatewayFailed(reason="discord_permission_denied")
 
 
 def _gateway(

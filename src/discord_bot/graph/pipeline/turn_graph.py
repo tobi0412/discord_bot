@@ -26,10 +26,10 @@ from langgraph.types import Command, Overwrite, Send
 from discord_bot.domain.crisis import (
     CRISIS_ESCALATION_LEVELS,
     CRISIS_SUPPORT_BODY,
-    CrisisEscalationFailed,
     CrisisEscalationResult,
-    CrisisEscalationUnavailable,
     CrisisPackage,
+    GatewayFailed,
+    GatewayUnavailable,
 )
 from discord_bot.domain.models import (
     AssistanceMode,
@@ -535,7 +535,7 @@ async def crisis_escalation(state: TurnState, runtime: Runtime[Context]) -> dict
         )
         return {}
     if ctx.crisis_escalation is None:
-        result: CrisisEscalationResult = CrisisEscalationUnavailable()
+        result: CrisisEscalationResult = GatewayUnavailable()
     else:
         package = CrisisPackage(
             subject_id=ctx.subject_id,
@@ -695,8 +695,8 @@ def _crisis_observability_outcome(
 
 
 _CRISIS_ESCALATION_OUTCOMES: dict[type[object], ObservabilityOutcome] = {
-    CrisisEscalationFailed: ObservabilityOutcome.FAILED,
-    CrisisEscalationUnavailable: ObservabilityOutcome.UNAVAILABLE,
+    GatewayFailed: ObservabilityOutcome.FAILED,
+    GatewayUnavailable: ObservabilityOutcome.UNAVAILABLE,
 }
 
 _OUTBOUND_DISPATCH_OUTCOMES: dict[type[object], ObservabilityOutcome] = {

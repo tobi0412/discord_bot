@@ -21,7 +21,7 @@ from discord_bot.domain.config_update import ConfigStoreField
 from discord_bot.domain.crisis import (
     CRISIS_SUPPORT_BODY,
     CrisisEscalationCompleted,
-    CrisisEscalationUnavailable,
+    GatewayUnavailable,
 )
 from discord_bot.domain.models import (
     AssistanceMode,
@@ -717,7 +717,7 @@ async def test_crisis_escalation_outage_still_publishes_support_but_nothing_subs
     result = await harness.run("no quiero seguir", crisis_escalation=escalation)
 
     assert isinstance(result, StudentTurnCompleted)
-    assert isinstance(result.crisis_escalation_result, CrisisEscalationUnavailable)
+    assert isinstance(result.crisis_escalation_result, GatewayUnavailable)
     assert [publish.body for publish in harness.dispatcher.publishes] == [CRISIS_SUPPORT_BODY]
 
 
