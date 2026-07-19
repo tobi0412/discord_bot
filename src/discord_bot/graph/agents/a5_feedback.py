@@ -15,10 +15,7 @@ from discord_bot.domain.models import (
     SubjectId,
 )
 from discord_bot.domain.ports.feedback_store import FeedbackEntryStored, FeedbackStore
-from discord_bot.domain.ports.safety_classifier import (
-    SafetyClassification,
-    SafetyClassifier,
-)
+from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.turn import (
     SpecialistReply,
     ValidatedCode,
@@ -95,10 +92,8 @@ class A5FeedbackAgent:
             return SpecialistReply(body=EMPTY_FEEDBACK_BODY, handoff_required=False)
 
         safety = await self._safety_classifier.classify(message=body)
-        if (
-            not isinstance(safety, SafetyClassification)
-            or safety.crisis_level is not CrisisLevel.NONE
-        ):
+        crisis_level = safety.assigned_crisis_level()
+        if crisis_level is None or crisis_level is not CrisisLevel.NONE:
             return SpecialistReply(body=FEEDBACK_UNAVAILABLE_BODY, handoff_required=False)
 
         axis, hostile = await self._classify(body)

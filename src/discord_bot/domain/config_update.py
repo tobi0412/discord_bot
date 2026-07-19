@@ -49,10 +49,16 @@ class ConfigStoreFieldAvailable:
     value: ConfigStoreFieldValue
     source_version: SourceVersion
 
+    def published(self) -> tuple[ConfigStoreFieldValue, SourceVersion] | None:
+        return (self.value, self.source_version)
+
 
 @dataclass(frozen=True, slots=True)
 class ConfigStoreFieldUnavailable:
     """No row exists for the requested subject and Config Store field."""
+
+    def published(self) -> tuple[ConfigStoreFieldValue, SourceVersion] | None:
+        return None
 
 
 ConfigStoreFieldResult = ConfigStoreFieldAvailable | ConfigStoreFieldUnavailable

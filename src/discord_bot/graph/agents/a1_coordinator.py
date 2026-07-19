@@ -93,12 +93,28 @@ class A1Decomposition:
     sub_tasks: tuple[SpecialistSubTask, ...]
     proposed_active_specialist: ActiveSpecialist
 
+    def boundary_reply(self) -> SpecialistReply | None:
+        return None
+
+    def decomposition(
+        self,
+    ) -> tuple[tuple[SpecialistSubTask, ...], ActiveSpecialist] | None:
+        return (self.sub_tasks, self.proposed_active_specialist)
+
 
 @dataclass(frozen=True, slots=True)
 class A1BoundaryReply:
     """Safe fallback when rules and LLM cannot classify."""
 
     reply: SpecialistReply
+
+    def boundary_reply(self) -> SpecialistReply | None:
+        return self.reply
+
+    def decomposition(
+        self,
+    ) -> tuple[tuple[SpecialistSubTask, ...], ActiveSpecialist] | None:
+        return None
 
 
 A1Result = A1Decomposition | A1BoundaryReply

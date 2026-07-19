@@ -103,6 +103,15 @@ class OutboundDispatchRequest:
 class OutboundDispatchDelivered:
     """Fragment was written to the target surface."""
 
+    def delivery_failure_reason(self) -> str | None:
+        return None
+
+    def is_unavailable(self) -> bool:
+        return False
+
+    def is_delivered(self) -> bool:
+        return True
+
 
 @dataclass(frozen=True, slots=True)
 class OutboundDispatchFailed:
@@ -110,10 +119,28 @@ class OutboundDispatchFailed:
 
     reason: str
 
+    def delivery_failure_reason(self) -> str | None:
+        return self.reason
+
+    def is_unavailable(self) -> bool:
+        return False
+
+    def is_delivered(self) -> bool:
+        return False
+
 
 @dataclass(frozen=True, slots=True)
 class OutboundDispatchUnavailable:
     """Dispatcher cannot run; fail closed."""
+
+    def delivery_failure_reason(self) -> str | None:
+        return None
+
+    def is_unavailable(self) -> bool:
+        return True
+
+    def is_delivered(self) -> bool:
+        return False
 
 
 OutboundDispatchResult = (

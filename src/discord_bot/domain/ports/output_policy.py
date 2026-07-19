@@ -41,6 +41,12 @@ class OutputPolicyApproved:
 
     assistance_mode: AssistanceMode
 
+    def block_reason_value(self) -> str | None:
+        return None
+
+    def approved_assistance_mode(self) -> AssistanceMode | None:
+        return self.assistance_mode
+
 
 @dataclass(frozen=True, slots=True)
 class OutputPolicyBlocked:
@@ -48,10 +54,22 @@ class OutputPolicyBlocked:
 
     reason: BlockedReason
 
+    def block_reason_value(self) -> str | None:
+        return self.reason.value
+
+    def approved_assistance_mode(self) -> AssistanceMode | None:
+        return None
+
 
 @dataclass(frozen=True, slots=True)
 class OutputPolicyUnavailable:
     """Policy cannot run; fail closed — no publish."""
+
+    def block_reason_value(self) -> str | None:
+        return None
+
+    def approved_assistance_mode(self) -> AssistanceMode | None:
+        return None
 
 
 OutputPolicyResult = OutputPolicyApproved | OutputPolicyBlocked | OutputPolicyUnavailable

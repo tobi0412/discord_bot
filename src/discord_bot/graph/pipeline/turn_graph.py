@@ -51,10 +51,7 @@ from discord_bot.domain.ports.outbound_dispatcher import (
     PublishTarget,
 )
 from discord_bot.domain.ports.output_policy import OutputPolicy
-from discord_bot.domain.ports.safety_classifier import (
-    SafetyClassificationUnavailable,
-    SafetyClassifier,
-)
+from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.specialist_reply import specialist_unavailable_reply
 from discord_bot.domain.turn import (
     ActiveSpecialist,
@@ -65,7 +62,7 @@ from discord_bot.domain.turn import (
     StmSnapshot,
     ValidatedCode,
 )
-from discord_bot.graph.agents.a1_coordinator import A1BoundaryReply, A1Coordinator
+from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.agents.specialist import SpecialistRegistry
 from discord_bot.graph.langsmith_observability import (
     ObservabilityOutcome,
@@ -73,13 +70,7 @@ from discord_bot.graph.langsmith_observability import (
     worst_observability_outcome,
 )
 from discord_bot.graph.publishing.publish_fragment import (
-    PublishFragmentDelivered,
-    PublishFragmentDeliveryFailed,
-    PublishFragmentDispatchUnavailable,
-    PublishFragmentPolicyBlocked,
-    PublishFragmentPolicyUnavailable,
     PublishFragmentResult,
-    PublishFragmentSkipped,
     publish_fragment,
 )
 
@@ -93,12 +84,52 @@ class AgentRoutingDecomposition:
     sub_tasks: tuple[SpecialistSubTask, ...]
     proposed_active_specialist: ActiveSpecialist
 
+    def reported_sub_tasks(self) -> tuple[SpecialistSubTask, ...]:
+        return self.sub_tasks
+
+    def worker_tasks(self) -> tuple[SpecialistSubTask, ...]:
+        return self.sub_tasks
+
+    def proposed_specialist(self) -> ActiveSpecialist | None:
+        return self.proposed_active_specialist
+
+    def preset_fragments(self) -> tuple[SpecialistReply, ...] | None:
+        return None
+
+    def should_reroute_on_handoff(
+        self, *, already_rerouted: bool, executions: Sequence[SpecialistExecution]
+    ) -> bool:
+        return False
+
+    def routing_outcome(self) -> ObservabilityOutcome:
+        return ObservabilityOutcome.OK
+
 
 @dataclass(frozen=True, slots=True)
 class AgentRoutingBoundary:
     """A1 could not route to a specialist."""
 
     reply: SpecialistReply
+
+    def reported_sub_tasks(self) -> tuple[SpecialistSubTask, ...]:
+        return ()
+
+    def worker_tasks(self) -> tuple[SpecialistSubTask, ...]:
+        return ()
+
+    def proposed_specialist(self) -> ActiveSpecialist | None:
+        return None
+
+    def preset_fragments(self) -> tuple[SpecialistReply, ...] | None:
+        return (self.reply,)
+
+    def should_reroute_on_handoff(
+        self, *, already_rerouted: bool, executions: Sequence[SpecialistExecution]
+    ) -> bool:
+        return False
+
+    def routing_outcome(self) -> ObservabilityOutcome:
+        return ObservabilityOutcome.SKIPPED
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +138,26 @@ class AgentRoutingDirect:
 
     specialist: ActiveSpecialist
     task: SpecialistSubTask
+
+    def reported_sub_tasks(self) -> tuple[SpecialistSubTask, ...]:
+        return ()
+
+    def worker_tasks(self) -> tuple[SpecialistSubTask, ...]:
+        return (self.task,)
+
+    def proposed_specialist(self) -> ActiveSpecialist | None:
+        return self.specialist
+
+    def preset_fragments(self) -> tuple[SpecialistReply, ...] | None:
+        return None
+
+    def should_reroute_on_handoff(
+        self, *, already_rerouted: bool, executions: Sequence[SpecialistExecution]
+    ) -> bool:
+        return not already_rerouted and bool(executions) and executions[0].reply.handoff_required
+
+    def routing_outcome(self) -> ObservabilityOutcome:
+        return ObservabilityOutcome.OK
 
 
 AgentRoutingResult = AgentRoutingDecomposition | AgentRoutingBoundary | AgentRoutingDirect
@@ -126,11 +177,15 @@ async def route_via_a1(
 ) -> AgentRoutingDecomposition | AgentRoutingBoundary:
     """Route one message through full A1 classification, skipping the direct path."""
     a1_result = await a1.route(message=message)
-    if isinstance(a1_result, A1BoundaryReply):
-        return AgentRoutingBoundary(reply=a1_result.reply)
+    boundary = a1_result.boundary_reply()
+    if boundary is not None:
+        return AgentRoutingBoundary(reply=boundary)
+    decomposition = a1_result.decomposition()
+    assert decomposition is not None
+    sub_tasks, proposed = decomposition
     return AgentRoutingDecomposition(
-        sub_tasks=a1_result.sub_tasks,
-        proposed_active_specialist=a1_result.proposed_active_specialist,
+        sub_tasks=sub_tasks,
+        proposed_active_specialist=proposed,
     )
 
 
@@ -147,33 +202,6 @@ async def _route_first_pass(
             task=SpecialistSubTask(target=specialist, message=message),
         )
     return await route_via_a1(message=message, a1=a1)
-
-
-def _sub_tasks_from_routing(routing: AgentRoutingResult) -> tuple[SpecialistSubTask, ...]:
-    """Reported sub_tasks (empty for a direct route / boundary)."""
-    if isinstance(routing, AgentRoutingDecomposition):
-        return routing.sub_tasks
-    return ()
-
-
-def _worker_tasks_from_routing(routing: AgentRoutingResult | None) -> tuple[SpecialistSubTask, ...]:
-    """Tasks to actually execute — the direct task for a direct route (reported as none)."""
-    if isinstance(routing, AgentRoutingDecomposition):
-        return routing.sub_tasks
-    if isinstance(routing, AgentRoutingDirect):
-        return (routing.task,)
-    return ()
-
-
-def _proposed_specialist_from_routing(
-    routing: AgentRoutingResult | None,
-) -> ActiveSpecialist | None:
-    """Proposed active specialist carried by the current routing result."""
-    if isinstance(routing, AgentRoutingDecomposition):
-        return routing.proposed_active_specialist
-    if isinstance(routing, AgentRoutingDirect):
-        return routing.specialist
-    return None
 
 
 def _resolve_active_specialist(
@@ -316,25 +344,21 @@ async def safety_node(state: TurnState, runtime: Runtime[Context]) -> dict[str, 
     """Classify safety in parallel with routing."""
     ctx = runtime.context
     result = await ctx.safety_classifier.classify(message=state["message"])
-    crisis_level = (
-        CrisisLevel.NONE
-        if isinstance(result, SafetyClassificationUnavailable)
-        else result.crisis_level
-    )
-    attach_run_metadata(
-        crisis_level=crisis_level,
-        outcome=(
-            ObservabilityOutcome.UNAVAILABLE
-            if isinstance(result, SafetyClassificationUnavailable)
-            else ObservabilityOutcome.OK
-        ),
-    )
-    if isinstance(result, SafetyClassificationUnavailable):
+    crisis_level = result.assigned_crisis_level()
+    if crisis_level is None:
+        attach_run_metadata(
+            crisis_level=CrisisLevel.NONE,
+            outcome=ObservabilityOutcome.UNAVAILABLE,
+        )
         return {
             "terminal_kind": TerminalKind.SAFETY_UNAVAILABLE,
             "crisis_level": CrisisLevel.NONE,
         }
-    return {"crisis_level": result.crisis_level}
+    attach_run_metadata(
+        crisis_level=crisis_level,
+        outcome=ObservabilityOutcome.OK,
+    )
+    return {"crisis_level": crisis_level}
 
 
 async def a1_router(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:
@@ -360,19 +384,14 @@ async def a1_router(state: TurnState, runtime: Runtime[Context]) -> dict[str, An
         )
 
     routing = await _op()
-    attach_run_metadata(
-        outcome=(
-            ObservabilityOutcome.SKIPPED
-            if isinstance(routing, AgentRoutingBoundary)
-            else ObservabilityOutcome.OK
-        )
-    )
+    attach_run_metadata(outcome=routing.routing_outcome())
     updates: dict[str, Any] = {
         "routing": routing,
-        "sub_tasks": _sub_tasks_from_routing(routing),
+        "sub_tasks": routing.reported_sub_tasks(),
     }
-    if isinstance(routing, AgentRoutingBoundary):
-        updates["fragments"] = (routing.reply,)
+    preset = routing.preset_fragments()
+    if preset is not None:
+        updates["fragments"] = preset
     return updates
 
 
@@ -406,7 +425,8 @@ async def assistance(state: TurnState, runtime: Runtime[Context]) -> dict[str, A
 
 def fan_out(state: TurnState) -> list[Send] | str:
     """Send one worker per task-to-execute (dominance order); skip to join when none."""
-    worker_tasks = _worker_tasks_from_routing(state.get("routing"))
+    routing = state.get("routing")
+    worker_tasks = () if routing is None else routing.worker_tasks()
     if not worker_tasks:
         return "worker_join"
     assistance_mode = state.get("assistance_mode") or AssistanceMode.NORMAL
@@ -461,7 +481,7 @@ async def worker_join(state: TurnState, runtime: Runtime[Context]) -> dict[str, 
     ``publish`` runs.
     """
     routing = state.get("routing")
-    if isinstance(routing, AgentRoutingBoundary):
+    if routing is not None and routing.preset_fragments() is not None:
         return {}  # boundary fragment already set by a1_router
     executions = state.get("executions", ())
     if (
@@ -483,11 +503,9 @@ def reroute_route(state: TurnState) -> str:
         return "fail_closed"
     routing = state.get("routing")
     executions = state.get("executions", ())
-    if (
-        not state.get("rerouted", False)
-        and isinstance(routing, AgentRoutingDirect)
-        and executions
-        and executions[0].reply.handoff_required
+    if routing is not None and routing.should_reroute_on_handoff(
+        already_rerouted=state.get("rerouted", False),
+        executions=executions,
     ):
         return "reroute"
     return "crisis_escalation"
@@ -585,8 +603,9 @@ async def update_session_state(state: TurnState, runtime: Runtime[Context]) -> d
     stm = state.get("routing_stm") or state.get("stm")
     executions = state.get("executions", ())
     current = None if state.get("rerouted", False) else (stm.active_specialist if stm else None)
+    routing = state.get("routing")
     updated_specialist = _resolve_active_specialist(
-        proposed_specialist=_proposed_specialist_from_routing(state.get("routing")),
+        proposed_specialist=None if routing is None else routing.proposed_specialist(),
         current=current,
         executions=executions,
     )
@@ -669,51 +688,27 @@ def _crisis_observability_outcome(
 ) -> ObservabilityOutcome:
     return worst_observability_outcome(
         (
-            _crisis_escalation_result_outcome(escalation_result),
-            _outbound_dispatch_result_outcome(dispatch_result),
+            _CRISIS_ESCALATION_OUTCOMES.get(type(escalation_result), ObservabilityOutcome.OK),
+            _OUTBOUND_DISPATCH_OUTCOMES.get(type(dispatch_result), ObservabilityOutcome.OK),
         )
     )
 
 
-def _crisis_escalation_result_outcome(
-    result: CrisisEscalationResult,
-) -> ObservabilityOutcome:
-    if isinstance(result, CrisisEscalationFailed):
-        return ObservabilityOutcome.FAILED
-    if isinstance(result, CrisisEscalationUnavailable):
-        return ObservabilityOutcome.UNAVAILABLE
-    return ObservabilityOutcome.OK
+_CRISIS_ESCALATION_OUTCOMES: dict[type[object], ObservabilityOutcome] = {
+    CrisisEscalationFailed: ObservabilityOutcome.FAILED,
+    CrisisEscalationUnavailable: ObservabilityOutcome.UNAVAILABLE,
+}
 
-
-def _outbound_dispatch_result_outcome(
-    result: OutboundDispatchResult,
-) -> ObservabilityOutcome:
-    if isinstance(result, OutboundDispatchFailed):
-        return ObservabilityOutcome.FAILED
-    if isinstance(result, OutboundDispatchUnavailable):
-        return ObservabilityOutcome.UNAVAILABLE
-    return ObservabilityOutcome.OK
+_OUTBOUND_DISPATCH_OUTCOMES: dict[type[object], ObservabilityOutcome] = {
+    OutboundDispatchFailed: ObservabilityOutcome.FAILED,
+    OutboundDispatchUnavailable: ObservabilityOutcome.UNAVAILABLE,
+}
 
 
 def _publish_observability_outcome(
     results: list[PublishFragmentResult],
 ) -> ObservabilityOutcome:
-    outcomes: list[ObservabilityOutcome] = []
-    for result in results:
-        if isinstance(result, PublishFragmentDeliveryFailed):
-            outcomes.append(ObservabilityOutcome.FAILED)
-        elif isinstance(
-            result,
-            PublishFragmentPolicyUnavailable | PublishFragmentDispatchUnavailable,
-        ):
-            outcomes.append(ObservabilityOutcome.UNAVAILABLE)
-        elif isinstance(result, PublishFragmentPolicyBlocked):
-            outcomes.append(ObservabilityOutcome.BLOCKED)
-        elif isinstance(result, PublishFragmentDelivered):
-            outcomes.append(ObservabilityOutcome.OK)
-        elif isinstance(result, PublishFragmentSkipped):
-            outcomes.append(ObservabilityOutcome.SKIPPED)
-    return worst_observability_outcome(outcomes)
+    return worst_observability_outcome(result.observability_outcome() for result in results)
 
 
 # --- graph builder ----------------------------------------------------------

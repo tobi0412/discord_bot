@@ -27,7 +27,6 @@ from discord_bot.domain.config_update import (
     ActiveEvaluable,
     AdminDeferReason,
     ConfigStoreField,
-    ConfigStoreFieldAvailable,
     ConfigStoreFieldResult,
     ConfigStoreFieldValue,
 )
@@ -121,8 +120,10 @@ async def get_config_field(
         subject_id=context.subject_id,
         field=field,
     )
-    if isinstance(result, ConfigStoreFieldAvailable):
-        content = f"{field.value} is available from source version {result.source_version}."
+    published = result.published()
+    if published is not None:
+        _value, source_version = published
+        content = f"{field.value} is available from source version {source_version}."
     else:
         content = f"{field.value} is not published."
     return content, ConfigFieldLookup(field=field, result=result)
@@ -333,22 +334,26 @@ def _config_reply(
 ) -> str:
     if len(lookups) == 1:
         lookup = lookups[0]
-        if isinstance(lookup.result, ConfigStoreFieldAvailable):
+        published = lookup.result.published()
+        if published is not None:
+            value, source_version = published
             return _available_reply(
                 field=lookup.field,
-                value=_format_config_value(field=lookup.field, value=lookup.result.value),
-                source_version=str(lookup.result.source_version),
+                value=_format_config_value(field=lookup.field, value=value),
+                source_version=str(source_version),
             )
         return _unavailable_reply(human_referral=human_referral)
 
     sections: list[str] = []
     has_unavailable = False
     for lookup in lookups:
-        if isinstance(lookup.result, ConfigStoreFieldAvailable):
+        published = lookup.result.published()
+        if published is not None:
+            value, source_version = published
             sections.append(
-                f"{_format_config_value(field=lookup.field, value=lookup.result.value)}\n"
+                f"{_format_config_value(field=lookup.field, value=value)}\n"
                 f"Fuente: Config Store / {lookup.field.value} / "
-                f"versión {lookup.result.source_version}"
+                f"versión {source_version}"
             )
         else:
             has_unavailable = True

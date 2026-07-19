@@ -14,10 +14,16 @@ class SafetyClassification:
 
     crisis_level: CrisisLevel
 
+    def assigned_crisis_level(self) -> CrisisLevel | None:
+        return self.crisis_level
+
 
 @dataclass(frozen=True, slots=True)
 class SafetyClassificationUnavailable:
     """Classifier could not run; fail closed for the turn."""
+
+    def assigned_crisis_level(self) -> CrisisLevel | None:
+        return None
 
 
 SafetyClassificationResult = SafetyClassification | SafetyClassificationUnavailable

@@ -14,7 +14,6 @@ from discord_bot.application.kb_indexing import embed_material_chunks
 from discord_bot.domain.config_update import (
     ActiveEvaluable,
     ConfigStoreField,
-    ConfigStoreFieldAvailable,
     ConfigStoreFieldValue,
     ConfigUpdateDraft,
     ConfigUpdateDraftCreated,
@@ -227,11 +226,12 @@ class A6KnowledgeCurator:
             value = candidate.value
             fragment = candidate.source_fragment
             current = await self._config_store.get_field(subject_id=request.subject_id, field=field)
-            current_value: ConfigStoreFieldValue | None = None
-            observed_version: SourceVersion | None = None
-            if isinstance(current, ConfigStoreFieldAvailable):
-                current_value = current.value
-                observed_version = current.source_version
+            published = current.published()
+            if published is None:
+                current_value: ConfigStoreFieldValue | None = None
+                observed_version: SourceVersion | None = None
+            else:
+                current_value, observed_version = published
             proposals.append(
                 ConfigUpdateFieldProposal(
                     field=field,

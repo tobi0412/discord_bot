@@ -17,7 +17,6 @@ from discord_bot.domain.models import (
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.feedback_intake import FeedbackIntake
 from discord_bot.domain.ports.safety_classifier import (
-    SafetyClassificationUnavailable,
     SafetyClassifier,
 )
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
@@ -68,15 +67,16 @@ class FeedbackCommandGateway:
             return FEEDBACK_EMPTY_REPLY
 
         safety = await self._safety_classifier.classify(message=body)
-        if isinstance(safety, SafetyClassificationUnavailable):
+        crisis_level = safety.assigned_crisis_level()
+        if crisis_level is None:
             return FEEDBACK_UNAVAILABLE_REPLY
 
-        if safety.crisis_level in CRISIS_ESCALATION_LEVELS:
+        if crisis_level in CRISIS_ESCALATION_LEVELS:
             await self._crisis_escalation.escalate(
                 CrisisPackage(
                     subject_id=subject_id,
                     user_id=UserId(user_id),
-                    crisis_level=safety.crisis_level,
+                    crisis_level=crisis_level,
                     origin_visibility=OriginVisibility.PUBLIC,
                     occurred_at=datetime.now(UTC),
                     trigger_message=body,

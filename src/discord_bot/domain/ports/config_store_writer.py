@@ -21,10 +21,16 @@ class ConfigStoreFieldPublished:
 
     source_version: SourceVersion
 
+    def published_version(self) -> SourceVersion | None:
+        return self.source_version
+
 
 @dataclass(frozen=True, slots=True)
 class ConfigStoreWriteUnavailable:
     """The writer could not run; the field remains unpublished."""
+
+    def published_version(self) -> SourceVersion | None:
+        return None
 
 
 ConfigStoreWriteResult = ConfigStoreFieldPublished | ConfigStoreWriteUnavailable

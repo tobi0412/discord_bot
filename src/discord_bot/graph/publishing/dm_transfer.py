@@ -12,21 +12,15 @@ from discord_bot.domain.models import (
     UserId,
 )
 from discord_bot.domain.ports.outbound_dispatcher import (
-    OutboundDispatchDelivered,
     OutboundDispatcher,
     OutboundDispatchRequest,
     PublishTarget,
 )
 from discord_bot.domain.ports.output_policy import (
     OutputPolicy,
-    OutputPolicyApproved,
-    OutputPolicyBlocked,
     OutputPolicyRequest,
 )
-from discord_bot.domain.ports.safety_classifier import (
-    SafetyClassificationUnavailable,
-    SafetyClassifier,
-)
+from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.turn import SpecialistReply
 
 _TRANSFER_BLOCK_LEVELS: frozenset[CrisisLevel] = frozenset(
@@ -58,6 +52,9 @@ TRANSFER_UNAVAILABLE_REPLY = (
 class DmTransferPublished:
     """Fragment was published to the subject's public channel with a trace."""
 
+    def reply_body(self) -> str:
+        return TRANSFER_PUBLISHED_REPLY
+
 
 @dataclass(frozen=True, slots=True)
 class DmTransferBlocked:
@@ -65,15 +62,24 @@ class DmTransferBlocked:
 
     reason: str
 
+    def reply_body(self) -> str:
+        return TRANSFER_BLOCKED_REPLY
+
 
 @dataclass(frozen=True, slots=True)
 class DmTransferEmptyFragment:
     """No fragment text was provided after the explicit command."""
 
+    def reply_body(self) -> str:
+        return EMPTY_FRAGMENT_REPLY
+
 
 @dataclass(frozen=True, slots=True)
 class DmTransferUnavailable:
     """Safety, policy, or dispatch could not run; fail closed."""
+
+    def reply_body(self) -> str:
+        return TRANSFER_UNAVAILABLE_REPLY
 
 
 DmTransferResult = (
@@ -96,9 +102,10 @@ async def transfer_dm_fragment(
         return DmTransferEmptyFragment()
 
     safety_result = await safety_classifier.classify(message=fragment)
-    if isinstance(safety_result, SafetyClassificationUnavailable):
+    crisis_level = safety_result.assigned_crisis_level()
+    if crisis_level is None:
         return DmTransferUnavailable()
-    if safety_result.crisis_level in _TRANSFER_BLOCK_LEVELS:
+    if crisis_level in _TRANSFER_BLOCK_LEVELS:
         return DmTransferBlocked(reason="crisis")
 
     traced_body = f"{fragment}\n\n_(compartido desde un DM a pedido de <@{user_id}>)_"
@@ -112,31 +119,27 @@ async def transfer_dm_fragment(
             traced_transfer=True,
         )
     )
-    if isinstance(policy_result, OutputPolicyBlocked):
-        return DmTransferBlocked(reason=policy_result.reason.value)
-    if not isinstance(policy_result, OutputPolicyApproved):
+    block_reason = policy_result.block_reason_value()
+    if block_reason is not None:
+        return DmTransferBlocked(reason=block_reason)
+    assistance_mode = policy_result.approved_assistance_mode()
+    if assistance_mode is None:
         return DmTransferUnavailable()
 
     dispatch = await outbound_dispatcher.dispatch(
         OutboundDispatchRequest(
             body=traced_body,
-            assistance_mode=policy_result.assistance_mode,
+            assistance_mode=assistance_mode,
             publish_target=PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC),
             subject_id=subject_id,
             user_id=user_id,
         )
     )
-    if isinstance(dispatch, OutboundDispatchDelivered):
+    if dispatch.is_delivered():
         return DmTransferPublished()
     return DmTransferUnavailable()
 
 
 def dm_transfer_reply_body(result: DmTransferResult) -> str:
     """Student-facing DM confirmation for one transfer attempt."""
-    if isinstance(result, DmTransferPublished):
-        return TRANSFER_PUBLISHED_REPLY
-    if isinstance(result, DmTransferEmptyFragment):
-        return EMPTY_FRAGMENT_REPLY
-    if isinstance(result, DmTransferBlocked):
-        return TRANSFER_BLOCKED_REPLY
-    return TRANSFER_UNAVAILABLE_REPLY
+    return result.reply_body()
