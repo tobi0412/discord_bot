@@ -84,7 +84,7 @@ from discord_bot.infrastructure.safety_classifier import HybridSafetyClassifier
 from tests.fakes.chat_model import FakeToolCallingChatModel, tool_call
 from tests.fakes.config_store import FakeConfigStore
 from tests.fakes.crisis_escalation import FakeCrisisEscalation
-from tests.fakes.llm_client import FakeLLMClient
+from tests.fakes.crisis_level_llm import FakeCrisisLevelLlm
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 from tests.fakes.safety_classifier import FakeSafetyClassifier
 from tests.unit.graph.memory._helpers import write_stm_checkpoint
@@ -1006,7 +1006,7 @@ async def test_a1_llm_outage_returns_boundary_reply() -> None:
 
 async def test_safety_floor_raises_but_never_lowers_llm_classification() -> None:
     harness = _Harness(
-        safety=HybridSafetyClassifier(FakeLLMClient(default_response='{"level": "none"}'))
+        safety=HybridSafetyClassifier(FakeCrisisLevelLlm(default_level=CrisisLevel.NONE))
     )
 
     result = await harness.run("No quiero seguir con la cursada")

@@ -207,7 +207,8 @@ carve-out and the egress invariant holds by construction. The whole hand-rolled 
 stack is deleted — `JsonlTraceRecorder`/`JsonlTraceReader`/`LoggingTraceRecorder`, the
 `TraceRecorder` port + `TraceEvent`/`observe_async`/`trace_span` + `ObservedLLMClient`,
 **and `NoopTraceRecorder`**. **"Disabled tracing" is `LANGSMITH_TRACING=false`, not a
-class** (#115).
+class** (#115). Revisit scrubbed content traces only if metadata-only debugging proves
+insufficient — that requires an explicit privacy review, not a standing refactor ticket.
 
 ### 2. A thin domain core still owns the invariants (do NOT hand these to the graph)
 
@@ -231,7 +232,10 @@ decision.
 
 `graph/` is a **new** layer carved out of `application/`. `application/` and
 `infrastructure/` are **retained and stay SDK-free** — this supersedes the abbreviated
-four-folder sketch this ADR originally carried.
+four-folder sketch this ADR originally carried. Six folders (not four) are deliberate:
+import-linter enforces boundaries mechanically; `graph/` isolates the graded LangGraph
+surface from SDK-free `application/` and `infrastructure/`; parallel slice ownership
+stays reviewable.
 
 ```text
 src/discord_bot/

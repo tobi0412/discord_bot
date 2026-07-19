@@ -36,7 +36,7 @@ from discord_bot.adapters.discord import (
     public_mention_intents,
 )
 from discord_bot.adapters.llm import (
-    ChatModelLlmClient,
+    ChatModelCrisisLevelLlm,
     OpenAITextEmbeddingClient,
     build_openai_embeddings,
 )
@@ -80,10 +80,10 @@ from discord_bot.domain.models import (
 from discord_bot.domain.ports.config_store import ConfigStore
 from discord_bot.domain.ports.crisis_case_store import CrisisCaseStore
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
+from discord_bot.domain.ports.crisis_level_llm import CrisisLevelLlm
 from discord_bot.domain.ports.embedding_client import TextEmbeddingClient
 from discord_bot.domain.ports.feedback_store import FeedbackStore
 from discord_bot.domain.ports.follow_up_store import FollowUpStore
-from discord_bot.domain.ports.llm_client import LLMClient
 from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher
 from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
@@ -140,12 +140,12 @@ def load_settings() -> AppSettings:
         raise RuntimeError("Invalid application settings") from exc
 
 
-def build_llm_client(
+def build_crisis_level_llm(
     settings: AppSettings | None = None,
-) -> LLMClient:
-    """Construct the fail-closed ``LLMClient`` over the proxy ``ChatOpenAI``."""
+) -> CrisisLevelLlm:
+    """Construct the fail-closed ``CrisisLevelLlm`` over the proxy ``ChatOpenAI``."""
     resolved = settings or load_settings()
-    return ChatModelLlmClient(build_chat_model(settings=resolved))
+    return ChatModelCrisisLevelLlm(build_chat_model(settings=resolved))
 
 
 def build_outbound_dispatcher(
@@ -305,7 +305,7 @@ def build_live_discord_client(
     wrapper and the ``graph/memory`` units.
     """
     resolved = settings or load_settings()
-    llm_client = build_llm_client(resolved)
+    crisis_level_llm = build_crisis_level_llm(resolved)
     chat_model = build_chat_model(settings=resolved)
     embedding_client = build_embedding_client(
         resolved.litellm_embedding_model,
@@ -317,7 +317,7 @@ def build_live_discord_client(
 
     subject_registry = SqlAlchemySubjectRegistry(session)
     config_store = SqlAlchemyConfigStore(session)
-    safety_classifier = HybridSafetyClassifier(llm_client)
+    safety_classifier = HybridSafetyClassifier(crisis_level_llm)
     a1 = A1Coordinator(chat_model)
     output_policy = build_output_policy(config_store=config_store)
     turn_graph = build_turn_graph(saver)

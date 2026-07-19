@@ -101,8 +101,12 @@ _Avoid_: integer snowflake math, SDK-specific ID objects in domain ports
 ## Layers and components
 
 **Port**:
-An interface in `domain/ports/` that `application` depends on. Implemented by `adapters/` (I/O) or `infrastructure/` (deterministic rules).
+An interface in `domain/ports/` that `application` or `graph` depends on. Implemented by `adapters/` (I/O) or `infrastructure/` (deterministic port implementers that may call injected ports).
 _Avoid_: adapter interface, repository (unless the port is explicitly a store)
+
+**pure_domain_rule**:
+Port-free deterministic logic in `domain/` (e.g. `config_update_extraction.py`, `kb_chunking.py`). Same inputs → same outputs; no port calls, I/O, or env reads. Port implementers in `infrastructure/` call these when already editing the area — no dedicated migration PR.
+_Avoid_: utils folder, moving port implementers into domain, infrastructure collapse
 
 **Adapter**:
 Outer-layer implementation under `adapters/` — Discord SDK, SQLAlchemy stores, and OpenAI-compatible model clients (`ChatOpenAI` / `OpenAIEmbeddings` at the LiteLLM proxy) behind domain ports.
@@ -129,8 +133,8 @@ Single long-running process (bot + in-process `Scheduler`) in prod; Postgres is 
 _Avoid_: split scheduler worker in v1, serverless gateway, separate vector DB in v1
 
 **Infrastructure**:
-Deterministic port implementations under `infrastructure/` — routing, safety, policy, scheduling. Framework-free (no `langgraph`/`langchain`). Not LLM agents.
-_Avoid_: utils, helpers
+Deterministic port implementers under `infrastructure/` — routing, safety, policy, scheduling. Framework-free (no `langgraph`/`langchain`). May call injected `domain` ports and `pure_domain_rule` helpers; not LLM agents.
+_Avoid_: utils, helpers, pure rules that belong in `domain/`
 
 **Graph (layer)**:
 The `graph/` layer (ADR-0004 §3) — the LangGraph orchestration home for the agents (`graph/agents/`) and turn orchestration (`graph/pipeline/`, `graph/publishing/`). The only layer that may import `langgraph`/`langchain`; reaches deterministic rules through injected `domain` ports and never constructs the concrete checkpointer/store (that is `main`'s job).
@@ -157,7 +161,7 @@ A2’s retrieval loop: the model may call executed `search_kb` at most a fixed n
 _Avoid_: unbounded tool loops, single-shot-only when multi-hop is enabled, multi-hop without a hard bound
 
 **agent_prompt**:
-Domain-level assembly object for LLM-backed agent calls (a pure port-free rule in `domain/`). It names the prompt areas the team uses in design discussions — role/persona, context, instruction, constraints/guardrails, output format, examples, and user input — before serializing them into the `LLMClient` request. It is not teacher-configurable course content, not a domain port, and must not place raw prompt/completion text in LangSmith metadata.
+Domain-level assembly object for LLM-backed agent calls (a pure port-free rule in `domain/`). It names the prompt areas the team uses in design discussions — role/persona, context, instruction, constraints/guardrails, output format, examples, and user input — before serializing them into chat-model messages in `graph/`. It is not teacher-configurable course content, not a domain port, and must not place raw prompt/completion text in LangSmith metadata.
 _Avoid_: prompt template as product truth, LangChain prompt object in application, storing student input in static instructions
 
 **specialist_agent_contract**:
@@ -345,8 +349,12 @@ or `OutboundDispatcher` is expectedly unavailable — the turn completes and sav
 nothing substantive is published.
 _Avoid_: graceful degradation, best-effort reply, node raising to signal failure
 
+**CrisisLevelLlm**:
+Domain port for the ambiguous-case model leg of **`SafetyClassifier`**. Returns a typed `CrisisLevel` or `CrisisLevelUnavailable`; the adapter forces structured output (`level: CrisisLevel`) — never free-text JSON for the caller to parse. Remnant of the retired free-text `LLMClient` after agents moved to `graph/` chat models.
+_Avoid_: LLMClient, json.loads of safety completions, putting LangChain in `infrastructure/`
+
 **SafetyClassifier**:
-Infrastructure port in `infrastructure/` — not logic inside the A1 agent class. Invoked by **`safety_monitor`** on every inbound student message, in parallel with **`agent_routing`**. Hybrid: deterministic rules first, **`LLMClient`** for ambiguous cases; **`safety_escalation_floor`** may only raise the level. Returns `Unavailable` (fail closed) when the LLM leg cannot run.
+Infrastructure port in `infrastructure/` — not logic inside the A1 agent class. Invoked by **`safety_monitor`** on every inbound student message, in parallel with **`agent_routing`**. Hybrid: deterministic rules first, **`CrisisLevelLlm`** for ambiguous cases; **`safety_escalation_floor`** may only raise the level. Returns `Unavailable` (fail closed) when the LLM leg cannot run.
 _Avoid_: safety in A1, pre-router sequential gate, defaulting ambiguous to `none`
 
 **safety_escalation_floor**:

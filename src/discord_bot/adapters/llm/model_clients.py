@@ -1,6 +1,6 @@
-"""ChatOpenAI / OpenAIEmbeddings adapters behind domain LLM and embedding ports.
+"""ChatOpenAI / OpenAIEmbeddings adapters behind domain crisis-level and embedding ports.
 
-Transport errors and blank / malformed responses map to ``*Unavailable``.
+Transport errors and blank / malformed structured responses map to ``*Unavailable``.
 """
 
 from __future__ import annotations
@@ -9,52 +9,67 @@ import asyncio
 from typing import Any, Protocol
 
 from langchain_openai import OpenAIEmbeddings
+from pydantic import BaseModel
 
+from discord_bot.domain.models import CrisisLevel
+from discord_bot.domain.ports.crisis_level_llm import CrisisLevelUnavailable
 from discord_bot.domain.ports.embedding_client import (
     TextEmbeddingResult,
     TextEmbeddingsCreated,
     TextEmbeddingUnavailable,
 )
-from discord_bot.domain.ports.llm_client import (
-    LlmCompletionRequest,
-    LlmCompletionResult,
-    LlmCompletionSuccess,
-    LlmCompletionUnavailable,
-)
 
 
-class _ChatModelLike(Protocol):
+class _SafetyLevelSchema(BaseModel):
+    """Adapter-private structured output for crisis classification."""
+
+    level: CrisisLevel
+
+
+class _StructuredRunnable(Protocol):
     async def ainvoke(self, input: Any, config: Any = None, **kwargs: Any) -> Any: ...
 
 
-class ChatModelLlmClient:
-    """``LLMClient`` backed by a LangChain chat model (proxy ``ChatOpenAI``)."""
+class _ChatModelLike(Protocol):
+    def with_structured_output(self, schema: Any, **kwargs: Any) -> _StructuredRunnable: ...
+
+
+class ChatModelCrisisLevelLlm:
+    """``CrisisLevelLlm`` via forced structured output on proxy ``ChatOpenAI``."""
 
     def __init__(self, model: _ChatModelLike, *, timeout_seconds: float = 30) -> None:
         self._model = model
         self._timeout_seconds = timeout_seconds
 
-    async def complete(self, request: LlmCompletionRequest) -> LlmCompletionResult:
-        messages: list[tuple[str, str]] = []
-        if request.system is not None:
-            messages.append(("system", request.system))
-        messages.append(("human", request.prompt))
+    async def classify(
+        self,
+        *,
+        message: str,
+        system: str,
+        logical_caller: str | None = None,
+    ) -> CrisisLevel | CrisisLevelUnavailable:
+        _ = logical_caller
+        messages: list[tuple[str, str]] = [("system", system), ("human", message)]
 
         try:
+            structured = self._model.with_structured_output(
+                _SafetyLevelSchema,
+                method="function_calling",
+                include_raw=True,
+            )
             response = await asyncio.wait_for(
-                self._model.ainvoke(messages),
+                structured.ainvoke(messages),
                 timeout=self._timeout_seconds,
             )
         except Exception:
-            return LlmCompletionUnavailable()
+            return CrisisLevelUnavailable()
 
-        content = getattr(response, "content", None)
-        if not isinstance(content, str):
-            return LlmCompletionUnavailable()
-        stripped = content.strip()
-        if not stripped:
-            return LlmCompletionUnavailable()
-        return LlmCompletionSuccess(content=stripped)
+        if not isinstance(response, dict):
+            return CrisisLevelUnavailable()
+        parsed = response.get("parsed")
+        if not isinstance(parsed, _SafetyLevelSchema):
+            return CrisisLevelUnavailable()
+        return parsed.level
 
 
 class OpenAITextEmbeddingClient:

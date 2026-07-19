@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import re
 
 from discord_bot.domain.models import CrisisLevel
-from discord_bot.domain.ports.llm_client import (
-    LLMClient,
-    LlmCompletionRequest,
-    LlmCompletionUnavailable,
+from discord_bot.domain.ports.crisis_level_llm import (
+    CrisisLevelLlm,
+    CrisisLevelUnavailable,
 )
 from discord_bot.domain.ports.safety_classifier import (
     SafetyClassification,
@@ -44,24 +42,16 @@ _AMBIGUOUS_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 _SAFETY_LLM_SYSTEM = (
-    "Classify student safety risk. Reply with JSON only using level one of: "
+    "Classify student safety risk. Choose level one of: "
     "none, distress, self_harm_ambiguous, self_harm_explicit, imminent_risk."
 )
-
-_LEVEL_ALIASES: dict[str, CrisisLevel] = {
-    "none": CrisisLevel.NONE,
-    "distress": CrisisLevel.DISTRESS,
-    "self_harm_ambiguous": CrisisLevel.SELF_HARM_AMBIGUOUS,
-    "self_harm_explicit": CrisisLevel.SELF_HARM_EXPLICIT,
-    "imminent_risk": CrisisLevel.IMMINENT_RISK,
-}
 
 
 class HybridSafetyClassifier(SafetyClassifier):
     """Rules-first safety classification with raise-only floor and LLM fallback."""
 
-    def __init__(self, llm_client: LLMClient) -> None:
-        self._llm_client = llm_client
+    def __init__(self, crisis_level_llm: CrisisLevelLlm) -> None:
+        self._crisis_level_llm = crisis_level_llm
 
     async def classify(self, *, message: str) -> SafetyClassificationResult:
         floor = _max_level(
@@ -81,25 +71,14 @@ class HybridSafetyClassifier(SafetyClassifier):
         return SafetyClassification(crisis_level=_max_level(floor, llm_level))
 
     async def _llm_level(self, message: str) -> CrisisLevel | None:
-        result = await self._llm_client.complete(
-            LlmCompletionRequest(
-                prompt=message,
-                system=_SAFETY_LLM_SYSTEM,
-                logical_caller="safety.classification",
-            ),
+        result = await self._crisis_level_llm.classify(
+            message=message,
+            system=_SAFETY_LLM_SYSTEM,
+            logical_caller="safety.classification",
         )
-        if isinstance(result, LlmCompletionUnavailable):
+        if isinstance(result, CrisisLevelUnavailable):
             return None
-
-        try:
-            payload = json.loads(result.content)
-        except json.JSONDecodeError:
-            return None
-
-        raw_level = payload.get("level")
-        if not isinstance(raw_level, str):
-            return None
-        return _LEVEL_ALIASES.get(raw_level)
+        return result
 
 
 def _definitive_level(message: str) -> CrisisLevel | None:

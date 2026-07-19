@@ -9,8 +9,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
 from discord_bot.main import (
+    build_crisis_level_llm,
     build_live_discord_client,
-    build_llm_client,
     build_outbound_dispatcher,
     load_settings,
 )
@@ -18,7 +18,7 @@ from discord_bot.settings import AppSettings
 from tests.fakes.subject_registry import make_subject_registry
 
 
-def test_build_llm_client_requires_model_alias(
+def test_build_crisis_level_llm_requires_model_alias(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -26,15 +26,15 @@ def test_build_llm_client_requires_model_alias(
     monkeypatch.chdir(tmp_path)
 
     with pytest.raises(RuntimeError, match="LITELLM_MODEL_DEFAULT"):
-        build_llm_client()
+        build_crisis_level_llm()
 
 
-def test_build_llm_client_uses_proxy_chat_model() -> None:
-    client = build_llm_client(
+def test_build_crisis_level_llm_uses_proxy_chat_model() -> None:
+    client = build_crisis_level_llm(
         _settings(),
     )
 
-    assert client.__class__.__name__ == "ChatModelLlmClient"
+    assert client.__class__.__name__ == "ChatModelCrisisLevelLlm"
 
 
 def test_build_outbound_dispatcher_uses_discord_adapter() -> None:
