@@ -255,7 +255,7 @@ Dependency order inward: `main → graph → {application, infrastructure} → d
 | `application/`    | `domain`, stdlib                                                                 | any SDK incl. `langgraph`/`langchain`; `graph`, `infrastructure`, `adapters`                             |
 | `infrastructure/` | `domain`, stdlib                                                                 | any SDK incl. `langgraph`/`langchain`; `application`, `graph`, `adapters`                                |
 | `graph/` (new)    | `langgraph`, `langchain` (+ `langchain_openai`), `domain`, `application`, stdlib | `adapters`; direct `discord`/`sqlalchemy`/`litellm`; concrete checkpointer/store construction (→ `main`) |
-| `adapters/`       | `domain`, I/O SDKs (`discord`, `sqlalchemy`, pgvector, embeddings), stdlib       | `application`, `infrastructure`, `graph`                                                                 |
+| `adapters/`       | `domain`, I/O SDKs (`discord`, `sqlalchemy`, pgvector, `langchain_openai`), stdlib | `application`, `infrastructure`, `graph`; `langgraph` / `langchain` core |
 | `main/`           | all layers                                                                       | —                                                                                                        |
 
 Module moves (#111): `agent_prompt.py`, `kb_chunking.py`, and `specialist_unavailable_reply()`

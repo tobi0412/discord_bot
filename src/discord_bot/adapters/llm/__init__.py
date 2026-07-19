@@ -1,6 +1,13 @@
-"""Outbound LLM adapter: LiteLLM integration behind domain ports."""
+"""LLM / embedding adapters: OpenAI-compatible clients at the LiteLLM proxy."""
 
-from discord_bot.adapters.llm.litellm_client import LiteLLMClient
-from discord_bot.adapters.llm.litellm_embedding_client import LiteLLMTextEmbeddingClient
+from discord_bot.adapters.llm.model_clients import (
+    ChatModelLlmClient,
+    OpenAITextEmbeddingClient,
+    build_openai_embeddings,
+)
 
-__all__ = ["LiteLLMClient", "LiteLLMTextEmbeddingClient"]
+__all__ = [
+    "ChatModelLlmClient",
+    "OpenAITextEmbeddingClient",
+    "build_openai_embeddings",
+]

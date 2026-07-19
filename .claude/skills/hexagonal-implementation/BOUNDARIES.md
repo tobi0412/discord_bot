@@ -10,7 +10,7 @@ Run after the slice is green. Each item is pass/fail — fix or get explicit use
 | 2 | `application/` imports only `domain` + stdlib — no SDKs (incl. `langgraph`/`langchain`), no `graph`/`infrastructure`/`adapters` |
 | 3 | `infrastructure/` imports only `domain` + stdlib — **framework-free** (no `langgraph`/`langchain`), never `application`/`graph`/`adapters` |
 | 4 | `graph/` imports only `langgraph`/`langchain` (+`langchain_openai`), `domain`, `application`, stdlib — never `adapters`, never direct `discord`/`sqlalchemy`/`litellm` |
-| 5 | `adapters/` imports only `domain` (+ I/O SDKs) — never `application`/`infrastructure`/`graph` |
+| 5 | `adapters/` imports only `domain` (+ I/O SDKs incl. `langchain_openai` for model/embedding ports) — never `application`/`infrastructure`/`graph`/`langgraph`/`langchain` core |
 | 6 | Only `main` imports across layers to wire ports, build the checkpointer/store, and compile the graph |
 | 7 | No node/subgraph calls Discord write APIs — publishing flows only through the terminal `OutboundDispatcher` node |
 | 8 | `graph/` uses `infrastructure/` rules via injected `domain` ports, not by importing `infrastructure/` |

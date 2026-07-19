@@ -29,12 +29,12 @@ def test_build_llm_client_requires_model_alias(
         build_llm_client()
 
 
-def test_build_llm_client_uses_model_alias() -> None:
+def test_build_llm_client_uses_proxy_chat_model() -> None:
     client = build_llm_client(
         _settings(),
     )
 
-    assert client.__class__.__name__ == "LiteLLMClient"
+    assert client.__class__.__name__ == "ChatModelLlmClient"
 
 
 def test_build_outbound_dispatcher_uses_discord_adapter() -> None:

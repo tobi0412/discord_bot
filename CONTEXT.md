@@ -105,7 +105,7 @@ An interface in `domain/ports/` that `application` depends on. Implemented by `a
 _Avoid_: adapter interface, repository (unless the port is explicitly a store)
 
 **Adapter**:
-Outer-layer implementation under `adapters/` — Discord SDK, SQLAlchemy stores, LiteLLM.
+Outer-layer implementation under `adapters/` — Discord SDK, SQLAlchemy stores, and OpenAI-compatible model clients (`ChatOpenAI` / `OpenAIEmbeddings` at the LiteLLM proxy) behind domain ports.
 _Avoid_: driver, client wrapper (use the folder name)
 
 **interaction_defer**:
@@ -426,8 +426,8 @@ Application service (exposed as the `discord-bot-rebuild-kb-index` CLI) that rec
 _Avoid_: manual vector SQL fixes, vector index as source of truth, cross-subject rebuilds
 
 **text_embedding_client**:
-Port that creates embeddings for KB chunk text and A2 query text without exposing provider SDKs to application code. Implementations use model aliases such as `LITELLM_EMBEDDING_MODEL`; application code passes logical caller metadata, not provider-specific model IDs.
-_Avoid_: litellm embedding call in A6/A2, hard-coded embedding model
+Port that creates embeddings for KB chunk text and A2 query text without exposing provider SDKs to application code. Implementations use model aliases such as `LITELLM_EMBEDDING_MODEL`; application code passes logical caller metadata, not provider-specific model IDs. Production adapter is `OpenAIEmbeddings` at the LiteLLM proxy under `adapters/llm`.
+_Avoid_: direct embedding SDK call in A6/A2, hard-coded embedding model, `import litellm`
 
 **a2_query_embedding**:
 Embedding of the student's current pedagogical question used only to search `VectorStore` for same-subject KB chunks. It is operational retrieval data, not memory, feedback, or a source of course truth.

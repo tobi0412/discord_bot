@@ -16,7 +16,6 @@ dependencies = [
     "langgraph>=1.2.9",
     "langgraph-checkpoint-postgres>=3.1.0",
     "langsmith>=0.10.4",
-    "litellm>=1.90.1",
     "psycopg[binary]>=3.3.4",
     "pydantic-settings>=2.14.2",
     "sqlalchemy>=2.0.51",
@@ -138,14 +137,15 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "adapters use I/O SDKs, never langgraph/langchain"
+name = "adapters use I/O SDKs, never langgraph/langchain core"
 type = "forbidden"
 source_modules = ["discord_bot.adapters"]
 forbidden_modules = [
     "langgraph",
     "langchain",
-    "langchain_openai",
 ]
+# langchain_openai is allowed: ChatOpenAI / OpenAIEmbeddings implement domain
+# LLM and embedding ports (ADR-0004 model layer at the LiteLLM proxy).
 
 [[tool.importlinter.contracts]]
 name = "graph avoids I/O SDKs and adapters"

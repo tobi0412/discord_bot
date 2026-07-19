@@ -45,9 +45,11 @@ class DatabaseSettings(BaseSettings):
 class KbIndexRebuildSettings(DatabaseSettings):
     """Configuration for the KB vector index rebuild CLI.
 
-    Extends :class:`DatabaseSettings` with the embedding model alias; both
-    default to empty so the CLI can emit a friendly "not set" message
-    instead of a validation traceback.
+    Extends :class:`DatabaseSettings` with the embedding model alias and the
+    LiteLLM proxy credentials; defaults stay empty so the CLI can emit a
+    friendly "not set" message instead of a validation traceback.
     """
 
     litellm_embedding_model: str = ""
+    litellm_base_url: str = ""
+    litellm_api_key: str = ""

@@ -35,7 +35,11 @@ from discord_bot.adapters.discord import (
     TeacherCommandGateway,
     public_mention_intents,
 )
-from discord_bot.adapters.llm import LiteLLMClient, LiteLLMTextEmbeddingClient
+from discord_bot.adapters.llm import (
+    ChatModelLlmClient,
+    OpenAITextEmbeddingClient,
+    build_openai_embeddings,
+)
 from discord_bot.adapters.persistence.pgvector_vector_store import PgVectorVectorStore
 from discord_bot.adapters.persistence.sqlalchemy_config_store import SqlAlchemyConfigStore
 from discord_bot.adapters.persistence.sqlalchemy_config_store_writer import (
@@ -139,9 +143,9 @@ def load_settings() -> AppSettings:
 def build_llm_client(
     settings: AppSettings | None = None,
 ) -> LLMClient:
-    """Construct the production LLMClient from environment configuration."""
+    """Construct the fail-closed ``LLMClient`` over the proxy ``ChatOpenAI``."""
     resolved = settings or load_settings()
-    return LiteLLMClient(model_alias=resolved.litellm_model_default)
+    return ChatModelLlmClient(build_chat_model(settings=resolved))
 
 
 def build_outbound_dispatcher(
@@ -163,11 +167,30 @@ def build_output_policy(*, config_store: ConfigStore) -> OutputPolicy:
     return ConfigStoreOutputPolicy(config_store)
 
 
-def build_embedding_client(model_alias: str) -> TextEmbeddingClient | None:
-    """Construct the embedding client when semantic retrieval is enabled."""
+def build_embedding_client(
+    model_alias: str,
+    *,
+    base_url: str,
+    api_key: str,
+) -> TextEmbeddingClient | None:
+    """Construct the embedding client when semantic retrieval is enabled.
+
+    Fails closed on missing proxy credentials when an embedding model is set —
+    same contract as :func:`build_chat_model`.
+    """
     if not model_alias:
         return None
-    return LiteLLMTextEmbeddingClient(model_alias=model_alias)
+    if not base_url:
+        raise RuntimeError("LITELLM_BASE_URL is not set (see .env.example)")
+    if not api_key:
+        raise RuntimeError("LITELLM_API_KEY is not set (see .env.example)")
+    return OpenAITextEmbeddingClient(
+        build_openai_embeddings(
+            model=model_alias,
+            base_url=base_url,
+            api_key=api_key,
+        )
+    )
 
 
 def psycopg_dsn_from_database_url(database_url: str) -> str:
@@ -284,7 +307,11 @@ def build_live_discord_client(
     resolved = settings or load_settings()
     llm_client = build_llm_client(resolved)
     chat_model = build_chat_model(settings=resolved)
-    embedding_client = build_embedding_client(resolved.litellm_embedding_model)
+    embedding_client = build_embedding_client(
+        resolved.litellm_embedding_model,
+        base_url=resolved.litellm_base_url,
+        api_key=resolved.litellm_api_key,
+    )
     engine = create_engine(resolved.database_url)
     session = Session(engine)
 
@@ -635,7 +662,15 @@ def rebuild_kb_index_main() -> None:
     if settings.database_url.strip() == "":
         print("DATABASE_URL is not set (see .env.example)", file=sys.stderr)
         raise SystemExit(1)
-    embedding_client = build_embedding_client(settings.litellm_embedding_model.strip())
+    try:
+        embedding_client = build_embedding_client(
+            settings.litellm_embedding_model.strip(),
+            base_url=settings.litellm_base_url.strip(),
+            api_key=settings.litellm_api_key.strip(),
+        )
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
     if embedding_client is None:
         print("LITELLM_EMBEDDING_MODEL is not set (see .env.example)", file=sys.stderr)
         raise SystemExit(1)
