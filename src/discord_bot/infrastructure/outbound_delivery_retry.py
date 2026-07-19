@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from discord_bot.domain.outbound_retry_eligibility import (
+    is_transient_http_status as transient_http_status_eligible,
+)
+
 
 @dataclass(frozen=True, slots=True)
 class BoundedOutboundDeliveryRetryPolicy:
@@ -18,4 +22,4 @@ class BoundedOutboundDeliveryRetryPolicy:
         return self.backoff_schedule[-1]
 
     def is_transient_http_status(self, status: int) -> bool:
-        return status == 429 or status >= 500
+        return transient_http_status_eligible(status)

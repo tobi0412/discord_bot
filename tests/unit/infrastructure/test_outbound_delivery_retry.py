@@ -5,12 +5,18 @@ from __future__ import annotations
 from discord_bot.infrastructure.outbound_delivery_retry import BoundedOutboundDeliveryRetryPolicy
 
 
-def test_transient_http_statuses_include_rate_limit_and_server_errors() -> None:
+def test_transient_http_statuses_include_server_errors() -> None:
     policy = BoundedOutboundDeliveryRetryPolicy()
 
-    assert policy.is_transient_http_status(429) is True
     assert policy.is_transient_http_status(500) is True
     assert policy.is_transient_http_status(503) is True
+
+
+def test_rate_limit_is_not_retried_at_this_layer() -> None:
+    """discord.py already handles 429; double-retrying re-sends into a limit."""
+    policy = BoundedOutboundDeliveryRetryPolicy()
+
+    assert policy.is_transient_http_status(429) is False
 
 
 def test_permanent_http_statuses_exclude_client_errors() -> None:

@@ -127,6 +127,31 @@ async def test_permanent_send_failure_is_not_retried() -> None:
     assert sleeper.delays == []
 
 
+async def test_rate_limit_is_not_retried_at_dispatcher() -> None:
+    """429 is handled by discord.py; this layer must not double-retry it."""
+    channel = FlakyTextChannel(
+        fail_times=1,
+        send_error=_discord_http_error(status=429, reason="Too Many Requests"),
+    )
+    client = FakeDiscordClient()
+    client.channels[1001] = channel
+    observer = FakeOutboundDeliveryObserver()
+    sleeper = FakeSleeper()
+    request = _surface_request(body="Rate limited")
+    dispatcher = _retrying_dispatcher(
+        client=client,
+        observer=observer,
+        sleeper=sleeper,
+    )
+
+    result = await dispatcher.dispatch(request)
+
+    assert result == OutboundDispatchFailed(reason="discord_http_error")
+    assert channel.sent == []
+    assert observer.records == [(request, OutboundDispatchFailed(reason="discord_http_error"), 1)]
+    assert sleeper.delays == []
+
+
 async def test_transient_send_failure_exhausts_max_attempts() -> None:
     channel = FakeTextChannel(send_error=_discord_http_error())
     client = FakeDiscordClient()

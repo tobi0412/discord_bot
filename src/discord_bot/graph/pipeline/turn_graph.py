@@ -10,6 +10,7 @@ I/O lives in the `graph/memory` session wrapper, not these nodes.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ from discord_bot.domain.crisis import (
     GatewayFailed,
     GatewayUnavailable,
 )
+from discord_bot.domain.fail_closed_reply import HARD_FAIL_CLOSED_BODY
 from discord_bot.domain.models import (
     AssistanceMode,
     CrisisLevel,
@@ -288,6 +290,7 @@ class TurnState(TypedDict, total=False):
     crisis_escalation_result: CrisisEscalationResult | None
     publish_results: tuple[PublishFragmentResult, ...]
     active_specialist: ActiveSpecialist | None
+    fail_closed_notified: bool
     # durable STM (exempt from the begin_turn scrub)
     stm: StmSnapshot | None
 
@@ -337,6 +340,7 @@ async def begin_turn(state: TurnState, runtime: Runtime[Context]) -> dict[str, A
         "crisis_escalation_result": None,
         "publish_results": (),
         "active_specialist": None,
+        "fail_closed_notified": False,
     }
 
 
@@ -636,25 +640,42 @@ async def update_session_state(state: TurnState, runtime: Runtime[Context]) -> d
 
 
 async def fail_closed(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:
-    """Single silent hard fail-closed terminal (ADR-0004 §5 "Fail closed").
+    """Hard fail-closed terminal: fixed non-LLM try-again line, no STM (ADR-0004 §5).
 
     Every hard failure converges here: a safety-unavailable ``gate_route`` and the
-    per-node ``_fail_closed_guard`` (an unforeseen crash) both route in. No publish and no
-    substantive work; the wrapper sees ``terminal_kind`` set and saves no STM (dropping a
-    just-minted thread). It records a ``FAILED`` observability outcome so a swallowed crash
-    stays
-    visible in LangSmith (the raise never surfaces as an errored run) while the student
-    still sees nothing; ``attach_run_metadata`` never affects turn behavior on failure.
+    per-node ``_fail_closed_guard`` (an unforeseen crash) both route in. Publishes only
+    ``HARD_FAIL_CLOSED_BODY`` via ``OutboundDispatcher`` (no specialist / policy path, no
+    model call). Concurrent crash paths may enter this node more than once in one turn
+    (guard ``goto`` plus a sibling-driven ``gate_route`` / ``reroute_route``); the
+    try-again line publishes at most once. The wrapper sees ``terminal_kind`` set and
+    saves no STM (dropping a just-minted thread). Dispatch is best-effort: a broken
+    dispatcher must not escape the terminal. Records a ``FAILED`` observability outcome
+    so a swallowed crash stays visible in LangSmith (the raise never surfaces as an
+    errored run); ``attach_run_metadata`` never affects turn behavior on failure.
     """
+    if state.get("fail_closed_notified"):
+        attach_run_metadata(outcome=ObservabilityOutcome.FAILED)
+        return {}
+    ctx = runtime.context
+    with contextlib.suppress(Exception):
+        await ctx.outbound_dispatcher.dispatch(
+            OutboundDispatchRequest(
+                body=HARD_FAIL_CLOSED_BODY,
+                assistance_mode=AssistanceMode.NORMAL,
+                publish_target=ctx.publish_target,
+                subject_id=ctx.subject_id,
+                user_id=ctx.user_id,
+            )
+        )
     attach_run_metadata(outcome=ObservabilityOutcome.FAILED)
-    return {}
+    return {"fail_closed_notified": True}
 
 
 _TurnNode = Callable[..., Awaitable[Any]]
 
 
 def _fail_closed_guard(node: _TurnNode) -> _TurnNode:
-    """Wrap a turn-graph node so an unforeseen raise becomes a silent hard fail-closed,
+    """Wrap a turn-graph node so an unforeseen raise becomes a hard fail-closed,
     routed into the single ``fail_closed`` terminal instead of escaping ``ainvoke``.
 
     Applied uniformly to every node except the terminal itself (a node must never route

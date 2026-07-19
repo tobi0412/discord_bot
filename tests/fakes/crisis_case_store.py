@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 
 from discord_bot.domain.crisis import (
@@ -68,7 +69,7 @@ class FakeCrisisCaseStore:
     ) -> None:
         for key, case in self._cases.items():
             if case.case_id == case_id:
-                self._cases[key] = case.with_thread_ref(thread_ref)
+                self._cases[key] = replace(case, thread_ref=thread_ref)
 
     async def find_active_case_by_thread_ref(
         self,

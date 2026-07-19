@@ -105,7 +105,7 @@ An interface in `domain/ports/` that `application` or `graph` depends on. Implem
 _Avoid_: adapter interface, repository (unless the port is explicitly a store)
 
 **pure_domain_rule**:
-Port-free deterministic logic in `domain/` (e.g. `config_update_extraction.py`, `kb_chunking.py`). Same inputs → same outputs; no port calls, I/O, or env reads. Port implementers in `infrastructure/` call these when already editing the area — no dedicated migration PR.
+Port-free deterministic logic in `domain/` (e.g. `config_update_extraction.py`, `kb_chunking.py`, `outbound_retry_eligibility.py`, `assistance_mode_rules.py`, `safety_phrase_floor.py`). Same inputs → same outputs; no port calls, I/O, or env reads. Port implementers in `infrastructure/` call these when already editing the area — no dedicated migration PR.
 _Avoid_: utils folder, moving port implementers into domain, infrastructure collapse
 
 **Adapter**:
@@ -341,13 +341,14 @@ Post-draft rejection when fragment body violates assigned `assistance_mode`. The
 _Avoid_: body redaction, LLM grading, blocking normal conceptual explanations
 
 **Fail closed**:
-Any failure on the turn path routes to one silent `fail_closed` terminal — never a
-raised exception, never a graceful/apology message. Two kinds. **Hard**: the
-`SafetyClassifier` is unavailable, or any node crashes unforeseeably — the turn stops
-before publishing and saves no STM (the state is not trusted). **Soft**: `OutputPolicy`
-or `OutboundDispatcher` is expectedly unavailable — the turn completes and saves STM, but
-nothing substantive is published.
-_Avoid_: graceful degradation, best-effort reply, node raising to signal failure
+Any failure on the turn path routes to one `fail_closed` terminal — never a raised
+exception, never a model-generated apology. Two kinds. **Hard**: the `SafetyClassifier`
+is unavailable, or any node crashes unforeseeably — the turn saves no STM (the state is
+not trusted) and publishes only a fixed non-LLM “try again” line via `OutboundDispatcher`
+(no specialist / policy-approved body). **Soft**: `OutputPolicy` or `OutboundDispatcher`
+is expectedly unavailable — the turn completes and saves STM, but nothing substantive is
+published.
+_Avoid_: graceful tutoring degradation, LLM fallback on hard fail, node raising to signal failure
 
 **CrisisLevelLlm**:
 Domain port for the ambiguous-case model leg of **`SafetyClassifier`**. Returns a typed `CrisisLevel` or `CrisisLevelUnavailable`; the adapter forces structured output (`level: CrisisLevel`) — never free-text JSON for the caller to parse. Remnant of the retired free-text `LLMClient` after agents moved to `graph/` chat models.

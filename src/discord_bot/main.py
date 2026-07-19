@@ -222,7 +222,8 @@ def build_chat_model(
     resolved = settings or load_settings()
     if not resolved.litellm_base_url:
         raise RuntimeError("LITELLM_BASE_URL is not set (see .env.example)")
-    if not resolved.litellm_api_key:
+    api_key = resolved.litellm_api_key.get_secret_value()
+    if not api_key:
         raise RuntimeError("LITELLM_API_KEY is not set (see .env.example)")
     model_id = (
         resolved.litellm_model_review
@@ -232,7 +233,7 @@ def build_chat_model(
     return ChatOpenAI(
         model=model_id,
         base_url=resolved.litellm_base_url,
-        api_key=resolved.litellm_api_key,
+        api_key=api_key,
     )
 
 
@@ -310,7 +311,7 @@ def build_live_discord_client(
     embedding_client = build_embedding_client(
         resolved.litellm_embedding_model,
         base_url=resolved.litellm_base_url,
-        api_key=resolved.litellm_api_key,
+        api_key=resolved.litellm_api_key.get_secret_value(),
     )
     engine = create_engine(resolved.database_url)
     session = Session(engine)
@@ -436,7 +437,7 @@ def build_live_discord_client(
             memory_command_gateway=command_gateways.memory,
             subject_switch_command_gateway=command_gateways.subject_switch,
             slash_guild_ids_provider=_RegisteredGuildIdsProvider(subject_registry),
-            scheduler_runner=scheduler.run_forever,
+            scheduler_tick=scheduler.tick,
             guild_join_handler=provisioning.on_guild_joined,
         )
 
@@ -666,7 +667,7 @@ def rebuild_kb_index_main() -> None:
         embedding_client = build_embedding_client(
             settings.litellm_embedding_model.strip(),
             base_url=settings.litellm_base_url.strip(),
-            api_key=settings.litellm_api_key.strip(),
+            api_key=settings.litellm_api_key.get_secret_value().strip(),
         )
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
@@ -713,7 +714,7 @@ async def _run_live_bot(settings: AppSettings) -> None:
     async with build_checkpointer(settings) as saver, build_store(settings) as store:
         client = build_live_discord_client(settings, saver=saver, store=store)
         async with client:
-            await client.start(settings.discord_token)
+            await client.start(settings.discord_token.get_secret_value())
 
 
 def main() -> None:

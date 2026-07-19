@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Callable
 from datetime import UTC, date, datetime
@@ -33,7 +32,11 @@ SCHEDULER_USER = UserId("scheduler")
 
 
 class PeriodicAgentScheduler:
-    """Hourly tick: A4 cycles per subject plus the weekly digest publication."""
+    """One-pass tick: A4 cycles per subject plus the weekly digest publication.
+
+    The Discord client owns the periodic loop (``discord.ext.tasks``); this
+    adapter stays framework-free and only implements ``tick``.
+    """
 
     def __init__(
         self,
@@ -45,7 +48,6 @@ class PeriodicAgentScheduler:
         outbound_dispatcher: OutboundDispatcher,
         digest_delivery_log: DigestDeliveryLog | None = None,
         now: Callable[[], datetime] | None = None,
-        tick_interval_seconds: float = DEFAULT_TICK_INTERVAL_SECONDS,
     ) -> None:
         self._subject_registry = subject_registry
         self._retention_sweep_runner = retention_sweep_runner
@@ -53,18 +55,8 @@ class PeriodicAgentScheduler:
         self._digest_builder = digest_builder
         self._outbound_dispatcher = outbound_dispatcher
         self._now = now or (lambda: datetime.now(UTC))
-        self._tick_interval_seconds = tick_interval_seconds
         self._digest_delivery_log = digest_delivery_log
         self._digest_sent_on: dict[SubjectId, date] = {}
-
-    async def run_forever(self) -> None:
-        """Run ticks until cancelled; one failing subject never stops the loop."""
-        while True:
-            try:
-                await self.tick()
-            except Exception:
-                logger.exception("scheduler tick failed")
-            await asyncio.sleep(self._tick_interval_seconds)
 
     async def tick(self) -> None:
         """Run one scheduler pass over every registered subject."""

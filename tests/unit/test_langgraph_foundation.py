@@ -130,7 +130,23 @@ def test_appsettings_defaults_for_new_model_layer_fields(monkeypatch: pytest.Mon
 
     assert settings.litellm_model_review == ""
     assert settings.litellm_base_url == ""
-    assert settings.litellm_api_key == ""
+    assert settings.litellm_api_key.get_secret_value() == ""
+
+
+def test_secret_fields_mask_plaintext_in_repr() -> None:
+    settings = AppSettings(
+        discord_token="discord-token-secret",
+        database_url="postgresql+psycopg://user:password@localhost:5432/discord_bot",
+        litellm_model_default="openai/gpt-5-mini",
+        litellm_api_key="sk-proxy-secret",
+        _env_file=None,
+    )
+
+    rendered = repr(settings)
+
+    assert "discord-token-secret" not in rendered
+    assert "sk-proxy-secret" not in rendered
+    assert "**********" in rendered
 
 
 # --- disposable smoke graph: compile against a real checkpointer + store -----

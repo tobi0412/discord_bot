@@ -225,7 +225,7 @@ Who reads/writes which store (all partitioned by `subject_id`; memory also by `u
 
 ### Student turn LangGraph (`turn_graph`)
 
-Inbound student messages fork into **safety** and **agent routing** in parallel. Specialists may fan out (e.g. A2 ∥ A3). Every publishable fragment still goes through `OutputPolicy` → `OutboundDispatcher`. Hard failures converge on `fail_closed` (no substantive answer).
+Inbound student messages fork into **safety** and **agent routing** in parallel. Specialists may fan out (e.g. A2 ∥ A3). Every publishable fragment still goes through `OutputPolicy` → `OutboundDispatcher`. Hard failures converge on `fail_closed` (fixed non-LLM try-again line; no substantive answer).
 
 ```mermaid
 flowchart TD

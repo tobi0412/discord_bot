@@ -196,7 +196,14 @@ async def test_teacher_update_creates_pending_draft_with_source_fragments() -> N
     result = await _ingest(update_request(), runner=runner, curator=curator)
 
     assert isinstance(result, ConfigUpdateDraftCreated)
-    dates = result.draft.field_for(ConfigStoreField.DATES)
+    dates = next(
+        (
+            candidate
+            for candidate in result.draft.fields
+            if candidate.field is ConfigStoreField.DATES
+        ),
+        None,
+    )
     assert dates is not None
     assert dates.status is ConfigUpdateDraftFieldStatus.PENDING
     assert dates.proposed_value == "Primer parcial: 2026-08-20."

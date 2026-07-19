@@ -41,16 +41,6 @@ class CrisisCase:
     opened_at: datetime
     thread_ref: CrisisThreadRef | None = None
 
-    def with_thread_ref(self, thread_ref: CrisisThreadRef) -> CrisisCase:
-        return CrisisCase(
-            case_id=self.case_id,
-            user_id=self.user_id,
-            subject_id=self.subject_id,
-            crisis_level=self.crisis_level,
-            opened_at=self.opened_at,
-            thread_ref=thread_ref,
-        )
-
 
 @dataclass(frozen=True, slots=True)
 class CrisisPackage:

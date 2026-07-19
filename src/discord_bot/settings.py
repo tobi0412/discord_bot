@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,13 +15,13 @@ class AppSettings(BaseSettings):
         extra="ignore",
     )
 
-    discord_token: str
+    discord_token: SecretStr
     database_url: str
     litellm_model_default: str
     litellm_model_review: str = ""
     litellm_embedding_model: str = ""
     litellm_base_url: str = ""
-    litellm_api_key: str = ""
+    litellm_api_key: SecretStr = SecretStr("")
     a3_human_referral: str = "Consultá el canal oficial de la cátedra."
 
 
@@ -52,4 +53,4 @@ class KbIndexRebuildSettings(DatabaseSettings):
 
     litellm_embedding_model: str = ""
     litellm_base_url: str = ""
-    litellm_api_key: str = ""
+    litellm_api_key: SecretStr = SecretStr("")

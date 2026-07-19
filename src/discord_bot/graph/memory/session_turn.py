@@ -66,16 +66,16 @@ class StudentTurnCompleted:
 
 @dataclass(frozen=True, slots=True)
 class StudentTurnSafetyUnavailable:
-    """SafetyClassifier could not run; fail closed with no publish and no STM save."""
+    """SafetyClassifier could not run; hard fail-closed with fixed try-again line, no STM."""
 
     sub_tasks: tuple[SpecialistSubTask, ...]
 
 
 @dataclass(frozen=True, slots=True)
 class StudentTurnFailClosed:
-    """A node raised unexpectedly; the graph backstop hard fail-closed with no publish
-    and no STM save. Best-effort ``sub_tasks`` reflect whatever routing produced before
-    the crash (often empty)."""
+    """A node raised unexpectedly; hard fail-closed with fixed try-again line and no STM
+    save. Best-effort ``sub_tasks`` reflect whatever routing produced before the crash
+    (often empty)."""
 
     sub_tasks: tuple[SpecialistSubTask, ...]
 

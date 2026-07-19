@@ -567,10 +567,14 @@ def _discord_not_found() -> discord.NotFound:
     )
 
 
-def _discord_http_error() -> discord.HTTPException:
+def _discord_http_error(
+    *,
+    status: int = 500,
+    reason: str = "Server Error",
+) -> discord.HTTPException:
     return discord.HTTPException(
-        _DiscordResponse(status=500, reason="Server Error"),
-        "server error",
+        _DiscordResponse(status=status, reason=reason),
+        reason.lower(),
     )
 
 

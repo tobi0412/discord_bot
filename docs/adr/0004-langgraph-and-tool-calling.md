@@ -111,11 +111,12 @@ store (#112).**
   handoff) → `crisis_escalation` (always runs, no-ops unless crisis) → `policy`
   (`OutputPolicy` over the candidates) → **`dispatch` (the SOLE Discord writer)** →
   `update_session_state` (writes durable STM channels) → `END`. Every **hard** failure —
-  an unavailable `SafetyClassifier` or any unforeseen node raise — converges on one silent
+  an unavailable `SafetyClassifier` or any unforeseen node raise — converges on one
   `fail_closed` terminal via `terminal_kind` (#133): a uniform per-node guard catches every
   node's raise in-band and routes it there (catching in-band is what covers concurrently
   scheduled nodes — `safety_node ∥ a1_router`, parallel workers — that LangGraph's executor
-  re-raises before any post-hoc `error_handler` could act); the terminal saves no STM.
+  re-raises before any post-hoc `error_handler` could act); the terminal saves no STM and
+  publishes a fixed non-LLM try-again line once (ticket 17).
   `TurnState` is a
   plain `TypedDict` with **durable STM channels** exempt from the `begin_turn` scrub
   vs **per-turn scratch** reset each message; the `executions` channel uses a
@@ -270,6 +271,9 @@ are **deleted**. Preserved-invariant rules: only the terminal `dispatch` node pu
 via the `OutboundDispatcher` port; concrete `PostgresSaver`/`PostgresStore` are built in
 `main/` and passed to `.compile(...)`, keeping the postgres driver out of `graph/`.
 
+> Superseded (2026-07): `agent_prompt.py` was later removed as dead code; the #111
+> move record above is historical.
+
 ### 4. Model layer — resolved
 
 Idiomatic LangGraph tool-calling wants a LangChain chat model (`bind_tools`, `ToolNode`).
@@ -304,8 +308,9 @@ trade-off, not a migration risk.
   fail-closed kinds: _unforeseen crash_ / _safety-unavailable_ is **hard** (→ `fail_closed`,
   **no STM save** — don't trust the state); policy/dispatch _expected_ unavailability is
   **soft** (the turn completes through `update_session_state`, **STM is saved**, nothing
-  substantive publishes). Fail-closed is **silent** — no error/apology fallback (a
-  graceful message is a new capability, out of scope).
+  substantive publishes). Hard fail-closed publishes a **fixed non-LLM try-again line**
+  once via `OutboundDispatcher` (ticket 17) — no model call, no specialist /
+  policy-approved body; soft remains silent on the fragment.
 - **Subject isolation.** `subject_id` / `user_id` come from `Runtime[Context]`, injected
   by the composition root; they are never checkpointed and never model-supplied. The
   Store namespace is `("ltm", subject_id, user_id)`, the checkpointer `thread_id`
@@ -400,10 +405,10 @@ ticket, which holds the full detail.
    Implement the §5 routing rule: no node raises; result-type discipline + conditional
    edges to a single `fail_closed` terminal; global `error_handler` backstop; no
    `RetryPolicy` on these nodes; crisis matches today; two fail-closed kinds (hard = no
-   STM save, soft = STM saved); silent. Tests: Layer-1 pure `classify`/`evaluate`
-   decisions + Layer-2 `InMemorySaver` with injected **raising** fakes proving
-   `fail_closed` is reached with **zero** dispatch calls and the correct STM-save
-   behavior, plus the crisis matrix.
+   STM save + fixed try-again line, soft = STM saved / no fragment). Tests: Layer-1 pure
+   `classify`/`evaluate` decisions + Layer-2 `InMemorySaver` with injected **raising**
+   fakes proving `fail_closed` is reached with **exactly one** fixed-line dispatch and the
+   correct STM-save behavior, plus the crisis matrix.
 
 ### 7. Testing strategy — standing note (every step's acceptance criteria honor this)
 
@@ -477,9 +482,9 @@ Recorded here so the destination stays fixed; each may return as its own future 
 - **`RecursiveCharacterTextSplitter` + overlap for KB chunking** — a retrieval-quality
   upgrade orthogonal to the LangGraph move (ADR-0003 indexing path), needing a reindex +
   retrieval eval; it would also push chunking out of the SDK-free core.
-- **Graceful fail-closed fallback message** — a user-facing "try again" line; a new
-  capability (today fail-closed is silent) whose wording and crisis-safety are their own
-  question (#116).
+- **Graceful fail-closed fallback message** — **adopted** as ticket 17: hard `fail_closed`
+  publishes a fixed non-LLM try-again line once via `OutboundDispatcher`; soft fail-closed
+  and crisis copy remain unchanged.
 - **CAS / conditional-publish hardening for A6 config writes** — closing the accepted
   stale-check TOCTOU window; a data-integrity hardening beyond the destination and
   negligible for low-concurrency teacher writes (#117).

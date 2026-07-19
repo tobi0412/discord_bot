@@ -112,12 +112,6 @@ class ConfigUpdateDraft:
     expires_at: datetime
     fields: tuple[ConfigUpdateDraftField, ...]
 
-    def field_for(self, field: ConfigStoreField) -> ConfigUpdateDraftField | None:
-        for candidate in self.fields:
-            if candidate.field is field:
-                return candidate
-        return None
-
 
 @dataclass(frozen=True, slots=True)
 class ConfigUpdateConfirmationRequest:

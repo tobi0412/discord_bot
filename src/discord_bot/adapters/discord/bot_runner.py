@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Self, cast
 
 import discord
 from discord import app_commands
+from discord.ext import tasks
 
 from discord_bot.adapters.discord.feedback_command_gateway import FeedbackCommandGateway
 from discord_bot.adapters.discord.follow_up_command_gateway import FollowUpCommandGateway
@@ -29,8 +31,11 @@ from discord_bot.adapters.discord.teacher_slash_commands import (
 
 LOGGER = logging.getLogger(__name__)
 
+# Keep in sync with ``adapters.scheduler.DEFAULT_TICK_INTERVAL_SECONDS``.
+_DEFAULT_TICK_INTERVAL_SECONDS = 3600.0
+
 GuildIdsProvider = Callable[[], Awaitable[tuple[str, ...]]]
-BackgroundRunner = Callable[[], Coroutine[Any, Any, None]]
+SchedulerTick = Callable[[], Awaitable[None]]
 GuildJoinHandler = Callable[[str], Awaitable[None]]
 StudentClientWire = Callable[["StudentMentionDiscordClient"], "StudentClientDeps"]
 
@@ -46,8 +51,9 @@ class StudentClientDeps:
     memory_command_gateway: MemoryCommandGateway
     subject_switch_command_gateway: SubjectSwitchCommandGateway
     slash_guild_ids_provider: GuildIdsProvider
-    scheduler_runner: BackgroundRunner
+    scheduler_tick: SchedulerTick
     guild_join_handler: GuildJoinHandler
+    tick_interval_seconds: float = _DEFAULT_TICK_INTERVAL_SECONDS
 
 
 class StudentMentionDiscordClient(discord.Client):
@@ -64,7 +70,8 @@ class StudentMentionDiscordClient(discord.Client):
         memory_command_gateway: MemoryCommandGateway | None = None,
         subject_switch_command_gateway: SubjectSwitchCommandGateway | None = None,
         slash_guild_ids_provider: GuildIdsProvider | None = None,
-        scheduler_runner: BackgroundRunner | None = None,
+        scheduler_tick: SchedulerTick | None = None,
+        tick_interval_seconds: float = _DEFAULT_TICK_INTERVAL_SECONDS,
         guild_join_handler: GuildJoinHandler | None = None,
         wire: StudentClientWire | None = None,
     ) -> None:
@@ -78,7 +85,8 @@ class StudentMentionDiscordClient(discord.Client):
             memory_command_gateway = deps.memory_command_gateway
             subject_switch_command_gateway = deps.subject_switch_command_gateway
             slash_guild_ids_provider = deps.slash_guild_ids_provider
-            scheduler_runner = deps.scheduler_runner
+            scheduler_tick = deps.scheduler_tick
+            tick_interval_seconds = deps.tick_interval_seconds
             guild_join_handler = deps.guild_join_handler
         self.gateway = gateway
         self.teacher_command_gateway = teacher_command_gateway
@@ -87,15 +95,33 @@ class StudentMentionDiscordClient(discord.Client):
         self.memory_command_gateway = memory_command_gateway
         self.subject_switch_command_gateway = subject_switch_command_gateway
         self.slash_guild_ids_provider = slash_guild_ids_provider
-        self.scheduler_runner = scheduler_runner
+        self.scheduler_tick = scheduler_tick
         self.guild_join_handler = guild_join_handler
         self.tree = app_commands.CommandTree(self)
-        self._scheduler_task: asyncio.Task[None] | None = None
+        self._scheduler_loop: tasks.Loop[Any] | None = None
+        if scheduler_tick is not None:
+            self._scheduler_loop = self._build_scheduler_loop(tick_interval_seconds)
         # Scaffolding for the outbound edit-target path (issue #33). No producer
         # populates this yet: a future slash/component gateway must register
         # interactions here (e.g. from `on_interaction`). Until then edit-target
         # dispatch fails closed with `interaction_not_found`.
         self._interaction_cache: dict[int, discord.Interaction] = {}
+
+    def _build_scheduler_loop(self, tick_interval_seconds: float) -> tasks.Loop[Any]:
+        loop = tasks.loop(seconds=tick_interval_seconds)(self._run_scheduler_tick)
+        loop.before_loop(self._before_scheduler_loop)
+        return loop
+
+    async def _run_scheduler_tick(self) -> None:
+        if self.scheduler_tick is None:
+            return
+        try:
+            await self.scheduler_tick()
+        except Exception:
+            LOGGER.exception("scheduler tick failed")
+
+    async def _before_scheduler_loop(self) -> None:
+        await self.wait_until_ready()
 
     @classmethod
     def wired(
@@ -113,8 +139,8 @@ class StudentMentionDiscordClient(discord.Client):
 
     async def setup_hook(self) -> None:
         """Register slash commands, sync per guild, and start the scheduler."""
-        if self.scheduler_runner is not None:
-            self._scheduler_task = asyncio.create_task(self.scheduler_runner())
+        if self._scheduler_loop is not None and not self._scheduler_loop.is_running():
+            self._scheduler_loop.start()
         registered = False
         if self.teacher_command_gateway is not None:
             register_teacher_commands(self.tree, self.teacher_command_gateway)
@@ -155,6 +181,17 @@ class StudentMentionDiscordClient(discord.Client):
                 await self.tree.sync()
             except discord.HTTPException:
                 LOGGER.exception("global slash command sync failed")
+
+    async def close(self) -> None:
+        """Cancel the scheduler loop, then close the Discord connection."""
+        loop = self._scheduler_loop
+        if loop is not None and loop.is_running():
+            task = loop.get_task()
+            loop.cancel()
+            if task is not None:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        await super().close()
 
     async def on_message(self, message: discord.Message) -> None:
         """Handle one Discord message event."""

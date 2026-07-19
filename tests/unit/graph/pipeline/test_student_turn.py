@@ -23,6 +23,7 @@ from discord_bot.domain.crisis import (
     CrisisEscalationCompleted,
     GatewayUnavailable,
 )
+from discord_bot.domain.fail_closed_reply import HARD_FAIL_CLOSED_BODY
 from discord_bot.domain.models import (
     AssistanceMode,
     CrisisLevel,
@@ -399,7 +400,7 @@ async def test_input_rejection_still_fails_closed_when_safety_crashes() -> None:
     )
 
     assert isinstance(result, StudentTurnFailClosed)
-    assert harness.dispatcher.publishes == []
+    assert [publish.body for publish in harness.dispatcher.publishes] == [HARD_FAIL_CLOSED_BODY]
 
 
 async def test_input_rejection_still_fails_closed_when_policy_is_unavailable() -> None:
@@ -732,14 +733,14 @@ async def test_distress_and_benign_turns_do_not_escalate() -> None:
     assert result.crisis_escalation_result is None
 
 
-async def test_safety_outage_fails_closed_without_publish() -> None:
+async def test_safety_outage_fails_closed_with_fixed_try_again_line() -> None:
     harness = _Harness(safety=FakeSafetyClassifier(unavailable=True))
 
     result = await harness.run("¿Me ayudás con este ejercicio?")
 
     assert isinstance(result, StudentTurnSafetyUnavailable)
     assert len(result.sub_tasks) == 1
-    assert harness.dispatcher.publishes == []
+    assert [publish.body for publish in harness.dispatcher.publishes] == [HARD_FAIL_CLOSED_BODY]
 
 
 async def test_safety_unavailable_does_not_persist_routing_stm() -> None:
@@ -760,7 +761,7 @@ async def test_safety_unavailable_does_not_persist_routing_stm() -> None:
     assert isinstance(result, StudentTurnSafetyUnavailable)
     assert len(result.sub_tasks) == 1
     assert result.sub_tasks[0].target == ActiveSpecialist.TUTOR
-    assert harness.dispatcher.publishes == []
+    assert [publish.body for publish in harness.dispatcher.publishes] == [HARD_FAIL_CLOSED_BODY]
 
     persisted = await harness.persisted_stm()
     assert persisted == seeded_stm
@@ -776,10 +777,10 @@ async def test_safety_unavailable_does_not_execute_specialists() -> None:
 
     assert isinstance(result, StudentTurnSafetyUnavailable)
     assert tutor.calls == []
-    assert harness.dispatcher.publishes == []
+    assert [publish.body for publish in harness.dispatcher.publishes] == [HARD_FAIL_CLOSED_BODY]
 
 
-async def test_concurrent_safety_unavailable_fails_closed_without_publish() -> None:
+async def test_concurrent_safety_unavailable_fails_closed_with_fixed_line() -> None:
     class SlowUnavailableSafetyClassifier(FakeSafetyClassifier):
         async def classify(self, *, message: str) -> SafetyClassificationResult:
             del message
@@ -791,17 +792,18 @@ async def test_concurrent_safety_unavailable_fails_closed_without_publish() -> N
     result = await harness.run("¿Me ayudás con este ejercicio?")
 
     # Safety runs in parallel with routing (one superstep): routing still produced
-    # its sub_tasks, but a safety-unavailable result hard-stops before any publish.
+    # its sub_tasks, but a safety-unavailable result hard-stops before any specialist
+    # body — only the fixed non-LLM try-again line publishes.
     assert isinstance(result, StudentTurnSafetyUnavailable)
     assert len(result.sub_tasks) == 1
-    assert harness.dispatcher.publishes == []
+    assert [publish.body for publish in harness.dispatcher.publishes] == [HARD_FAIL_CLOSED_BODY]
 
 
-# --- #133: hard fail-closed on an unforeseen node raise (per-node fail-closed guard) -
+# --- #133 / #17: hard fail-closed on an unforeseen node raise (per-node fail-closed guard)
 #
 # Distinct from a *returning*-``Unavailable`` port (soft/expected): a raising port or
 # node has no graceful path, so the graph's uniform per-node guard routes it to the
-# single ``fail_closed`` terminal — no publish, no STM save — surfaced as
+# single ``fail_closed`` terminal — fixed try-again line only, no STM save — surfaced as
 # StudentTurnFailClosed.
 
 
@@ -856,36 +858,39 @@ class UnavailableOutputPolicy:
         return OutputPolicyUnavailable()
 
 
-async def test_raising_safety_classifier_fails_closed_without_publish() -> None:
+async def test_raising_safety_classifier_fails_closed_with_fixed_line() -> None:
     harness = _Harness(safety=RaisingSafetyClassifier())
 
     result = await harness.run("¿Me ayudás con este ejercicio?")
 
     assert isinstance(result, StudentTurnFailClosed)
-    assert harness.dispatcher.publishes == []
+    assert [publish.body for publish in harness.dispatcher.publishes] == [HARD_FAIL_CLOSED_BODY]
     assert await harness.persisted_stm() is None  # new session: thread dropped, no pointer
 
 
-async def test_raising_output_policy_fails_closed_without_publish() -> None:
+async def test_raising_output_policy_fails_closed_with_fixed_line() -> None:
     harness = _Harness(output_policy=RaisingOutputPolicy())
 
     result = await harness.run("¿Me ayudás con este ejercicio?")
 
     assert isinstance(result, StudentTurnFailClosed)
-    assert harness.dispatcher.publishes == []
+    assert [publish.body for publish in harness.dispatcher.publishes] == [HARD_FAIL_CLOSED_BODY]
     assert await harness.persisted_stm() is None
 
 
 async def test_raising_outbound_dispatcher_fails_closed() -> None:
+    # Dispatcher already broken on the specialist path; the fail_closed try-again
+    # dispatch is best-effort and must not re-raise out of the terminal.
     harness = _Harness(dispatcher=RaisingOutboundDispatcher())
 
     result = await harness.run("¿Me ayudás con este ejercicio?")
 
     assert isinstance(result, StudentTurnFailClosed)
+    assert harness.dispatcher.publishes == []
     assert await harness.persisted_stm() is None
 
 
-async def test_raising_specialist_worker_fails_closed_without_publish() -> None:
+async def test_raising_specialist_worker_fails_closed_with_fixed_line() -> None:
     harness = _Harness()
 
     result = await harness.run(
@@ -894,11 +899,11 @@ async def test_raising_specialist_worker_fails_closed_without_publish() -> None:
     )
 
     assert isinstance(result, StudentTurnFailClosed)
-    assert harness.dispatcher.publishes == []
+    assert [publish.body for publish in harness.dispatcher.publishes] == [HARD_FAIL_CLOSED_BODY]
     assert await harness.persisted_stm() is None
 
 
-async def test_raising_a1_router_fails_closed_without_publish() -> None:
+async def test_raising_a1_router_fails_closed_with_fixed_line() -> None:
     # a1_router runs concurrently with safety_node; the uniform per-node guard catches
     # its raise in-band (the case a post-hoc error_handler could not, since the executor
     # re-raises a concurrent task's exception first).
@@ -910,7 +915,7 @@ async def test_raising_a1_router_fails_closed_without_publish() -> None:
     )
 
     assert isinstance(result, StudentTurnFailClosed)
-    assert harness.dispatcher.publishes == []
+    assert [publish.body for publish in harness.dispatcher.publishes] == [HARD_FAIL_CLOSED_BODY]
     assert await harness.persisted_stm() is None
 
 
@@ -927,13 +932,14 @@ async def test_concurrent_safety_unavailable_and_a1_crash_fails_closed() -> None
     )
 
     assert isinstance(result, StudentTurnFailClosed)
-    assert harness.dispatcher.publishes == []
+    assert [publish.body for publish in harness.dispatcher.publishes] == [HARD_FAIL_CLOSED_BODY]
     assert await harness.persisted_stm() is None
 
 
 async def test_one_of_parallel_workers_raising_sinks_whole_turn() -> None:
-    # Two concurrent workers (ADMIN ∥ TUTOR); one raises. Q4: a worker crash silently
-    # sinks the whole turn — no fragment publishes, even the sibling's.
+    # Two concurrent workers (ADMIN ∥ TUTOR); one raises. Q4: a worker crash sinks the
+    # whole turn — no specialist fragment publishes, even the sibling's; only the fixed
+    # try-again line.
     harness = _Harness()
 
     result = await harness.run(
@@ -945,11 +951,11 @@ async def test_one_of_parallel_workers_raising_sinks_whole_turn() -> None:
     )
 
     assert isinstance(result, StudentTurnFailClosed)
-    assert harness.dispatcher.publishes == []
+    assert [publish.body for publish in harness.dispatcher.publishes] == [HARD_FAIL_CLOSED_BODY]
     assert await harness.persisted_stm() is None
 
 
-async def test_raising_arbitrary_node_fails_closed_without_publish() -> None:
+async def test_raising_arbitrary_node_fails_closed_with_fixed_line() -> None:
     # The `assistance` node calls the resolver; a raise there is an arbitrary-node crash
     # on the routing path (not one of the safety/policy/dispatch seams).
     harness = _Harness()
@@ -960,7 +966,7 @@ async def test_raising_arbitrary_node_fails_closed_without_publish() -> None:
     )
 
     assert isinstance(result, StudentTurnFailClosed)
-    assert harness.dispatcher.publishes == []
+    assert [publish.body for publish in harness.dispatcher.publishes] == [HARD_FAIL_CLOSED_BODY]
     assert await harness.persisted_stm() is None
 
 

@@ -14,13 +14,10 @@ from discord_bot.adapters.discord.bot_runner import StudentMentionDiscordClient
 from discord_bot.adapters.discord.feedback_command_gateway import FeedbackCommandGateway
 from discord_bot.adapters.discord.subject_switch_command_gateway import (
     SUBJECT_SWITCH_NO_ELIGIBLE_REPLY,
-    SUBJECT_SWITCH_PROMPT,
     SUBJECT_SWITCH_REJECTED_REPLY,
     SubjectSwitchCommandGateway,
-    _PageButton,
-    _SubjectSwitchView,
+    filter_options_by_prefix,
     register_subject_switch_command,
-    subject_switch_prompt,
 )
 from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
 from discord_bot.adapters.discord.teacher_slash_commands import register_feedback_commands
@@ -196,21 +193,17 @@ def test_subject_switch_command_excluded_from_guild_copy() -> None:
 
 
 class _FakeResponse:
-    def __init__(self) -> None:
-        self.edits: list[tuple[str, object]] = []
-
     async def defer(self, *, ephemeral: bool = False) -> None:
         del ephemeral
-
-    async def edit_message(self, *, content: str, view: object = None) -> None:
-        self.edits.append((content, view))
 
 
 class _FakeFollowup:
     def __init__(self) -> None:
-        self.sent: list[tuple[str, object]] = []
+        self.sent: list[tuple[str, object | None]] = []
 
-    async def send(self, content: str, *, view: object = None, ephemeral: bool = False) -> None:
+    async def send(
+        self, content: str, *, view: object | None = None, ephemeral: bool = False
+    ) -> None:
         del ephemeral
         self.sent.append((content, view))
 
@@ -227,7 +220,7 @@ class _FakeInteraction:
         self.followup = _FakeFollowup()
 
 
-def _command_callback(gateway: SubjectSwitchCommandGateway) -> app_commands.Command:
+def _registered_command(gateway: SubjectSwitchCommandGateway) -> app_commands.Command:
     client = discord.Client(intents=discord.Intents.default())
     tree = app_commands.CommandTree(client)
     register_subject_switch_command(tree, gateway)
@@ -236,76 +229,90 @@ def _command_callback(gateway: SubjectSwitchCommandGateway) -> app_commands.Comm
     return command
 
 
-async def test_command_shows_default_prompt_and_view_for_eligible_subjects() -> None:
-    gateway, _ = _gateway(eligible={STUDENT_A: (ALGEBRA,)})
-    command = _command_callback(gateway)
+def test_filter_options_by_prefix_is_case_and_accent_insensitive() -> None:
+    options = (
+        (ALGEBRA, SubjectDisplayName("Álgebra")),
+        (STRUCTURES, SubjectDisplayName("Estructuras de Datos")),
+    )
+
+    assert filter_options_by_prefix(options, prefix="al") == (options[0],)
+    assert filter_options_by_prefix(options, prefix="ÁL") == (options[0],)
+    assert filter_options_by_prefix(options, prefix="estruc") == (options[1],)
+
+
+def test_filter_options_by_prefix_empty_prefix_returns_first_page() -> None:
+    options = tuple(
+        (SubjectId(f"subject-{index:02d}"), SubjectDisplayName(f"Materia {index:02d}"))
+        for index in range(30)
+    )
+
+    filtered = filter_options_by_prefix(options, prefix="")
+
+    assert len(filtered) == 25
+    assert filtered[0][0] == SubjectId("subject-00")
+    assert filtered[-1][0] == SubjectId("subject-24")
+
+
+def test_filter_options_by_prefix_reaches_subjects_beyond_first_25() -> None:
+    options = tuple(
+        (SubjectId(f"subject-{index:02d}"), SubjectDisplayName(f"Materia {index:02d}"))
+        for index in range(30)
+    )
+
+    filtered = filter_options_by_prefix(options, prefix="Materia 2")
+
+    assert (SubjectId("subject-29"), SubjectDisplayName("Materia 29")) in filtered
+    assert all(str(display).startswith("Materia 2") for _, display in filtered)
+
+
+async def test_autocomplete_returns_choices_with_display_name_and_subject_id() -> None:
+    gateway, _ = _gateway(eligible={STUDENT_A: (STRUCTURES, ALGEBRA)})
+    command = _registered_command(gateway)
+    autocomplete = command._params["materia"].autocomplete
+    assert autocomplete is not None
     interaction = _FakeInteraction(str(STUDENT_A))
 
-    await command.callback(interaction)  # type: ignore[arg-type]
+    choices = await autocomplete(interaction, "ál")  # type: ignore[arg-type]
+
+    assert choices == [app_commands.Choice(name="Álgebra", value=str(ALGEBRA))]
+
+
+async def test_command_binds_selected_subject_and_acks_without_view() -> None:
+    gateway, binding = _gateway(eligible={STUDENT_A: (ALGEBRA,)})
+    command = _registered_command(gateway)
+    interaction = _FakeInteraction(str(STUDENT_A))
+
+    await command.callback(interaction, str(ALGEBRA))  # type: ignore[arg-type]
 
     content, view = interaction.followup.sent[-1]
-    assert content == SUBJECT_SWITCH_PROMPT
-    assert view is not None
+    assert "Álgebra" in content
+    assert view is None
+    assert await binding.bound_subject(user_id=STUDENT_A) == ALGEBRA
+
+
+async def test_command_rejects_free_text_that_is_not_an_eligible_subject_id() -> None:
+    gateway, binding = _gateway(eligible={STUDENT_A: (ALGEBRA,)})
+    command = _registered_command(gateway)
+    interaction = _FakeInteraction(str(STUDENT_A))
+
+    await command.callback(interaction, "Álgebra")  # type: ignore[arg-type]
+
+    content, view = interaction.followup.sent[-1]
+    assert content == SUBJECT_SWITCH_REJECTED_REPLY
+    assert view is None
+    assert await binding.bound_subject(user_id=STUDENT_A) is None
 
 
 async def test_command_replies_without_view_when_no_eligible_subjects() -> None:
     gateway, _ = _gateway(eligible={})
-    command = _command_callback(gateway)
+    command = _registered_command(gateway)
     interaction = _FakeInteraction(str(STUDENT_A))
 
-    await command.callback(interaction)  # type: ignore[arg-type]
+    await command.callback(interaction, str(ALGEBRA))  # type: ignore[arg-type]
 
     content, view = interaction.followup.sent[-1]
     assert content == SUBJECT_SWITCH_NO_ELIGIBLE_REPLY
     assert view is None
-
-
-async def test_command_pages_when_over_the_select_cap() -> None:
-    subject_ids = tuple(SubjectId(f"subject-{index:02d}") for index in range(30))
-    registry = make_subject_registry(
-        registrations={
-            subject_id: make_subject_registration(
-                subject_id=subject_id,
-                guild_id=GuildId(f"guild-{index:02d}"),
-                display_name=SubjectDisplayName(f"Materia {index:02d}"),
-            )
-            for index, subject_id in enumerate(subject_ids)
-        }
-    )
-    gateway = SubjectSwitchCommandGateway(
-        subject_registry=registry,
-        dm_candidate_resolver=FakeDmSubjectCandidateResolver({STUDENT_A: subject_ids}),
-        dm_binding=FakeDmSubjectBinding(),
-    )
-    command = _command_callback(gateway)
-    interaction = _FakeInteraction(str(STUDENT_A))
-
-    await command.callback(interaction)  # type: ignore[arg-type]
-
-    content, view = interaction.followup.sent[-1]
-    assert content == subject_switch_prompt(page=1, page_count=2)
-    assert isinstance(view, _SubjectSwitchView)
-    assert view.page_count == 2
-    assert len(view.children) == 3  # select + prev + next
-    select = view.children[0]
-    assert isinstance(select, discord.ui.Select)
-    assert len(select.options) == 25
-    assert select.options[0].value == "subject-00"
-
-    next_button = view.children[2]
-    assert isinstance(next_button, _PageButton)
-    page_click = _FakeInteraction(str(STUDENT_A))
-    await next_button.callback(page_click)  # type: ignore[arg-type]
-
-    assert page_click.response.edits
-    edited_content, edited_view = page_click.response.edits[-1]
-    assert edited_content == subject_switch_prompt(page=2, page_count=2)
-    assert edited_view is view
-    assert view.page == 2
-    paged_select = view.children[0]
-    assert isinstance(paged_select, discord.ui.Select)
-    assert len(paged_select.options) == 5
-    assert paged_select.options[-1].value == "subject-29"
 
 
 async def test_setup_hook_global_sync_publishes_only_the_dm_only_command() -> None:

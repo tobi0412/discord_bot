@@ -78,7 +78,7 @@ Student controls:
 - `/seguimiento activar`
 - `/seguimiento desactivar`
 - `/activar-dm`
-- `/cambiar-materia` (DM-only): overwrites the student's DM subject binding for later DM turns after re-validating eligibility. It does not run a student turn, does not write LTM, and does not affect in-guild routing. Discord Select is capped at 25 options per page; when the student has more eligible subjects the command pages through them.
+- `/cambiar-materia` (DM-only): overwrites the student's DM subject binding for later DM turns after re-validating eligibility. It does not run a student turn, does not write LTM, and does not affect in-guild routing. The command takes a `materia` string with Discord autocomplete (up to 25 prefix-filtered choices); eligibility is re-validated on bind so typed free text that is not an eligible `subject_id` is rejected.
 
 ## Privacy Model
 

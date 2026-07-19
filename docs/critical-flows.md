@@ -154,4 +154,4 @@ Crisis data is not ordinary memory, not feedback, not digest material, and not u
 
 Specialist outages degrade only their capability where possible: A2 pedagogical help, A3 admin, A4 follow-up, A5 feedback, A6 new updates. Existing confirmed sources remain usable. MemoryStore outages remove personalization/follow-up.
 
-On multi-agent student turns, each specialist reply is independent: a successful fragment may still publish if another sub-task fails. `OutputPolicy` or `OutboundDispatcher` failures on a given fragment fail closed for that publish only. A **`safety_monitor`** outage, or `CrisisEscalationProtocol` outage during crisis handling, fails closed for the whole turn (no substantive agent publishes).
+On multi-agent student turns, each specialist reply is independent: a successful fragment may still publish if another sub-task fails. `OutputPolicy` or `OutboundDispatcher` failures on a given fragment fail closed for that publish only. A **`safety_monitor`** outage, or `CrisisEscalationProtocol` outage during crisis handling, fails closed for the whole turn (no substantive agent publishes; hard fail-closed still sends a fixed non-LLM try-again line).
