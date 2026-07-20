@@ -35,7 +35,6 @@ class A3Context:
     subject_id: SubjectId
     config_store: Annotated[ConfigStore, SkipValidation]
     chat_model: Annotated[BaseChatModel, SkipValidation]
-    human_referral: str
 
 
 class A3State(TypedDict, total=False):

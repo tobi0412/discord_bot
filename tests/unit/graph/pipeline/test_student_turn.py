@@ -478,7 +478,6 @@ async def test_admin_question_runs_a3_through_policy_and_dispatcher() -> None:
     a3 = A3AdminAgent(
         config_store=config_store,
         chat_model=FakeToolCallingChatModel([tool_call("get_config_field", {"field": "dates"})]),
-        human_referral="consultá el canal de docentes",
     )
 
     result = await harness.run("¿Cuándo es el parcial?", specialists={ActiveSpecialist.ADMIN: a3})
@@ -583,7 +582,6 @@ async def test_a3_out_of_scope_clears_active_specialist() -> None:
     a3 = A3AdminAgent(
         config_store=harness.config_store,
         chat_model=FakeToolCallingChatModel([tool_call("defer_admin", {"reason": "out_of_scope"})]),
-        human_referral="consultá el canal de docentes",
     )
 
     result = await harness.run("¿Me explicás derivadas?", specialists={ActiveSpecialist.ADMIN: a3})

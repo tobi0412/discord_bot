@@ -8,3 +8,5 @@ A3_SYSTEM = (
     "o consultas que no puedas mapear con seguridad. No inventes ni redactes la respuesta: "
     "la aplicación la construye de forma determinística desde Config Store."
 )
+
+A3_HUMAN_REFERRAL = "Consultá con tu docente o la cátedra."

@@ -6,6 +6,7 @@ from datetime import time
 
 import discord
 
+from discord_bot.adapters.discord.discord_message_split import DISCORD_MESSAGE_LIMIT
 from discord_bot.adapters.discord.outbound_dispatcher import DiscordOutboundDispatcher
 from discord_bot.domain.models import (
     AssistanceMode,
@@ -144,6 +145,20 @@ async def test_registered_surface_delivers_to_cached_channel() -> None:
     assert result == OutboundDispatchDelivered()
     assert channel.sent == ["Hola desde A2"]
     assert client.fetch_channel_calls == []
+
+
+async def test_registered_surface_splits_body_longer_than_discord_limit() -> None:
+    channel = FakeTextChannel()
+    client = FakeDiscordClient()
+    client.channels[1001] = channel
+    dispatcher = _dispatcher(client=client)
+    body = ("p" * 1500) + "\n\n" + ("q" * 1500)
+
+    result = await dispatcher.dispatch(_surface_request(body=body))
+
+    assert result == OutboundDispatchDelivered()
+    assert channel.sent == ["p" * 1500, "q" * 1500]
+    assert all(len(chunk) <= DISCORD_MESSAGE_LIMIT for chunk in channel.sent)
 
 
 async def test_registered_surface_uses_fetch_when_channel_not_cached() -> None:

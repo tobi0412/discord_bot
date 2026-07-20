@@ -19,6 +19,7 @@ from discord_bot.domain.ports.kb_store import KbStore
 from discord_bot.domain.ports.vector_store import VectorStore
 
 REBUILD_LOGICAL_CALLER = "kb.index_rebuild"
+EMBEDDING_BATCH_SIZE = 8
 
 
 async def embed_material_chunks(
@@ -26,20 +27,25 @@ async def embed_material_chunks(
     *,
     embedding_client: TextEmbeddingClient,
     logical_caller: str,
+    batch_size: int = EMBEDDING_BATCH_SIZE,
 ) -> tuple[VectorIndexEntry, ...] | None:
     """Chunk materials and embed them; ``None`` when embeddings cannot run."""
     chunks = tuple(chunk for material in materials for chunk in chunk_kb_material(material))
     if not chunks:
         return ()
 
-    embeddings = await embedding_client.embed_texts(
-        texts=tuple(chunk.content_text for chunk in chunks),
-        logical_caller=logical_caller,
-    )
-    if not isinstance(embeddings, TextEmbeddingsCreated):
-        return None
-    if len(embeddings.embeddings) != len(chunks):
-        return None
+    collected_embeddings: list[tuple[float, ...]] = []
+    for start in range(0, len(chunks), batch_size):
+        batch = chunks[start : start + batch_size]
+        embeddings = await embedding_client.embed_texts(
+            texts=tuple(chunk.content_text for chunk in batch),
+            logical_caller=logical_caller,
+        )
+        if not isinstance(embeddings, TextEmbeddingsCreated):
+            return None
+        if len(embeddings.embeddings) != len(batch):
+            return None
+        collected_embeddings.extend(embeddings.embeddings)
 
     return tuple(
         VectorIndexEntry(
@@ -49,7 +55,7 @@ async def embed_material_chunks(
             source_version=chunk.source_version,
             embedding=embedding,
         )
-        for chunk, embedding in zip(chunks, embeddings.embeddings, strict=True)
+        for chunk, embedding in zip(chunks, collected_embeddings, strict=True)
     )
 
 

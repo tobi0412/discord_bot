@@ -79,7 +79,7 @@ class OpenAITextEmbeddingClient:
         self,
         embeddings: OpenAIEmbeddings,
         *,
-        timeout_seconds: float = 30,
+        timeout_seconds: float = 120,
     ) -> None:
         self._embeddings = embeddings
         self._timeout_seconds = timeout_seconds
@@ -120,7 +120,7 @@ def build_openai_embeddings(
     model: str,
     base_url: str,
     api_key: str,
-    timeout_seconds: float = 30,
+    timeout_seconds: float = 120,
     chunk_size: int = 256,
 ) -> OpenAIEmbeddings:
     """Construct ``OpenAIEmbeddings`` pointed at the LiteLLM proxy."""

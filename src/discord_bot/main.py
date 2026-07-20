@@ -173,6 +173,7 @@ def build_embedding_client(
     *,
     base_url: str,
     api_key: str,
+    timeout_seconds: float = 120.0,
 ) -> TextEmbeddingClient | None:
     """Construct the embedding client when semantic retrieval is enabled.
 
@@ -190,7 +191,9 @@ def build_embedding_client(
             model=model_alias,
             base_url=base_url,
             api_key=api_key,
-        )
+            timeout_seconds=timeout_seconds,
+        ),
+        timeout_seconds=timeout_seconds,
     )
 
 
@@ -315,6 +318,7 @@ def build_live_discord_client(
         resolved.litellm_embedding_model,
         base_url=resolved.litellm_base_url,
         api_key=resolved.litellm_api_key.get_secret_value(),
+        timeout_seconds=resolved.litellm_embedding_timeout_seconds,
     )
     session_factory = create_async_session_factory(resolved.database_url)
 
@@ -342,7 +346,6 @@ def build_live_discord_client(
         config_store=config_store,
         feedback_store=feedback_store,
         safety_classifier=safety_classifier,
-        human_referral=resolved.a3_human_referral,
     )
     feedback_digest_service = FeedbackDigestService(feedback_store=feedback_store)
     a6_curator = build_a6_curator(
@@ -475,7 +478,6 @@ def _build_specialists(
     config_store: ConfigStore,
     feedback_store: FeedbackStore,
     safety_classifier: SafetyClassifier,
-    human_referral: str,
 ) -> SpecialistRegistry:
     return {
         ActiveSpecialist.TUTOR: A2TutorAgent(
@@ -489,7 +491,6 @@ def _build_specialists(
         ActiveSpecialist.ADMIN: A3AdminAgent(
             config_store=config_store,
             chat_model=chat_model,
-            human_referral=human_referral,
         ),
         ActiveSpecialist.FEEDBACK: A5FeedbackAgent(
             feedback_store=feedback_store,
@@ -677,6 +678,7 @@ def rebuild_kb_index_main() -> None:
             settings.litellm_embedding_model.strip(),
             base_url=settings.litellm_base_url.strip(),
             api_key=settings.litellm_api_key.get_secret_value().strip(),
+            timeout_seconds=settings.litellm_embedding_timeout_seconds,
         )
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)

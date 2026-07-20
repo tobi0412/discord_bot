@@ -20,9 +20,9 @@ class AppSettings(BaseSettings):
     litellm_model_default: str
     litellm_model_review: str = ""
     litellm_embedding_model: str = ""
+    litellm_embedding_timeout_seconds: float = 120.0
     litellm_base_url: str = ""
     litellm_api_key: SecretStr = SecretStr("")
-    a3_human_referral: str = "Consultá el canal oficial de la cátedra."
 
 
 class DatabaseSettings(BaseSettings):
@@ -52,5 +52,6 @@ class KbIndexRebuildSettings(DatabaseSettings):
     """
 
     litellm_embedding_model: str = ""
+    litellm_embedding_timeout_seconds: float = 120.0
     litellm_base_url: str = ""
     litellm_api_key: SecretStr = SecretStr("")

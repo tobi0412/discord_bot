@@ -15,6 +15,7 @@ from discord_bot.adapters.discord._discord_shims import (
     discord_error_reason,
     parse_snowflake,
 )
+from discord_bot.adapters.discord.discord_message_split import split_discord_content
 from discord_bot.domain.models import DiscordSurface
 from discord_bot.domain.ports.outbound_delivery_observer import OutboundDeliveryObserver
 from discord_bot.domain.ports.outbound_delivery_retry import OutboundDeliveryRetryPolicy
@@ -246,10 +247,18 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         if isinstance(send_kwargs, OutboundDispatchFailed):
             return send_kwargs, 0
 
-        return await self._attempt_with_retry(
-            lambda: messageable.send(request.body, **send_kwargs),
-            forbidden_reason=forbidden_reason,
-        )
+        chunks = split_discord_content(request.body)
+        total_attempts = 0
+        for index, chunk in enumerate(chunks):
+            chunk_kwargs = _chunk_send_kwargs(send_kwargs, first_chunk=index == 0)
+            result, attempts = await self._attempt_with_retry(
+                _make_send_callable(messageable, chunk, chunk_kwargs),
+                forbidden_reason=forbidden_reason,
+            )
+            total_attempts += attempts
+            if not isinstance(result, OutboundDispatchDelivered):
+                return result, total_attempts
+        return OutboundDispatchDelivered(), total_attempts
 
     async def _edit_with_retry(
         self,
@@ -321,6 +330,27 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
             result,
             attempts=attempts,
         )
+
+
+def _chunk_send_kwargs(
+    send_kwargs: dict[str, object],
+    *,
+    first_chunk: bool,
+) -> dict[str, object]:
+    if first_chunk:
+        return send_kwargs
+    return {}
+
+
+def _make_send_callable(
+    messageable: DiscordMessageable,
+    content: str,
+    send_kwargs: dict[str, object],
+) -> Callable[[], Awaitable[object]]:
+    async def _send() -> object:
+        return await messageable.send(content, **send_kwargs)
+
+    return _send
 
 
 def _unsupported_delivery_reason(delivery_options: OutboundDeliveryOptions) -> str | None:

@@ -14,12 +14,12 @@ from discord_bot.domain.models import (
     SubjectId,
 )
 from discord_bot.graph.agents.a3_admin import A3AdminAgent, build_a3_graph
+from discord_bot.graph.agents.a3_admin.prompts import A3_HUMAN_REFERRAL
 from tests.fakes.chat_model import FakeToolCallingChatModel, tool_call, tool_calls
 from tests.fakes.config_store import FakeConfigStore
 
 SUBJECT = SubjectId("algebra")
 SOURCE_VERSION = SourceVersion("v1")
-HUMAN_REFERRAL = "consultá el canal de docentes"
 
 
 def _agent(
@@ -30,7 +30,6 @@ def _agent(
         config_store=config_store,
         chat_model=chat_model
         or FakeToolCallingChatModel([tool_call("get_config_field", {"field": "dates"})]),
-        human_referral=HUMAN_REFERRAL,
     )
 
 
@@ -79,7 +78,49 @@ async def test_a3_missing_config_field_returns_not_available_with_human_referral
 
     assert reply.handoff_required is False
     assert reply.body == (
-        f"No tengo esa información administrativa publicada disponible.\n{HUMAN_REFERRAL}"
+        f"No tengo esa información administrativa publicada disponible.\n{A3_HUMAN_REFERRAL}"
+    )
+
+
+async def test_a3_specific_date_topic_missing_from_dates_field_returns_unavailable() -> None:
+    config_store = FakeConfigStore()
+    config_store.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.DATES,
+        value="Primer parcial: 20/09. Segundo parcial: 20/11.",
+        source_version=SOURCE_VERSION,
+    )
+
+    reply = await _agent(config_store).handle(
+        subject_id=SUBJECT,
+        message="¿Cuándo es el recuperatorio?",
+    )
+
+    assert reply.handoff_required is False
+    assert reply.body == (
+        f"No tengo esa información administrativa publicada disponible.\n{A3_HUMAN_REFERRAL}"
+    )
+
+
+async def test_a3_specific_date_topic_present_in_dates_field_returns_published_value() -> None:
+    config_store = FakeConfigStore()
+    config_store.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.DATES,
+        value="Primer parcial: 20/09. Recuperatorio: 25/11.",
+        source_version=SOURCE_VERSION,
+    )
+
+    reply = await _agent(config_store).handle(
+        subject_id=SUBJECT,
+        message="¿Cuándo es el recuperatorio?",
+    )
+
+    assert reply.handoff_required is False
+    assert reply.body == (
+        "Información publicada para la cursada:\n"
+        "Primer parcial: 20/09. Recuperatorio: 25/11.\n\n"
+        "Fuente: Config Store / dates / versión v1"
     )
 
 
@@ -125,7 +166,7 @@ async def test_a3_personal_admin_case_is_referral_only() -> None:
     assert reply.handoff_required is False
     assert reply.body == (
         "No puedo decidir casos administrativos personales ni validar elegibilidad individual.\n"
-        f"{HUMAN_REFERRAL}"
+        f"{A3_HUMAN_REFERRAL}"
     )
     assert "mesa de entradas" not in reply.body
 
@@ -156,7 +197,7 @@ async def test_a3_uses_llm_fallback_for_personal_admin_case() -> None:
     assert reply.handoff_required is False
     assert reply.body == (
         "No puedo decidir casos administrativos personales ni validar elegibilidad individual.\n"
-        f"{HUMAN_REFERRAL}"
+        f"{A3_HUMAN_REFERRAL}"
     )
 
 
@@ -223,7 +264,7 @@ async def test_a3_unknown_admin_request_returns_unavailable_with_human_referral(
 
     assert reply.handoff_required is False
     assert reply.body == (
-        f"No tengo esa información administrativa publicada disponible.\n{HUMAN_REFERRAL}"
+        f"No tengo esa información administrativa publicada disponible.\n{A3_HUMAN_REFERRAL}"
     )
 
 

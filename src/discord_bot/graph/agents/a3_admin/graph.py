@@ -57,11 +57,9 @@ class A3AdminAgent:
         *,
         config_store: ConfigStore,
         chat_model: BaseChatModel,
-        human_referral: str,
     ) -> None:
         self._config_store = config_store
         self._chat_model = chat_model
-        self._human_referral = human_referral
         self._graph = build_a3_graph()
 
     async def handle(
@@ -88,7 +86,6 @@ class A3AdminAgent:
                 subject_id=subject_id,
                 config_store=self._config_store,
                 chat_model=self._chat_model,
-                human_referral=self._human_referral,
             ),
             config={"recursion_limit": A3_RECURSION_LIMIT},
         )

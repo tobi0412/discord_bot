@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from discord_bot.application.kb_indexing import (
+    EMBEDDING_BATCH_SIZE,
     KbIndexRebuildUnavailable,
     KbIndexRebuilt,
     KbVectorIndexRebuild,
+    embed_material_chunks,
 )
 from discord_bot.domain.kb import (
     VectorIndexEntry,
@@ -179,3 +181,27 @@ async def test_rebuild_fails_safely_when_vector_store_unavailable() -> None:
     ).rebuild_subject(subject_id=ALGEBRA)
 
     assert result == KbIndexRebuildUnavailable()
+
+
+async def test_embed_material_chunks_batches_large_materials() -> None:
+    kb_store = FakeKbStore()
+    paragraph = "Apunte sobre límites y continuidad. " * 400
+    await kb_store.add_material(
+        subject_id=ALGEBRA,
+        content_text=paragraph,
+        source_label="apunte.md",
+        created_by=TEACHER,
+    )
+    material = (await kb_store.list_materials(subject_id=ALGEBRA))[0]
+    embedding_client = FakeTextEmbeddingClient()
+
+    entries = await embed_material_chunks(
+        (material,),
+        embedding_client=embedding_client,
+        logical_caller="test",
+        batch_size=EMBEDDING_BATCH_SIZE,
+    )
+
+    assert entries is not None
+    assert len(entries) > EMBEDDING_BATCH_SIZE
+    assert len(embedding_client.requests) > 1

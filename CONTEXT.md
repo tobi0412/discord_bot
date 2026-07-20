@@ -523,8 +523,8 @@ An administrative question about one student's individual eligibility, exception
 _Avoid_: eligibility check, exception decision, certificate validation
 
 **human_referral**:
-The configured human or institutional contact text that A3 includes when it cannot answer an administrative question safely. For early A3 slices, this is injected into the agent rather than read from `subject_registry`.
-_Avoid_: teacher channel lookup, escalation target, support queue
+The fixed Spanish line A3 appends when it cannot answer an administrative question safely (`A3_HUMAN_REFERRAL` in `graph/agents/a3_admin/prompts.py`).
+_Avoid_: teacher channel lookup, escalation target, support queue, env override
 
 **admin_config_read_loop**:
 A3's bounded native-tool loop: the first model turn must call `get_config_field(field)` or `defer_admin(reason)`; later turns use automatic tool choice, and at most four Config Store reads execute. The model chooses fields only. Values, unavailable fields, `source_version`, and provenance are rendered deterministically from Config Store results.

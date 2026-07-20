@@ -16,6 +16,7 @@ from discord_bot.domain.config_update import (
     ConfigStoreFieldValue,
 )
 from discord_bot.domain.turn import SpecialistReply
+from discord_bot.graph.agents.a3_admin.prompts import A3_HUMAN_REFERRAL
 from discord_bot.graph.agents.a3_admin.state import (
     A3Context,
     A3State,
@@ -42,6 +43,33 @@ _PERSONAL_CASE_PATTERNS = _compile_patterns(
     r"\btr[aá]mite\b",
     r"\bjustific(?:ar|aci[oó]n|o|an)?\s+(?:la\s+)?(?:falta|inasistencia)\b",
     r"\bme (?:corresponde|justifican|anotan|inscriben)\b",
+)
+
+# Specific date sub-topics: when the student names one, the published dates text must
+# mention it too — otherwise we fail closed instead of dumping unrelated dates.
+_DATE_TOPIC_RULES: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
+    (
+        re.compile(r"\brecuperator|\brecuperaci[oó]n\b", re.IGNORECASE),
+        re.compile(r"\brecuperator|\brecuperaci[oó]n\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\bfinal\b", re.IGNORECASE),
+        re.compile(r"\bfinal\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(
+            r"\bentrega\b|\btrabajo\s+pr[aá]ctico\b|\btp\d*\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\bentrega\b|\btrabajo\s+pr[aá]ctico\b|\btp\d*\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        re.compile(r"\bparcial\b|\bexamen\b", re.IGNORECASE),
+        re.compile(r"\bparcial\b|\bexamen\b", re.IGNORECASE),
+    ),
 )
 
 
@@ -115,21 +143,21 @@ def render_node(state: A3State, runtime: Runtime[A3Context]) -> dict[str, Specia
     defer_reason = state.get("defer_reason")
     if defer_reason is AdminDeferReason.PERSONAL_ADMIN_CASE:
         reply = SpecialistReply(
-            body=_personal_case_reply(human_referral=runtime.context.human_referral),
+            body=_personal_case_reply(),
             handoff_required=False,
         )
     elif defer_reason is AdminDeferReason.OUT_OF_SCOPE:
         reply = SpecialistReply(body="", handoff_required=True)
     elif not state.get("lookups"):
         reply = SpecialistReply(
-            body=_unavailable_reply(human_referral=runtime.context.human_referral),
+            body=_unavailable_reply(),
             handoff_required=False,
         )
     else:
         reply = SpecialistReply(
             body=_config_reply(
+                question=_latest_human_message(state),
                 lookups=state["lookups"],
-                human_referral=runtime.context.human_referral,
             ),
             handoff_required=False,
         )
@@ -180,20 +208,26 @@ def _is_personal_admin_case(message: str) -> bool:
 
 def _config_reply(
     *,
+    question: str,
     lookups: tuple[ConfigFieldLookup, ...],
-    human_referral: str,
 ) -> str:
     if len(lookups) == 1:
         lookup = lookups[0]
         published = lookup.result.published()
         if published is not None:
             value, source_version = published
+            if not _published_value_covers_question(
+                field=lookup.field,
+                question=question,
+                value=value,
+            ):
+                return _unavailable_reply()
             return _available_reply(
                 field=lookup.field,
                 value=_format_config_value(field=lookup.field, value=value),
                 source_version=str(source_version),
             )
-        return _unavailable_reply(human_referral=human_referral)
+        return _unavailable_reply()
 
     sections: list[str] = []
     has_unavailable = False
@@ -201,18 +235,44 @@ def _config_reply(
         published = lookup.result.published()
         if published is not None:
             value, source_version = published
-            sections.append(
-                f"{_format_config_value(field=lookup.field, value=value)}\n"
-                f"Fuente: Config Store / {lookup.field.value} / "
-                f"versión {source_version}"
-            )
+            if not _published_value_covers_question(
+                field=lookup.field,
+                question=question,
+                value=value,
+            ):
+                has_unavailable = True
+                sections.append(f"{lookup.field.value}: información publicada no disponible.")
+            else:
+                sections.append(
+                    f"{_format_config_value(field=lookup.field, value=value)}\n"
+                    f"Fuente: Config Store / {lookup.field.value} / "
+                    f"versión {source_version}"
+                )
         else:
             has_unavailable = True
             sections.append(f"{lookup.field.value}: información publicada no disponible.")
     body = "Información publicada para la cursada:\n" + "\n\n".join(sections)
     if has_unavailable:
-        body += f"\n\n{human_referral}"
+        body += f"\n\n{A3_HUMAN_REFERRAL}"
     return body
+
+
+def _published_value_covers_question(
+    *,
+    field: ConfigStoreField,
+    question: str,
+    value: ConfigStoreFieldValue,
+) -> bool:
+    if field is ConfigStoreField.DATES:
+        return _dates_value_covers_question(question=question, value=str(value))
+    return True
+
+
+def _dates_value_covers_question(*, question: str, value: str) -> bool:
+    for question_pattern, value_pattern in _DATE_TOPIC_RULES:
+        if question_pattern.search(question):
+            return bool(value_pattern.search(value))
+    return True
 
 
 def _available_reply(*, field: ConfigStoreField, value: str, source_version: str) -> str:
@@ -233,12 +293,12 @@ def _format_config_value(*, field: ConfigStoreField, value: ConfigStoreFieldValu
     return str(value)
 
 
-def _unavailable_reply(*, human_referral: str) -> str:
-    return f"No tengo esa información administrativa publicada disponible.\n{human_referral}"
+def _unavailable_reply() -> str:
+    return f"No tengo esa información administrativa publicada disponible.\n{A3_HUMAN_REFERRAL}"
 
 
-def _personal_case_reply(*, human_referral: str) -> str:
+def _personal_case_reply() -> str:
     return (
         "No puedo decidir casos administrativos personales ni validar elegibilidad individual.\n"
-        f"{human_referral}"
+        f"{A3_HUMAN_REFERRAL}"
     )
