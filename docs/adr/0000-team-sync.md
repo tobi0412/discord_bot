@@ -34,6 +34,8 @@ Before scaffolding the project skeleton, the team agreed on database, ORM, Disco
 - **Env vars:**
   - `LITELLM_MODEL_DEFAULT` — default model for development
   - `LITELLM_MODEL_REVIEW` (optional) — stronger model for escalation or review
+  - `LITELLM_BASE_URL` — LiteLLM proxy OpenAI-compatible endpoint
+  - `LITELLM_API_KEY` — API key for the LiteLLM proxy
 - **Adapter location:** `src/discord_bot/adapters/llm/`
 
 Example `.env` shape:
@@ -41,7 +43,8 @@ Example `.env` shape:
 ```env
 LITELLM_MODEL_DEFAULT=openai/gpt-4o-mini
 LITELLM_MODEL_REVIEW=openai/gpt-4o
-OPENAI_API_KEY=...
+LITELLM_BASE_URL=https://your-litellm-proxy/v1
+LITELLM_API_KEY=...
 ```
 
 API keys and Discord tokens live in `.env` locally and are never committed. Provision when you need live integration (LLM in development; Discord token when live integration testing begins).

@@ -12,6 +12,8 @@ def test_env_example_enforces_metadata_only_langsmith_and_disables_local_egress(
     env_example = Path(".env.example").read_text(encoding="utf-8")
 
     assert "LANGSMITH_TRACING=false" in env_example
+    assert "LANGSMITH_API_KEY=" in env_example
+    assert "LANGSMITH_PROJECT=" in env_example
     assert "LANGSMITH_HIDE_INPUTS=true" in env_example
     assert "LANGSMITH_HIDE_OUTPUTS=true" in env_example
     assert os.environ["LANGSMITH_TRACING"] == "false"

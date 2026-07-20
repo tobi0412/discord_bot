@@ -45,8 +45,9 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
-  # Optional: seed one subject_registry row from subject.json. Not started by a
-  # plain `docker compose up`; run it explicitly:
+  # Optional: seed one subject_registry row from a local subject.json (copy from
+  # subject.json.example). Not started by a plain `docker compose up`; run:
+  #   cp subject.json.example subject.json   # then edit IDs
   #   docker compose run --rm seed
   seed:
     build: .

@@ -24,7 +24,47 @@ Check off everything below before running the bot.
 2. Copy the bot token → you will set `DISCORD_TOKEN`.
 3. Under **Bot**, enable **Message Content Intent** and **Server Members Intent**.
 4. Invite the bot to your server (`bot` scope) with at least: View Channels, Send Messages, Send Messages in Threads, Read Message History.
-5. Optional: enable **Developer Mode** in Discord (Settings → Advanced) to copy channel and role IDs for manual seeding.
+5. Optional: enable **Developer Mode** in Discord (Settings → Advanced) to copy channel and role IDs for [manual seeding](#manual-subject-seed-subjectjson).
+
+### Discord server layout
+
+The bot expects **one Discord server per course subject**. On guild join it **creates or discovers** the channels and roles below by exact name (case-insensitive). You can also create them yourself before inviting the bot.
+
+```
+Your course server
+├── Channels
+│   ├── bot-estudiantes          ← students @mention the bot here (public tutoring)
+│   ├── bot-material-docente     ← teachers upload material; /incorporar-material, /actualizar-catedra
+│   ├── bot-feedback-docente     ← weekly A5 feedback digests (teacher-only)
+│   └── bot-crisis-docente       ← crisis escalations (teacher-only)
+└── Roles
+    ├── Estudiante               ← student role (public channel access)
+    ├── Docente                  ← teacher role (material + digest + crisis channels)
+    └── Ayudante                 ← teaching assistant (same teacher surfaces)
+```
+
+| Surface | Discord name | Who uses it |
+| ------- | -------------- | ----------- |
+| Student public channel | `bot-estudiantes` | Students `@mention` the bot for tutoring and admin questions |
+| Teacher material channel | `bot-material-docente` | Teachers run `/incorporar-material`, `/actualizar-catedra`, or `@bot incorporar` |
+| Teacher digest channel | `bot-feedback-docente` | Bot posts aggregated `/feedback` digests |
+| Teacher crisis channel | `bot-crisis-docente` | Bot posts crisis escalations (restricted) |
+| Student role | `Estudiante` | Assign to students |
+| Teacher role | `Docente` | Assign to course staff |
+| Assistant role | `Ayudante` | Assign to TAs (same teacher commands as `Docente`) |
+
+**Bot permissions:** the bot role must be able to **view channels**, **send messages**, **read message history**, and (for auto-provision) **manage channels** and **manage roles**. Place the bot role **above** `Estudiante` / `Docente` / `Ayudante` in the role list so it can assign them if needed.
+
+**Automatic provisioning (recommended):** start the bot, then invite it to your server. It creates any missing channels/roles and writes a `subject_registry` row. `subject_id` is a slug of the server name (e.g. `Sistemas Multiagente` → `sistemas-multiagente`; a guild-id suffix is added on collision).
+
+Check registration:
+
+```bash
+docker compose exec postgres psql -U user -d discord_bot -c \
+  "select subject_id, display_name, guild_id from subject_registry;"
+```
+
+If provisioning fails, the bot posts a setup note in the system channel (or the first text channel). Fix permissions and restart, or use [manual seed](#manual-subject-seed-subjectjson).
 
 ### Environment file
 
@@ -44,9 +84,20 @@ Fill in these values (see [`.env.example`](.env.example) for the full list):
 | `LITELLM_EMBEDDING_MODEL` | Embedding model for A2 KB search / material indexing (e.g. `text-embedding-3-small`) |
 | `OPENAI_API_KEY` | Optional provider key if your proxy forwards to that provider |
 | `LITELLM_MODEL_REVIEW` | Optional; falls back to `LITELLM_MODEL_DEFAULT` |
-| `LANGSMITH_*` | Tracing off by default; set `LANGSMITH_API_KEY` / `LANGSMITH_PROJECT` only if you enable tracing |
 
-> **Secrets:** never commit `.env` or live credentials. Team-shared dev secrets go through a secure channel, not the repo.
+**LangSmith (optional observability):** tracing is read from the environment by LangGraph/LangSmith — there is no app setting. To send runs to [smith.langchain.com](https://smith.langchain.com):
+
+| Variable | What to put |
+| -------- | ----------- |
+| `LANGSMITH_TRACING` | `true` to enable (default in `.env.example` is `false` for CI/local) |
+| `LANGSMITH_API_KEY` | API key from LangSmith → Settings → API Keys |
+| `LANGSMITH_PROJECT` | Project name in LangSmith (e.g. `discord-bot`) |
+| `LANGSMITH_HIDE_INPUTS` | Keep `true` — do not upload prompts (privacy invariant) |
+| `LANGSMITH_HIDE_OUTPUTS` | Keep `true` — do not upload completions (privacy invariant) |
+
+With hide flags on you see run structure and metadata (`subject_id`, `outcome`, `crisis_level`, …) but not message bodies. Restart after changes: `docker compose up -d --build`.
+
+> **Secrets:** never commit `.env`, `subject.json`, or live credentials. Team-shared dev secrets go through a secure channel, not the repo.
 
 ---
 
@@ -90,27 +141,31 @@ Starting the bot is **not** enough. It also needs database rows before it can pu
 
 The bot routes every message to a `subject_id`. Register your Discord server in `subject_registry`.
 
-**Automatic (recommended):** invite the bot to your server. On guild join it creates or discovers channels and roles by name:
+**Automatic (recommended):** follow [Discord server layout](#discord-server-layout) above — invite the bot while it is running and it provisions channels, roles, and the registry row for you.
 
-| Surface | Discord name |
-| ------- | -------------- |
-| Student public channel | `bot-estudiantes` |
-| Teacher material channel | `bot-material-docente` |
-| Teacher digest channel | `bot-feedback-docente` |
-| Teacher crisis channel | `bot-crisis-docente` |
-| Student / teacher / assistant roles | `Estudiante` / `Docente` / `Ayudante` |
+#### Manual subject seed (`subject.json`)
 
-`subject_id` is a slug of the guild name (with a guild-id suffix on collision). If setup fails because of permissions, fix the bot role and restart — or use manual seed below.
+Use this only when auto-provision failed or you already have fixed channel/role IDs.
 
-**Manual fallback:** edit [`subject.json`](subject.json) with your Discord IDs, then:
+1. Copy the template (like `.env`):
 
-```bash
-docker compose run --rm seed
-# or on host:
-uv run discord-bot-seed-subject --file subject.json
-```
+   ```bash
+   cp subject.json.example subject.json
+   ```
 
-Seeding is idempotent by `subject_id`. Schedule fields (`quiet_hours_*`, `digest_day`, `digest_hour`) are stored in UTC (`digest_day`: Monday = `0`).
+2. Enable **Developer Mode** in Discord (Settings → Advanced), then right-click your server, channels, and roles → **Copy … ID**.
+
+3. Fill `subject.json` with your IDs. `subject_id` is an arbitrary slug (e.g. `algebra-2026`); schedule fields use UTC (`digest_day`: Monday = `0`).
+
+4. Seed:
+
+   ```bash
+   docker compose run --rm seed
+   # or on host:
+   uv run discord-bot-seed-subject --file subject.json
+   ```
+
+`subject.json` is gitignored — never commit live Discord IDs. Seeding is idempotent by `subject_id`.
 
 ### Step 2 — Seed course config
 
@@ -188,47 +243,54 @@ Six logical agents (A1–A6) share one Discord identity. No agent writes to Disc
 
 ## System and graph overview
 
-Visual map of how Discord events reach agents, stores, and the only Discord writer. Product detail lives in [`docs/critical-flows.md`](docs/critical-flows.md); the student-turn graph is compiled in `src/discord_bot/graph/pipeline/turn_graph.py`.
+Visual map of how Discord events reach agents, stores, and the only Discord writer. Product detail lives in [`docs/critical-flows.md`](docs/critical-flows.md). Student turns compile in `src/discord_bot/graph/pipeline/turn_graph.py` and run through the `student_turn` session wrapper (`graph/pipeline/student_turn.py` + `graph/memory/session_turn.py`).
 
 ### End-to-end flows
 
-Main idea: prepare the turn in the gateway, run one of the pipelines, then publish only through `OutboundDispatcher`.
+Main idea: Discord adapters resolve subject and surface, run one pipeline, then publish only through `OutboundDispatcher`. No agent writes to Discord directly.
 
 ```mermaid
 flowchart TB
-  In["Discord inbound<br/>mention · slash · DM · teacher cmds"]
+  In["Discord inbound<br/>@mentions · DMs · slash · teacher cmds · guild join"]
 
-  In --> G1["1. AuthRoleCheck"]
-  G1 --> G2["2. SubjectRouter"]
-  G2 --> G3["3. InputExtractor"]
+  In --> SMG["StudentMessageGateway<br/>SubjectRouter · InputExtractor · DM path"]
+  In --> SCI["SlashCommandIngress<br/>memory · follow-up · feedback · teacher slash"]
+  In --> Prov["dynamic subject provisioning<br/>on guild join"]
 
-  G3 --> P1["student_turn<br/>A1 → A2 / A3 / A5<br/>+ SafetyClassifier · crisis"]
-  G3 --> P2["teacher_ingest<br/>A6 → KB or Config draft"]
-  G3 --> P3["control paths<br/>/cambiar-materia · memory cmds"]
+  SMG -->|public / DM turn| P1["student_turn<br/>turn_graph: safety_monitor ∥ agent_routing<br/>A1 → A2 / A3 / A5"]
+  SMG -->|@bot incorporar| P2
+  SCI -->|teacher cmds| TCG["TeacherCommandGateway<br/>AuthRoleCheck"]
+  SCI -->|/cambiar-materia| P3["control paths<br/>DM subject bind · prefs · memory"]
+  TCG --> P2["teacher_ingest<br/>A6 KB or Config draft"]
   Sch["Scheduler"] --> P4["proactive<br/>A4 follow-up · A5 digest"]
 
-  P1 --> Gate["OutputPolicy<br/>privacy · pedagogical limits"]
-  Gate --> Out["OutboundDispatcher"]
-  P2 --> Out
+  P1 --> Pub["publish node<br/>OutputPolicy → OutboundDispatcher"]
+  P2 --> Out["OutboundDispatcher"]
   P3 --> Out
   P4 --> Out
+  Pub --> Out
 
   Out --> DiscordOut["Discord outbound"]
 ```
 
-Who reads/writes which store (all partitioned by `subject_id`; memory also by `user_id`):
+DM turns may stop in `DmMessagePath` for subject disambiguation before `student_turn` runs. Teacher slash commands and `@bot incorporar` both reach `teacher_ingest`; only confirmed `/actualizar-catedra` fields become Config Store truth.
+
+Who reads/writes which store (all partitioned by `subject_id` unless noted; memory also by `user_id`):
 
 | Store | Readers | Writers |
 | ----- | ------- | ------- |
-| KB | A2 | A6 (`/incorporar-material`) |
-| Config | A3, A4, `OutputPolicy` | A6 (confirmed `/actualizar-catedra`) |
-| Memory | A2, A4 | session / LTM facts (minimal) |
+| `subject_registry` | gateways, scheduler, routing | seed CLI / dynamic guild provisioning |
+| KB | A2 | A6 (`/incorporar-material`, `@bot incorporar`) |
+| Config | A3, A4, `OutputPolicy` | A6 (confirmed `/actualizar-catedra` only) |
+| A6 draft index + checkpoints | A6 confirmation resume | A6 `/actualizar-catedra` (not admin truth) |
+| Memory (STM / LTM) | A2, A4, routing | session wrapper / minimal LTM facts |
+| DM disambiguation | `DmMessagePath` | `DmMessagePath` (volatile, `user_id` only) |
 | Feedback | A5 digests | A5 (`/feedback`) |
 | Crisis cases | crisis protocol | `CrisisEscalationProtocol` |
 
 ### Student turn LangGraph (`turn_graph`)
 
-Inbound student messages fork into **safety** and **agent routing** in parallel. Specialists may fan out (e.g. A2 ∥ A3). Every publishable fragment still goes through `OutputPolicy` → `OutboundDispatcher`. Hard failures converge on `fail_closed` (fixed non-LLM try-again line; no substantive answer).
+Every inbound student message forks into **`safety_monitor`** (`safety_node`) and **`agent_routing`** (`a1_router`) in parallel. They join at `gate`; `SafetyClassifier` does **not** sequentially block routing — crisis levels block substantive specialist publishes at the `publish` node via `OutputPolicy`. Specialists may fan out (e.g. A2 ∥ A3). Unforeseen node crashes route to `fail_closed` (fixed non-LLM try-again line; no STM save).
 
 ```mermaid
 flowchart TD
@@ -241,18 +303,18 @@ flowchart TD
   a1_router --> gate
 
   gate -->|ok| assistance
-  gate -->|SafetyClassifier / crash| fail_closed
+  gate -->|safety unavailable / crash| fail_closed
 
-  assistance -->|Send fan-out| A2[A2 Tutor]
-  assistance -->|Send fan-out| A3[A3 Admin]
-  assistance -->|Send fan-out| A5[A5 Feedback]
+  assistance -->|Send fan-out| A2[A2 worker]
+  assistance -->|Send fan-out| A3[A3 worker]
+  assistance -->|Send fan-out| A5[A5 worker]
   assistance -->|no workers / boundary| worker_join
 
   A2 --> worker_join
   A3 --> worker_join
   A5 --> worker_join
 
-  worker_join -->|direct handoff once| reroute
+  worker_join -->|handoff once| reroute
   reroute --> a1_router
   worker_join --> crisis_escalation
   worker_join -->|worker hard fail| fail_closed
@@ -263,15 +325,15 @@ flowchart TD
   fail_closed --> END
 ```
 
-**Routing inside `a1_router`:**
+**Routing inside `a1_router` (`agent_routing`):**
 
 - New conversation (no `active_specialist` in STM) → **A1** classifies and may decompose into parallel specialist sub-tasks.
 - Continuing conversation → route **directly** to `active_specialist`; on `handoff_required`, one reroute through full A1.
-- Boundary / rejected code input → preset non-substantive fragment (still policy-gated).
+- Boundary / rejected code input → preset non-substantive fragment (still policy-gated at `publish`).
 
 ### Teacher ingest (`teacher_ingest`)
 
-Teacher-material channel only. Routed by command, not by guessing content type. A6 replies go through `OutboundDispatcher` (not student `OutputPolicy`).
+Explicit teacher commands only (`/incorporar-material`, `/actualizar-catedra`, or `@bot incorporar` in the material channel) — routed by command, not by guessed content type. A6 operator replies go through `OutboundDispatcher` (not student `OutputPolicy`).
 
 ```mermaid
 flowchart TB
@@ -315,40 +377,51 @@ flowchart TD
   publish -->|all done or writer fail terminal| END3([END])
 ```
 
-### Specialist subgraphs (inside `turn_graph` workers)
+### Logical agent graphs
 
-A2 and A3 are compiled StateGraphs invoked from the fan-out workers. A1 / A5 are agents in the same turn, not separate top-level graphs.
+Each agent (A1–A6) is a compiled LangGraph `StateGraph` in `graph/agents/`. A1 runs inside `a1_router`; A2, A3, and A5 are fan-out workers; A4 and A6 run outside `turn_graph`.
 
 ```mermaid
 flowchart LR
+  subgraph A1["A1 Coordinator"]
+    A1s([START]) --> hints[heuristic_hints] --> classify[classify_or_decompose] --> boundary[boundary_or_route] --> A1e([END])
+  end
+
   subgraph A2["A2 Tutor"]
-    A2s([START]) --> search_kb --> tutor_answer --> A2e([END])
+    A2s([START]) --> model
+    model -->|search_kb| tools --> collect --> model
+    model -->|answer| answer --> critique
+    critique -->|revise once| revise --> finalize
+    critique -->|ok| finalize --> A2e([END])
   end
 
   subgraph A3["A3 Admin"]
-    A3s([START]) --> model
-    model -->|tool calls| tools --> collect --> model
-    model -->|final| render --> A3e([END])
+    A3s([START]) --> model3[model]
+    model3 -->|tool calls| tools3 --> collect3 --> model3
+    model3 -->|final| render3 --> A3e([END])
+  end
+
+  subgraph A5["A5 Feedback"]
+    A5s([START]) --> norm[normalize] --> class[classify] --> store[store_or_reject] --> A5e([END])
   end
 ```
 
-- **A2:** one vector search (`k=5`) over the subject KB index, then a structured tutor answer (citations from KB Store).
-- **A3:** tool-calling loop over Config Store fields; answers only published admin truth + human referral when needed.
+- **A1:** router / classifier — heuristic hints, structured decomposition, boundary replies; no tool loop.
+- **A2:** bounded ReAct retrieval (≤ **3** `search_kb` rounds, `k=5` each) + one-shot reflection (`critique` → optional `revise`); citations ⊆ retrieved KB.
+- **A3:** bounded Config field reads (at most one read per field); deterministic provenance render.
+- **A5:** forced axis classification, store write, hate/self-harm escalation paths.
 
 ### A4 follow-up (Scheduler)
 
-Not a LangGraph — scheduled cycle per subject. Soft DM only; never public fallback.
+Compiled LangGraph outside `turn_graph` — linear `eligibility → draft → attach_opt_out → dispatch` per subject tick. Soft DM only; never public fallback.
 
 ```mermaid
 flowchart TB
-  Sch["Scheduler tick"] --> QH{quiet hours?}
-  QH -->|yes| Skip([no DMs])
-  QH -->|no| Opp["list LTM opportunities<br/>2–5 days after session close"]
-
-  Opp --> Pred{"eligible?<br/>follow-up on · dm_contactable<br/>no crisis · no safety_hold<br/>frequency OK · one useful opp"}
-  Pred -->|no| Skip
-  Pred -->|yes| Draft["draft soft DM<br/>+ /seguimiento desactivar"]
-  Draft --> OD["OutboundDispatcher → student DM"]
+  Sch["Scheduler tick"] --> E["eligibility<br/>quiet hours · 2–5 days after session close<br/>follow-up on · dm_contactable<br/>no crisis · no safety_hold · frequency"]
+  E -->|skip| Skip([no DMs])
+  E -->|one opportunity| Draft["draft soft DM"]
+  Draft --> Opt["attach_opt_out<br/>/seguimiento-desactivar"]
+  Opt --> OD["OutboundDispatcher → student DM"]
   OD -->|delivery fail| Mark["dm_contactable=false"]
 ```
 

@@ -1,0 +1,17 @@
+{
+  "subject_id": "your-subject-slug",
+  "display_name": "Your Course Name",
+  "guild_id": "YOUR_DISCORD_SERVER_ID",
+  "student_public_channel_id": "YOUR_STUDENT_PUBLIC_CHANNEL_ID",
+  "teacher_material_channel_id": "YOUR_TEACHER_MATERIAL_CHANNEL_ID",
+  "teacher_digest_channel_id": "YOUR_TEACHER_DIGEST_CHANNEL_ID",
+  "teacher_crisis_channel_id": "YOUR_TEACHER_CRISIS_CHANNEL_ID",
+  "student_role_id": "YOUR_STUDENT_ROLE_ID",
+  "teacher_role_id": "YOUR_TEACHER_ROLE_ID",
+  "assistant_role_id": "YOUR_ASSISTANT_ROLE_ID",
+  "course_timezone": "America/Argentina/Buenos_Aires",
+  "quiet_hours_start": "02:00",
+  "quiet_hours_end": "10:00",
+  "digest_day": 0,
+  "digest_hour": 14
+}

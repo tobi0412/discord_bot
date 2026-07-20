@@ -13,6 +13,7 @@ wheels/
 .env
 .env.local
 .env.*.local
+subject.json
 
 # macOS
 .DS_Store
