@@ -8,6 +8,10 @@ from datetime import UTC, datetime
 import discord
 from discord import app_commands
 
+from discord_bot.adapters.discord._course_roles import (
+    STAFF_SLASH_COMMAND_PERMISSIONS,
+    STUDENT_SLASH_COMMAND_PERMISSIONS,
+)
 from discord_bot.adapters.discord._subject_lookup import subject_for_guild_or_none
 from discord_bot.adapters.discord.subject_switch_command_gateway import (
     SUBJECT_SWITCH_NO_ELIGIBLE_REPLY,
@@ -267,6 +271,7 @@ class SlashCommandIngress:
             name="actualizar-catedra",
             description="Proponer actualización de configuración oficial de la cátedra",
         )
+        @app_commands.default_permissions(STAFF_SLASH_COMMAND_PERMISSIONS)
         @app_commands.describe(
             texto="Novedades (fechas, reglas, modalidad); opcional si hay archivo",
             archivo=TEACHER_ATTACHMENT_HELP,
@@ -300,6 +305,7 @@ class SlashCommandIngress:
             name="confirmar-catedra",
             description="Confirmar campos de un borrador de configuración pendiente",
         )
+        @app_commands.default_permissions(STAFF_SLASH_COMMAND_PERMISSIONS)
         @app_commands.describe(
             borrador="Identificador del borrador",
             campos="Campos a publicar, separados por coma (dates,rules,modality,active_evaluables)",
@@ -325,6 +331,7 @@ class SlashCommandIngress:
             name="incorporar-material",
             description="Incorporar material pedagógico a la base de conocimiento",
         )
+        @app_commands.default_permissions(STAFF_SLASH_COMMAND_PERMISSIONS)
         @app_commands.describe(
             contenido="Texto del material (opcional si adjuntás un archivo)",
             fuente="Etiqueta de la fuente (opcional)",
@@ -361,6 +368,7 @@ class SlashCommandIngress:
             name="digest-feedback",
             description="Publicar el resumen de feedback voluntario en el canal de digest",
         )
+        @app_commands.default_permissions(STAFF_SLASH_COMMAND_PERMISSIONS)
         async def digest_feedback(interaction: discord.Interaction) -> None:
             await _run_ephemeral(
                 interaction,
@@ -403,6 +411,7 @@ class SlashCommandIngress:
         ingress = self
 
         @app_commands.command(name=name, description=description)
+        @app_commands.default_permissions(STUDENT_SLASH_COMMAND_PERMISSIONS)
         async def seguimiento(interaction: discord.Interaction) -> None:
             async def reply() -> str:
                 return await ingress.handle_seguimiento(
@@ -422,6 +431,7 @@ class SlashCommandIngress:
             name="feedback",
             description="Enviar feedback anónimo sobre la cursada, el material o el asistente",
         )
+        @app_commands.default_permissions(STUDENT_SLASH_COMMAND_PERMISSIONS)
         @app_commands.describe(
             mensaje="Tu comentario sobre la cursada, el material o el asistente",
         )
@@ -444,6 +454,7 @@ class SlashCommandIngress:
             name="mi-historial",
             description="Ver el resumen de tu memoria guardada para esta materia",
         )
+        @app_commands.default_permissions(STUDENT_SLASH_COMMAND_PERMISSIONS)
         async def mi_historial(interaction: discord.Interaction) -> None:
             await _run_ephemeral(
                 interaction,
@@ -457,6 +468,7 @@ class SlashCommandIngress:
             name="borrar-historial",
             description="Borrar tu memoria guardada para esta materia",
         )
+        @app_commands.default_permissions(STUDENT_SLASH_COMMAND_PERMISSIONS)
         async def borrar_historial(interaction: discord.Interaction) -> None:
             await _run_ephemeral(
                 interaction,
@@ -470,6 +482,7 @@ class SlashCommandIngress:
             name="restablecer-perfil",
             description="Restablecer tu perfil y preferencias para esta materia",
         )
+        @app_commands.default_permissions(STUDENT_SLASH_COMMAND_PERMISSIONS)
         async def restablecer_perfil(interaction: discord.Interaction) -> None:
             await _run_ephemeral(
                 interaction,
@@ -501,6 +514,7 @@ class SlashCommandIngress:
             name="cambiar-materia",
             description="Cambiar la materia a la que se dirigen tus mensajes por DM",
         )
+        @app_commands.default_permissions(STUDENT_SLASH_COMMAND_PERMISSIONS)
         @app_commands.describe(materia="Materia para tus mensajes por DM")
         @app_commands.autocomplete(materia=materia_autocomplete)
         @app_commands.allowed_contexts(guilds=False, dms=True, private_channels=True)

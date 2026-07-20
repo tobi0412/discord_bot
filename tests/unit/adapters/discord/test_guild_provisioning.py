@@ -70,12 +70,98 @@ async def test_missing_channels_and_roles_are_created() -> None:
         TEACHER_ROLE_NAME,
         ASSISTANT_ROLE_NAME,
     ]
+    staff_roles = [
+        role
+        for role in guild.created_roles
+        if role.name in {TEACHER_ROLE_NAME, ASSISTANT_ROLE_NAME}
+    ]
+    assert len(staff_roles) == 2
+    for role in staff_roles:
+        assert role.permissions.manage_messages is True
+    student_role = next(role for role in guild.created_roles if role.name == STUDENT_ROLE_NAME)
+    assert student_role.permissions.pin_messages is True
     assert [channel.name for channel in guild.created_channels] == [
         STUDENT_PUBLIC_CHANNEL_NAME,
         TEACHER_MATERIAL_CHANNEL_NAME,
         TEACHER_DIGEST_CHANNEL_NAME,
         TEACHER_CRISIS_CHANNEL_NAME,
     ]
+
+
+async def test_existing_staff_roles_gain_manage_messages_for_slash_visibility() -> None:
+    guild = FakeGuild(
+        guild_id=123,
+        name="Sistemas Multiagente",
+        roles=[
+            FakeRole(1, STUDENT_ROLE_NAME, position=10),
+            FakeRole(2, TEACHER_ROLE_NAME, position=20),
+            FakeRole(3, ASSISTANT_ROLE_NAME, position=30),
+        ],
+        channels=[
+            FakeTextChannel(10, STUDENT_PUBLIC_CHANNEL_NAME),
+            FakeTextChannel(11, TEACHER_MATERIAL_CHANNEL_NAME),
+            FakeTextChannel(12, TEACHER_DIGEST_CHANNEL_NAME),
+            FakeTextChannel(13, TEACHER_CRISIS_CHANNEL_NAME),
+        ],
+    )
+    gateway = DiscordGuildProvisioningGateway(FakeGuildClient(guild))
+
+    await gateway.provision_guild(GuildId("123"))
+
+    teacher_role = next(role for role in guild.roles if role.name == TEACHER_ROLE_NAME)
+    assistant_role = next(role for role in guild.roles if role.name == ASSISTANT_ROLE_NAME)
+    assert teacher_role.permissions.manage_messages is True
+    assert assistant_role.permissions.manage_messages is True
+
+
+async def test_existing_student_roles_gain_pin_messages_for_slash_visibility() -> None:
+    guild = FakeGuild(
+        guild_id=123,
+        name="Sistemas Multiagente",
+        roles=[
+            FakeRole(1, STUDENT_ROLE_NAME, position=10),
+            FakeRole(2, TEACHER_ROLE_NAME, position=20),
+            FakeRole(3, ASSISTANT_ROLE_NAME, position=30),
+        ],
+        channels=[
+            FakeTextChannel(10, STUDENT_PUBLIC_CHANNEL_NAME),
+            FakeTextChannel(11, TEACHER_MATERIAL_CHANNEL_NAME),
+            FakeTextChannel(12, TEACHER_DIGEST_CHANNEL_NAME),
+            FakeTextChannel(13, TEACHER_CRISIS_CHANNEL_NAME),
+        ],
+    )
+    gateway = DiscordGuildProvisioningGateway(FakeGuildClient(guild))
+
+    await gateway.provision_guild(GuildId("123"))
+
+    student_role = next(role for role in guild.roles if role.name == STUDENT_ROLE_NAME)
+    assert student_role.permissions.pin_messages is True
+
+
+async def test_staff_role_upgrade_skipped_when_bot_lacks_manage_messages() -> None:
+    guild = FakeGuild(
+        guild_id=123,
+        name="Sistemas Multiagente",
+        roles=[
+            FakeRole(1, STUDENT_ROLE_NAME, position=10),
+            FakeRole(2, TEACHER_ROLE_NAME, position=20),
+            FakeRole(3, ASSISTANT_ROLE_NAME, position=30),
+        ],
+        channels=[
+            FakeTextChannel(10, STUDENT_PUBLIC_CHANNEL_NAME),
+            FakeTextChannel(11, TEACHER_MATERIAL_CHANNEL_NAME),
+            FakeTextChannel(12, TEACHER_DIGEST_CHANNEL_NAME),
+            FakeTextChannel(13, TEACHER_CRISIS_CHANNEL_NAME),
+        ],
+        manage_messages=False,
+    )
+    gateway = DiscordGuildProvisioningGateway(FakeGuildClient(guild))
+
+    result = await gateway.provision_guild(GuildId("123"))
+
+    assert isinstance(result, GuildSubjectInfrastructure)
+    teacher_role = next(role for role in guild.roles if role.name == TEACHER_ROLE_NAME)
+    assert teacher_role.permissions.manage_messages is False
 
 
 async def test_teacher_channels_are_created_private_from_students() -> None:
@@ -233,6 +319,9 @@ class FakeGuild:
         bot_top_position: int = 100,
         manage_channels: bool = True,
         manage_roles: bool = True,
+        manage_messages: bool = True,
+        create_public_threads: bool = True,
+        pin_messages: bool = True,
     ) -> None:
         self.id = guild_id
         self.name = name
@@ -243,6 +332,9 @@ class FakeGuild:
             top_role=bot_top,
             manage_channels=manage_channels,
             manage_roles=manage_roles,
+            manage_messages=manage_messages,
+            create_public_threads=create_public_threads,
+            pin_messages=pin_messages,
         )
         self.roles = roles or []
         self.text_channels = channels or []
@@ -252,12 +344,23 @@ class FakeGuild:
         self._create_role_error = create_role_error
         self._create_channel_error = create_channel_error
 
-    async def create_role(self, *, name: str, reason: str) -> FakeRole:
+    async def create_role(
+        self,
+        *,
+        name: str,
+        reason: str,
+        permissions: discord.Permissions | None = None,
+    ) -> FakeRole:
         del reason
         if self._create_role_error is not None:
             raise self._create_role_error
         # Newly created roles sit below the bot (Discord default for manageable roles).
-        role = FakeRole(100 + len(self.roles), name, position=1 + len(self.roles))
+        role = FakeRole(
+            100 + len(self.roles),
+            name,
+            position=1 + len(self.roles),
+            permissions=permissions or discord.Permissions.none(),
+        )
         self.roles.append(role)
         self.created_roles.append(role)
         return role
@@ -283,10 +386,28 @@ class FakeGuild:
 
 
 class FakeRole:
-    def __init__(self, role_id: int, name: str, *, position: int = 1) -> None:
+    def __init__(
+        self,
+        role_id: int,
+        name: str,
+        *,
+        position: int = 1,
+        permissions: discord.Permissions | None = None,
+    ) -> None:
         self.id = role_id
         self.name = name
         self.position = position
+        self.permissions = permissions or discord.Permissions.none()
+
+    async def edit(
+        self,
+        *,
+        permissions: discord.Permissions,
+        reason: str,
+    ) -> FakeRole:
+        del reason
+        self.permissions = permissions
+        return self
 
     def __ge__(self, other: object) -> bool:
         if not isinstance(other, FakeRole):
@@ -302,12 +423,18 @@ class FakeMember:
         top_role: FakeRole,
         manage_channels: bool = True,
         manage_roles: bool = True,
+        manage_messages: bool = True,
+        create_public_threads: bool = True,
+        pin_messages: bool = True,
     ) -> None:
         self.id = member_id
         self.top_role = top_role
         self.guild_permissions = SimpleNamespace(
             manage_channels=manage_channels,
             manage_roles=manage_roles,
+            manage_messages=manage_messages,
+            create_public_threads=create_public_threads,
+            pin_messages=pin_messages,
         )
 
 

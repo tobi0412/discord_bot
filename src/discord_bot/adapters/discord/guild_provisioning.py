@@ -8,6 +8,10 @@ from typing import Protocol
 
 import discord
 
+from discord_bot.adapters.discord._course_roles import (
+    STAFF_SLASH_COMMAND_PERMISSIONS,
+    STUDENT_SLASH_COMMAND_PERMISSIONS,
+)
 from discord_bot.domain.models import (
     DiscordChannelId,
     DiscordRoleId,
@@ -57,9 +61,10 @@ class DiscordGuildProvisioningGateway(GuildProvisioningGateway):
 
         try:
             _ensure_bot_guild_permissions(guild)
-            student_role = await _ensure_role(guild, STUDENT_ROLE_NAME)
-            teacher_role = await _ensure_role(guild, TEACHER_ROLE_NAME)
-            assistant_role = await _ensure_role(guild, ASSISTANT_ROLE_NAME)
+            _warn_if_everyone_breaks_student_slash_isolation(guild)
+            student_role = await _ensure_student_role(guild, STUDENT_ROLE_NAME)
+            teacher_role = await _ensure_staff_role(guild, TEACHER_ROLE_NAME)
+            assistant_role = await _ensure_staff_role(guild, ASSISTANT_ROLE_NAME)
             await _ensure_bot_can_manage_course_roles(
                 guild,
                 roles=(student_role, teacher_role, assistant_role),
@@ -122,10 +127,107 @@ class DiscordGuildProvisioningGateway(GuildProvisioningGateway):
         )
 
 
-async def _ensure_role(guild: discord.Guild, name: str) -> discord.Role:
+async def _ensure_student_role(guild: discord.Guild, name: str) -> discord.Role:
+    """Ensure a student role exists; grant slash visibility perms when the bot can."""
     existing = _find_by_name(guild.roles, name)
     if existing is not None:
+        await _try_upgrade_student_role_permissions(guild, existing)
         return existing
+    return await _create_student_role(guild, name)
+
+
+async def _try_upgrade_student_role_permissions(guild: discord.Guild, role: discord.Role) -> None:
+    if role.permissions.pin_messages:
+        return
+    bot_member = guild.me
+    if bot_member is None or not bot_member.guild_permissions.pin_messages:
+        LOGGER.warning(
+            "skipping pin_messages grant for role %s in guild %s: bot lacks Pin Messages",
+            role.name,
+            guild.id,
+        )
+        return
+    try:
+        await role.edit(
+            permissions=(role.permissions | STUDENT_SLASH_COMMAND_PERMISSIONS)
+            & ~STAFF_SLASH_COMMAND_PERMISSIONS,
+            reason="Discord bot subject onboarding",
+        )
+    except discord.Forbidden:
+        LOGGER.warning(
+            "could not grant pin_messages to role %s in guild %s (check role hierarchy)",
+            role.name,
+            guild.id,
+        )
+
+
+async def _create_student_role(guild: discord.Guild, name: str) -> discord.Role:
+    bot_member = guild.me
+    if bot_member is not None and bot_member.guild_permissions.pin_messages:
+        try:
+            return await guild.create_role(
+                name=name,
+                permissions=STUDENT_SLASH_COMMAND_PERMISSIONS,
+                reason="Discord bot subject onboarding",
+            )
+        except discord.Forbidden:
+            LOGGER.warning(
+                "could not create role %s with pin_messages in guild %s; creating plain role",
+                name,
+                guild.id,
+            )
+    return await guild.create_role(name=name, reason="Discord bot subject onboarding")
+
+
+async def _ensure_staff_role(guild: discord.Guild, name: str) -> discord.Role:
+    """Ensure a staff role exists; grant slash visibility perms when the bot can."""
+    existing = _find_by_name(guild.roles, name)
+    if existing is not None:
+        await _try_upgrade_staff_role_permissions(guild, existing)
+        return existing
+    return await _create_staff_role(guild, name)
+
+
+async def _try_upgrade_staff_role_permissions(guild: discord.Guild, role: discord.Role) -> None:
+    if role.permissions.manage_messages:
+        return
+    bot_member = guild.me
+    if bot_member is None or not bot_member.guild_permissions.manage_messages:
+        LOGGER.warning(
+            "skipping manage_messages grant for role %s in guild %s: bot lacks Manage Messages",
+            role.name,
+            guild.id,
+        )
+        return
+    try:
+        await role.edit(
+            permissions=(role.permissions | STAFF_SLASH_COMMAND_PERMISSIONS)
+            & ~STUDENT_SLASH_COMMAND_PERMISSIONS,
+            reason="Discord bot subject onboarding",
+        )
+    except discord.Forbidden:
+        LOGGER.warning(
+            "could not grant manage_messages to role %s in guild %s (check role hierarchy)",
+            role.name,
+            guild.id,
+        )
+
+
+async def _create_staff_role(guild: discord.Guild, name: str) -> discord.Role:
+    bot_member = guild.me
+    if bot_member is not None and bot_member.guild_permissions.manage_messages:
+        try:
+            return await guild.create_role(
+                name=name,
+                permissions=STAFF_SLASH_COMMAND_PERMISSIONS,
+                reason="Discord bot subject onboarding",
+            )
+        except discord.Forbidden:
+            LOGGER.warning(
+                "could not create role %s with manage_messages in guild %s; creating plain role",
+                name,
+                guild.id,
+            )
     return await guild.create_role(name=name, reason="Discord bot subject onboarding")
 
 
@@ -135,6 +237,15 @@ class _ProvisioningPreconditionBlocked(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+def _warn_if_everyone_breaks_student_slash_isolation(guild: discord.Guild) -> None:
+    if guild.default_role.permissions.pin_messages:
+        LOGGER.warning(
+            "@everyone has Pin Messages in guild %s; staff may see student slash commands "
+            "— disable Pin Messages on @everyone",
+            guild.id,
+        )
 
 
 def _ensure_bot_guild_permissions(guild: discord.Guild) -> None:

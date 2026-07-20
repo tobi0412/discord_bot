@@ -23,7 +23,7 @@ Check off everything below before running the bot.
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications) and add a bot.
 2. Copy the bot token → you will set `DISCORD_TOKEN`.
 3. Under **Bot**, enable **Message Content Intent** and **Server Members Intent**.
-4. Invite the bot to your server with scopes **`bot`** and **`applications.commands`** (required for slash-command sync). Permissions at least: View Channels, Send Messages, Send Messages in Threads, Read Message History, **Manage Channels**, and **Manage Roles** (required to lock teacher channels). If you invited without those, re-invite with them checked (OAuth2 → URL Generator) — raising the bot role in the list does **not** grant missing permission bits.
+4. Invite the bot to your server with scopes **`bot`** and **`applications.commands`** (required for slash-command sync). Permissions at least: View Channels, Send Messages, Send Messages in Threads, Read Message History, **Pin Messages**, **Manage Messages**, **Manage Channels**, and **Manage Roles** (Pin Messages + Manage Messages are markers for student vs teacher slash-command visibility; Manage Channels + Manage Roles lock teacher channels). If you invited without those, re-invite with them checked (OAuth2 → URL Generator) — raising the bot role in the list does **not** grant missing permission bits.
 5. Optional: enable **Developer Mode** in Discord (Settings → Advanced) to copy channel and role IDs for [manual seeding](#manual-subject-seed-subjectjson).
 
 ### Discord server layout
@@ -53,7 +53,7 @@ Your course server
 | Teacher role | `Docente` | Assign to course staff |
 | Assistant role | `Ayudante` | Assign to TAs (same teacher commands as `Docente`) |
 
-**Bot permissions:** the bot role must be able to **view channels**, **send messages**, **read message history**, and (for auto-provision) **manage channels** and **manage roles**. Place the bot role **above** `Estudiante` / `Docente` / `Ayudante` in Server Settings → Roles — Discord does **not** allow a bot to raise its own role; an admin must do that once. If the bot role is lower, provisioning fails with a setup note explaining the hierarchy.
+**Bot permissions:** the bot role must be able to **view channels**, **send messages**, **read message history**, **pin messages** (student slash-command visibility), **manage messages** (staff slash-command visibility), and (for auto-provision) **manage channels** and **manage roles**. Place the bot role **above** `Estudiante` / `Docente` / `Ayudante` in Server Settings → Roles — Discord does **not** allow a bot to raise its own role; an admin must do that once. If the bot role is lower, provisioning fails with a setup note explaining the hierarchy.
 
 **Automatic provisioning (recommended):** start the bot, then invite it to your server. It creates any missing channels/roles, locks teacher channels to `Docente` / `Ayudante` (denying `@everyone` view), and writes a `subject_registry` row. On every bot restart it re-syncs those overwrites for guilds already in the cache (no re-invite needed). `subject_id` is a slug of the server name (e.g. `Sistemas Multiagente` → `sistemas-multiagente`; a guild-id suffix is added on collision).
 

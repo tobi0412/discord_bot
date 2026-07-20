@@ -164,3 +164,18 @@ def test_register_memory_commands_adds_three_student_commands() -> None:
 
     names = {command.name for command in tree.get_commands()}
     assert names == {"mi-historial", "borrar-historial", "restablecer-perfil"}
+
+
+def test_register_memory_commands_require_student_visibility_permission() -> None:
+    import discord
+    from discord import app_commands
+
+    client = discord.Client(intents=discord.Intents.default())
+    tree = app_commands.CommandTree(client)
+    ingress, _, _ = _ingress()
+
+    ingress.register_memory_commands(tree)
+
+    for command in tree.get_commands():
+        assert command.default_permissions is not None
+        assert command.default_permissions.pin_messages is True

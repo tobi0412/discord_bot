@@ -237,6 +237,19 @@ def test_register_teacher_commands_adds_all_commands() -> None:
     }
 
 
+def test_register_teacher_commands_hide_from_students_by_default() -> None:
+    client = discord.Client(intents=discord.Intents.default())
+    tree = app_commands.CommandTree(client)
+    gateway, _, _ = _gateway()
+    ingress = make_slash_command_ingress(teacher_gateway=gateway)
+
+    ingress.register_teacher_commands(tree)
+
+    for command in tree.get_commands():
+        assert command.default_permissions is not None
+        assert command.default_permissions.manage_messages is True
+
+
 class FixedDigestBuilder:
     def __init__(self, body: str = "resumen de feedback") -> None:
         self.body = body
