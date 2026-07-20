@@ -12,6 +12,7 @@ from tests.fakes.dm_subject_binding import FakeDmSubjectBinding
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 from tests.fakes.subject_registry import make_subject_registration
 
+from discord_bot.adapters.discord._membership import participant_role
 from discord_bot.adapters.discord.dm_message_path import CODE_SUBJECT_REQUIRED_BODY, DmMessagePath
 from discord_bot.adapters.discord.public_mention_gateway import (
     WRONG_SURFACE_REPLY,
@@ -216,15 +217,33 @@ async def test_gateway_ignores_empty_message_after_stripping_bot_mention() -> No
 
 
 async def test_gateway_resolves_participant_role_with_configured_precedence() -> None:
-    assert await _role_for(role_ids=("student-role",)) == ParticipantRole.STUDENT
-    assert await _role_for(role_ids=("assistant-role", "student-role")) == ParticipantRole.ASSISTANT
+    registration = _registration()
     assert (
-        await _role_for(
+        participant_role(role_ids=("student-role",), registration=registration)
+        == ParticipantRole.STUDENT
+    )
+    assert (
+        participant_role(
+            role_ids=("assistant-role", "student-role"),
+            registration=registration,
+        )
+        == ParticipantRole.ASSISTANT
+    )
+    assert (
+        participant_role(
             role_ids=("teacher-role", "assistant-role", "student-role"),
+            registration=registration,
         )
         == ParticipantRole.TEACHER
     )
-    assert await _role_for(role_ids=("unknown-role",)) == ParticipantRole.UNKNOWN
+    assert (
+        participant_role(role_ids=("unknown-role",), registration=registration)
+        == ParticipantRole.UNKNOWN
+    )
+
+
+async def test_student_role_mention_invokes_turn_with_student_participant() -> None:
+    assert await _role_for(role_ids=("student-role",)) == ParticipantRole.STUDENT
 
 
 async def test_dm_with_one_eligible_subject_invokes_turn_handler_as_dm() -> None:
@@ -690,6 +709,44 @@ async def test_student_in_crisis_thread_is_ignored() -> None:
     assert handled is False
     assert escalation.thread_commands == []
     assert handler.calls == []
+
+
+async def test_non_student_mention_in_student_channel_is_ignored() -> None:
+    handler = RecordingTurnHandler()
+    gateway = _gateway(handler=handler)
+    message = FakeMessage(
+        content="<@999> ¿cuándo es el parcial?",
+        guild_id="guild-1",
+        channel_id="100",
+        author_id="42",
+        mention_ids=("999",),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is False
+    assert handler.calls == []
+    assert message.channel.typing_entries == 0
+
+
+async def test_teacher_mention_in_student_channel_is_ignored() -> None:
+    handler = RecordingTurnHandler()
+    gateway = _gateway(handler=handler)
+    message = FakeMessage(
+        content="<@999> ¿cuándo es el parcial?",
+        guild_id="guild-1",
+        channel_id="100",
+        author_id="7",
+        mention_ids=("999",),
+        role_ids=("teacher-role",),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is False
+    assert handler.calls == []
+    assert message.channel.typing_entries == 0
 
 
 async def test_thread_outside_crisis_channel_does_not_reach_crisis_handler() -> None:

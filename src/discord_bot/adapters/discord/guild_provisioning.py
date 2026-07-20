@@ -26,10 +26,13 @@ from discord_bot.domain.subject import (
 
 LOGGER = logging.getLogger(__name__)
 
+WELCOME_CHANNEL_NAME = "bienvenida"
+VERIFICATION_CHANNEL_NAME = "verificaciones"
 STUDENT_PUBLIC_CHANNEL_NAME = "bot-estudiantes"
 TEACHER_MATERIAL_CHANNEL_NAME = "bot-material-docente"
 TEACHER_DIGEST_CHANNEL_NAME = "bot-feedback-docente"
 TEACHER_CRISIS_CHANNEL_NAME = "bot-crisis-docente"
+GENERAL_CHANNEL_NAME = "general"
 
 STUDENT_ROLE_NAME = "Estudiante"
 TEACHER_ROLE_NAME = "Docente"
@@ -74,7 +77,37 @@ class DiscordGuildProvisioningGateway(GuildProvisioningGateway):
                 teacher_role=teacher_role,
                 assistant_role=assistant_role,
             )
-            student_public = await _ensure_text_channel(guild, STUDENT_PUBLIC_CHANNEL_NAME)
+            welcome_overwrites = _welcome_channel_overwrites(
+                guild,
+                teacher_role=teacher_role,
+                assistant_role=assistant_role,
+            )
+            verification_overwrites = _verification_channel_overwrites(
+                guild,
+                teacher_role=teacher_role,
+                assistant_role=assistant_role,
+            )
+            student_public_overwrites = _student_public_channel_overwrites(
+                guild,
+                student_role=student_role,
+                teacher_role=teacher_role,
+                assistant_role=assistant_role,
+            )
+            await _ensure_text_channel(
+                guild,
+                WELCOME_CHANNEL_NAME,
+                overwrites=welcome_overwrites,
+            )
+            await _ensure_text_channel(
+                guild,
+                VERIFICATION_CHANNEL_NAME,
+                overwrites=verification_overwrites,
+            )
+            student_public = await _ensure_text_channel(
+                guild,
+                STUDENT_PUBLIC_CHANNEL_NAME,
+                overwrites=student_public_overwrites,
+            )
             teacher_material = await _ensure_text_channel(
                 guild,
                 TEACHER_MATERIAL_CHANNEL_NAME,
@@ -90,6 +123,7 @@ class DiscordGuildProvisioningGateway(GuildProvisioningGateway):
                 TEACHER_CRISIS_CHANNEL_NAME,
                 overwrites=teacher_overwrites,
             )
+            await _delete_general_channel(guild)
         except _ProvisioningPreconditionBlocked as exc:
             return _blocked(guild=guild, guild_id=guild_id, reason=exc.reason)
         except discord.Forbidden as exc:
@@ -317,6 +351,29 @@ async def _apply_overwrites(
         )
 
 
+def _full_access() -> discord.PermissionOverwrite:
+    return discord.PermissionOverwrite(
+        view_channel=True,
+        send_messages=True,
+        read_message_history=True,
+    )
+
+
+def _staff_and_bot_allows(
+    guild: discord.Guild,
+    *,
+    teacher_role: discord.Role,
+    assistant_role: discord.Role,
+) -> list[tuple[discord.Role | discord.Member, discord.PermissionOverwrite]]:
+    ordered: list[tuple[discord.Role | discord.Member, discord.PermissionOverwrite]] = []
+    bot_member = guild.me
+    if bot_member is not None:
+        ordered.append((bot_member, _full_access()))
+    ordered.append((teacher_role, _full_access()))
+    ordered.append((assistant_role, _full_access()))
+    return ordered
+
+
 def _teacher_channel_overwrites(
     guild: discord.Guild,
     *,
@@ -328,22 +385,97 @@ def _teacher_channel_overwrites(
     Order matters when healing existing channels: denying @everyone first and then
     failing to grant Docente/Ayudante (role hierarchy) leaves the channel admin-only.
     """
-
-    def staff_access() -> discord.PermissionOverwrite:
-        return discord.PermissionOverwrite(
-            view_channel=True,
-            send_messages=True,
-            read_message_history=True,
-        )
-
-    ordered: list[tuple[discord.Role | discord.Member, discord.PermissionOverwrite]] = []
-    bot_member = guild.me
-    if bot_member is not None:
-        ordered.append((bot_member, staff_access()))
-    ordered.append((teacher_role, staff_access()))
-    ordered.append((assistant_role, staff_access()))
+    ordered = _staff_and_bot_allows(
+        guild,
+        teacher_role=teacher_role,
+        assistant_role=assistant_role,
+    )
     ordered.append((guild.default_role, discord.PermissionOverwrite(view_channel=False)))
     return ordered
+
+
+def _welcome_channel_overwrites(
+    guild: discord.Guild,
+    *,
+    teacher_role: discord.Role,
+    assistant_role: discord.Role,
+) -> list[tuple[discord.Role | discord.Member, discord.PermissionOverwrite]]:
+    """Welcome: @everyone can view; only staff/bot can send."""
+    ordered = _staff_and_bot_allows(
+        guild,
+        teacher_role=teacher_role,
+        assistant_role=assistant_role,
+    )
+    ordered.append(
+        (
+            guild.default_role,
+            discord.PermissionOverwrite(
+                view_channel=True,
+                send_messages=False,
+                read_message_history=True,
+            ),
+        )
+    )
+    return ordered
+
+
+def _verification_channel_overwrites(
+    guild: discord.Guild,
+    *,
+    teacher_role: discord.Role,
+    assistant_role: discord.Role,
+) -> list[tuple[discord.Role | discord.Member, discord.PermissionOverwrite]]:
+    """Verification: @everyone can view and send; staff assign Estudiante manually."""
+    ordered = _staff_and_bot_allows(
+        guild,
+        teacher_role=teacher_role,
+        assistant_role=assistant_role,
+    )
+    ordered.append(
+        (
+            guild.default_role,
+            discord.PermissionOverwrite(
+                view_channel=True,
+                send_messages=True,
+                read_message_history=True,
+            ),
+        )
+    )
+    return ordered
+
+
+def _student_public_channel_overwrites(
+    guild: discord.Guild,
+    *,
+    student_role: discord.Role,
+    teacher_role: discord.Role,
+    assistant_role: discord.Role,
+) -> list[tuple[discord.Role | discord.Member, discord.PermissionOverwrite]]:
+    """Student tutoring: Estudiante + staff/bot; hide from unverified @everyone."""
+    ordered = _staff_and_bot_allows(
+        guild,
+        teacher_role=teacher_role,
+        assistant_role=assistant_role,
+    )
+    ordered.append((student_role, _full_access()))
+    ordered.append((guild.default_role, discord.PermissionOverwrite(view_channel=False)))
+    return ordered
+
+
+async def _delete_general_channel(guild: discord.Guild) -> None:
+    """Remove Discord's default general channel when present; never fail provisioning."""
+    channel = _find_by_name(guild.text_channels, GENERAL_CHANNEL_NAME)
+    if channel is None:
+        return
+    try:
+        await channel.delete(reason="Discord bot subject onboarding")
+    except discord.Forbidden:
+        LOGGER.warning(
+            "could not delete #general in guild %s (missing Manage Channels or hierarchy)",
+            guild.id,
+        )
+    except discord.HTTPException as exc:
+        LOGGER.warning("could not delete #general in guild %s: %s", guild.id, exc)
 
 
 def _find_by_name[T](items: Sequence[T], name: str) -> T | None:
@@ -378,9 +510,9 @@ def _blocked_body(reason: str) -> str:
         )
     if reason == "channel_inaccessible":
         return (
-            "No pude editar los canales docentes (Missing Access): quedaron privados "
-            "sin acceso para el bot. En bot-material-docente, bot-feedback-docente y "
-            "bot-crisis-docente, agregá el rol del bot (Ver canal) — o desactivá "
+            "No pude editar canales privados (Missing Access): quedaron sin acceso "
+            "para el bot. En bot-estudiantes, bot-material-docente, bot-feedback-docente "
+            "y bot-crisis-docente, agregá el rol del bot (Ver canal) — o desactivá "
             "temporalmente Canal privado — y reiniciá el bot para que termine el sync."
         )
     if reason in {"missing_manage_channels", "missing_manage_roles", "missing_permissions"}:
@@ -401,6 +533,9 @@ def _blocked_body(reason: str) -> str:
 
 
 def _setup_channel_id(guild: discord.Guild) -> DiscordChannelId | None:
+    welcome = _find_by_name(getattr(guild, "text_channels", ()), WELCOME_CHANNEL_NAME)
+    if welcome is not None:
+        return DiscordChannelId(str(welcome.id))
     system_channel = getattr(guild, "system_channel", None)
     if system_channel is not None:
         return DiscordChannelId(str(system_channel.id))

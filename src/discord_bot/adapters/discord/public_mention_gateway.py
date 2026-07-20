@@ -158,6 +158,13 @@ class StudentMessageGateway:
                 user_id=UserId(str(message.author.id)),
             )
 
+        role = participant_role(
+            role_ids=tuple(str(role.id) for role in message.author.roles),
+            registration=registration,
+        )
+        if role != ParticipantRole.STUDENT:
+            return False
+
         sanitized_message = strip_bot_mention(
             message.content,
             bot_user_id=normalized_bot_user_id,
@@ -177,10 +184,7 @@ class StudentMessageGateway:
                 user_id=UserId(str(message.author.id)),
                 message=extraction.message,
                 origin_visibility=OriginVisibility.PUBLIC,
-                role=participant_role(
-                    role_ids=tuple(str(role.id) for role in message.author.roles),
-                    registration=registration,
-                ),
+                role=role,
                 channel=ChannelMetadata(
                     discord_surface=DiscordSurface.STUDENT_PUBLIC,
                     channel_id=channel_id,

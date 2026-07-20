@@ -30,3 +30,6 @@ htmlcov/
 # Tickets
 docs/tickets/
 deferred-alternatives.md
+
+# Local QA checklist (kept on disk; not tracked)
+docs/manual-discord-qa.md

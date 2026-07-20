@@ -33,29 +33,35 @@ The bot expects **one Discord server per course subject**. On guild join it **cr
 ```text
 Your course server
 ├── Channels
-│   ├── bot-estudiantes          ← students @mention the bot here (public tutoring)
+│   ├── bienvenida               ← welcome (view for all; staff/bot post)
+│   ├── verificaciones           ← students post university email; staff assigns Estudiante
+│   ├── bot-estudiantes          ← students @mention the bot here (Estudiante-only)
 │   ├── bot-material-docente     ← teachers upload material; /incorporar-material, /actualizar-catedra
 │   ├── bot-feedback-docente     ← weekly A5 feedback digests (teacher-only)
 │   └── bot-crisis-docente       ← crisis escalations (teacher-only)
 └── Roles
-    ├── Estudiante               ← student role (public channel access)
+    ├── Estudiante               ← student role (bot-estudiantes + student slash commands)
     ├── Docente                  ← teacher role (material + digest + crisis channels)
     └── Ayudante                 ← teaching assistant (same teacher surfaces)
 ```
 
 | Surface | Discord name | Who uses it |
 | ------- | -------------- | ----------- |
-| Student public channel | `bot-estudiantes` | Students `@mention` the bot for tutoring and admin questions |
+| Welcome | `bienvenida` | New members read onboarding; staff/bot may post |
+| Verification | `verificaciones` | New members post university email; staff manually assigns `Estudiante` |
+| Student public channel | `bot-estudiantes` | Students with `Estudiante` `@mention` the bot for tutoring and admin questions |
 | Teacher material channel | `bot-material-docente` | Teachers run `/incorporar-material`, `/actualizar-catedra`, or `@bot incorporar` |
 | Teacher digest channel | `bot-feedback-docente` | Bot posts aggregated `/feedback` digests |
 | Teacher crisis channel | `bot-crisis-docente` | Bot posts crisis escalations (restricted) |
-| Student role | `Estudiante` | Assign to students |
+| Student role | `Estudiante` | Assign after verifying email in `verificaciones` |
 | Teacher role | `Docente` | Assign to course staff |
 | Assistant role | `Ayudante` | Assign to TAs (same teacher commands as `Docente`) |
 
+**Verification (manual):** new joiners keep only `@everyone` and can see `bienvenida` + `verificaciones`. They post their university email in `verificaciones`; a `Docente` or `Ayudante` checks the roster and assigns `Estudiante`. That unlocks `bot-estudiantes` and student slash commands. The bot does **not** parse emails or auto-assign roles.
+
 **Bot permissions:** the bot role must be able to **view channels**, **send messages**, **read message history**, **pin messages** (student slash-command visibility), **manage messages** (staff slash-command visibility), and (for auto-provision) **manage channels** and **manage roles**. Place the bot role **above** `Estudiante` / `Docente` / `Ayudante` in Server Settings → Roles — Discord does **not** allow a bot to raise its own role; an admin must do that once. If the bot role is lower, provisioning fails with a setup note explaining the hierarchy.
 
-**Automatic provisioning (recommended):** start the bot, then invite it to your server. It creates any missing channels/roles, locks teacher channels to `Docente` / `Ayudante` (denying `@everyone` view), and writes a `subject_registry` row. On every bot restart it re-syncs those overwrites for guilds already in the cache (no re-invite needed). `subject_id` is a slug of the server name (e.g. `Sistemas Multiagente` → `sistemas-multiagente`; a guild-id suffix is added on collision).
+**Automatic provisioning (recommended):** start the bot, then invite it to your server. It creates any missing channels/roles (including `bienvenida` / `verificaciones`), locks `bot-estudiantes` to `Estudiante` (+ staff/bot), locks teacher channels to `Docente` / `Ayudante`, deletes Discord’s default `general` when present, and writes a `subject_registry` row. On every bot restart it re-syncs those overwrites for guilds already in the cache (no re-invite needed). `subject_id` is a slug of the server name (e.g. `Sistemas Multiagente` → `sistemas-multiagente`; a guild-id suffix is added on collision).
 
 Check registration:
 
@@ -64,7 +70,7 @@ docker compose exec postgres psql -U user -d discord_bot -c \
   "select subject_id, display_name, guild_id from subject_registry;"
 ```
 
-If provisioning fails, the bot posts a setup note in the system channel (or the first text channel). Fix permissions and restart, or use [manual seed](#manual-subject-seed-subjectjson).
+If provisioning fails, the bot posts a setup note in `bienvenida` when available (otherwise the system channel or the first text channel). Fix permissions and restart, or use [manual seed](#manual-subject-seed-subjectjson).
 
 ### Environment file
 

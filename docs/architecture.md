@@ -14,13 +14,15 @@ Tenant model: one Discord guild per subject.
 
 Surfaces:
 
-- Student public channel: explicit mentions or slash commands; output is public.
+- Welcome channel (`bienvenida`): visible to `@everyone` (view-only for unverified members); staff/bot may post onboarding text.
+- Verification channel (`verificaciones`): visible to `@everyone`; new members post their university email; `Docente` / `Ayudante` manually assign `Estudiante` after roster check. Not an agent surface.
+- Student public channel (`bot-estudiantes`): visible to `Estudiante` (+ staff/bot); explicit mentions or slash commands; output is public. Mentions require the student role.
 - Student DM: private tutoring, code-sensitive help, quizzes, follow-up.
 - Teacher material channel: authorized teachers/assistants run `/incorporar-material`, `@bot incorporar`, or `/actualizar-catedra`.
 - Teacher digest channel: aggregated voluntary feedback from A5.
 - Teacher crisis channel: private channel where the bot creates or updates one thread per active crisis case.
 
-Threads inherit parent visibility. Any channel readable by more than student+bot is `public`, even if role-restricted.
+On guild provision the bot also removes Discord’s default `general` channel when present. Threads inherit parent visibility. Any channel readable by more than student+bot is `public`, even if role-restricted.
 
 ## Deterministic Infrastructure
 
