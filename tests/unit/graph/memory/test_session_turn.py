@@ -28,6 +28,7 @@ from discord_bot.domain.turn import (
     ValidatedCode,
 )
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
+from discord_bot.graph.memory.session_lifecycle import SessionLifecycle
 from discord_bot.graph.memory.session_memory import SessionMemory, SessionPointer
 from discord_bot.graph.memory.session_turn import (
     SessionTurnRunner,
@@ -129,6 +130,9 @@ class _Fixture:
         runner = SessionTurnRunner(
             graph=self.graph,
             session_memory=self.session_memory,
+            session_lifecycle=SessionLifecycle(
+                session_memory=self.session_memory, now=lambda: self.clock[0]
+            ),
             safety_classifier=self.safety,
             a1=self.a1,
             output_policy=self.policy,

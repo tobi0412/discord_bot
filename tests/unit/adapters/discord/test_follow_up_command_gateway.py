@@ -7,15 +7,13 @@ from datetime import time
 import discord
 from discord import app_commands
 from tests.fakes.follow_up import FakeFollowUpStore
+from tests.fakes.slash_command_ingress import make_slash_command_ingress
 
-from discord_bot.adapters.discord.follow_up_command_gateway import (
+from discord_bot.adapters.discord.slash_command_ingress import (
     FOLLOW_UP_DISABLED_REPLY,
     FOLLOW_UP_ENABLED_REPLY,
     FOLLOW_UP_UNREGISTERED_REPLY,
-    FollowUpCommandGateway,
-)
-from discord_bot.adapters.discord.teacher_slash_commands import (
-    register_follow_up_commands,
+    SlashCommandIngress,
 )
 from discord_bot.domain.models import (
     DiscordChannelId,
@@ -52,19 +50,20 @@ def _registration() -> SubjectRegistration:
     )
 
 
-def _gateway() -> tuple[FollowUpCommandGateway, FakeFollowUpStore]:
+def _ingress() -> tuple[SlashCommandIngress, FakeFollowUpStore]:
     store = FakeFollowUpStore()
-    gateway = FollowUpCommandGateway(
-        subject_registry=InMemorySubjectRegistry(registrations={SUBJECT: _registration()}),
+    registry = InMemorySubjectRegistry(registrations={SUBJECT: _registration()})
+    ingress = make_slash_command_ingress(
+        subject_registry=registry,
         follow_up_store=store,
     )
-    return gateway, store
+    return ingress, store
 
 
 async def test_activar_opts_in_with_dm_consent() -> None:
-    gateway, store = _gateway()
+    ingress, store = _ingress()
 
-    reply = await gateway.handle_seguimiento(guild_id="guild-1", user_id=str(STUDENT), enabled=True)
+    reply = await ingress.handle_seguimiento(guild_id="guild-1", user_id=str(STUDENT), enabled=True)
 
     assert reply == FOLLOW_UP_ENABLED_REPLY
     preferences = await store.get_preferences(user_id=STUDENT, subject_id=SUBJECT)
@@ -73,10 +72,10 @@ async def test_activar_opts_in_with_dm_consent() -> None:
 
 
 async def test_desactivar_opts_out() -> None:
-    gateway, store = _gateway()
-    await gateway.handle_seguimiento(guild_id="guild-1", user_id=str(STUDENT), enabled=True)
+    ingress, store = _ingress()
+    await ingress.handle_seguimiento(guild_id="guild-1", user_id=str(STUDENT), enabled=True)
 
-    reply = await gateway.handle_seguimiento(
+    reply = await ingress.handle_seguimiento(
         guild_id="guild-1", user_id=str(STUDENT), enabled=False
     )
 
@@ -86,9 +85,9 @@ async def test_desactivar_opts_out() -> None:
 
 
 async def test_unregistered_guild_changes_nothing() -> None:
-    gateway, store = _gateway()
+    ingress, store = _ingress()
 
-    reply = await gateway.handle_seguimiento(
+    reply = await ingress.handle_seguimiento(
         guild_id="guild-desconocido", user_id=str(STUDENT), enabled=True
     )
 
@@ -101,9 +100,9 @@ async def test_unregistered_guild_changes_nothing() -> None:
 def test_register_follow_up_commands_adds_both_commands() -> None:
     client = discord.Client(intents=discord.Intents.default())
     tree = app_commands.CommandTree(client)
-    gateway, _ = _gateway()
+    ingress, _ = _ingress()
 
-    register_follow_up_commands(tree, gateway)
+    ingress.register_follow_up_commands(tree)
 
     names = {command.name for command in tree.get_commands()}
     assert names == {"seguimiento-activar", "seguimiento-desactivar"}

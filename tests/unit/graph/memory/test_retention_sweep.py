@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
@@ -17,6 +19,7 @@ from discord_bot.domain.turn import StmSnapshot
 from discord_bot.graph.memory.a6_draft_index import A6DraftIndex
 from discord_bot.graph.memory.dm_binding import StoreDmSubjectBinding
 from discord_bot.graph.memory.retention_sweep import RetentionSweep
+from discord_bot.graph.memory.session_lifecycle import SessionLifecycle
 from discord_bot.graph.memory.session_memory import (
     SessionMemory,
     SessionPointer,
@@ -28,6 +31,21 @@ NOW = datetime(2026, 7, 16, 12, 0, tzinfo=UTC)
 USER = UserId("student-1")
 SUBJECT = SubjectId("algebra")
 TOKEN = "session-1"
+
+
+def _sweep(
+    memory: SessionMemory,
+    *,
+    a6_draft_index: A6DraftIndex | None = None,
+    saver: BaseCheckpointSaver[Any] | None = None,
+) -> RetentionSweep:
+    return RetentionSweep(
+        session_memory=memory,
+        session_lifecycle=SessionLifecycle(session_memory=memory, now=lambda: NOW),
+        a6_draft_index=a6_draft_index,
+        saver=saver,
+        now=lambda: NOW,
+    )
 
 
 class OneThreadDeleteFails(InMemorySaver):
@@ -75,7 +93,7 @@ async def test_expired_session_is_closed_into_ltm() -> None:
             active_intent_origin_visibility=OriginVisibility.PUBLIC,
         ),
     )
-    sweep = RetentionSweep(session_memory=memory, now=lambda: NOW)
+    sweep = _sweep(memory)
 
     closed = await sweep.run_sweep()
 
@@ -118,7 +136,7 @@ async def test_recent_checkpoint_prevents_close_from_stale_pointer() -> None:
             active_intent_origin_visibility=OriginVisibility.PUBLIC,
         ),
     )
-    sweep = RetentionSweep(session_memory=memory, now=lambda: NOW)
+    sweep = _sweep(memory)
 
     closed = await sweep.run_sweep()
 
@@ -158,7 +176,7 @@ async def test_one_pointer_failure_does_not_stop_other_subjects() -> None:
         subject_id=healthy_subject,
         pointer=healthy_pointer,
     )
-    sweep = RetentionSweep(session_memory=memory, now=lambda: NOW)
+    sweep = _sweep(memory)
 
     closed = await sweep.run_sweep()
 
@@ -193,7 +211,7 @@ async def test_expired_checkpoint_values_override_stale_pointer_on_close() -> No
             active_intent_origin_visibility=OriginVisibility.DM,
         ),
     )
-    sweep = RetentionSweep(session_memory=memory, now=lambda: NOW)
+    sweep = _sweep(memory)
 
     assert await sweep.run_sweep() == 1
     assert (
@@ -215,7 +233,7 @@ async def test_dm_subject_bindings_are_not_swept() -> None:
         ttl=timedelta(hours=1),
     )
     await binding.bind(user_id=USER, subject_id=SUBJECT)
-    sweep = RetentionSweep(session_memory=memory, now=lambda: NOW)
+    sweep = _sweep(memory)
 
     assert await sweep.run_sweep() == 0
     assert await binding.bound_subject(user_id=USER) == SUBJECT
@@ -248,7 +266,7 @@ async def test_pointer_delete_retry_keeps_one_stable_close_fact() -> None:
             active_intent_origin_visibility=OriginVisibility.DM,
         ),
     )
-    sweep = RetentionSweep(session_memory=memory, now=lambda: NOW)
+    sweep = _sweep(memory)
 
     assert await sweep.run_sweep() == 0
     assert await sweep.run_sweep() == 1
@@ -276,11 +294,10 @@ async def test_expired_a6_drafts_are_swept_without_ltm_facts() -> None:
         draft_id=recent,
         created_at=NOW - timedelta(hours=23),
     )
-    sweep = RetentionSweep(
-        session_memory=memory,
+    sweep = _sweep(
+        memory,
         a6_draft_index=drafts,
         saver=saver,
-        now=lambda: NOW,
     )
 
     assert await sweep.run_sweep() == 1

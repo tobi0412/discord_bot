@@ -1,4 +1,4 @@
-"""Publishing orchestration — guarded exit to Discord."""
+"""Thin shim over guarded_publish for turn-graph SpecialistReply publishes."""
 
 from __future__ import annotations
 
@@ -10,17 +10,20 @@ from discord_bot.domain.models import (
     SubjectId,
     UserId,
 )
-from discord_bot.domain.ports.outbound_dispatcher import (
-    OutboundDispatcher,
-    OutboundDispatchRequest,
-    PublishTarget,
-)
-from discord_bot.domain.ports.output_policy import (
-    OutputPolicy,
-    OutputPolicyRequest,
-)
+from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher, PublishTarget
+from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.turn import SpecialistReply
 from discord_bot.graph.langsmith_observability import ObservabilityOutcome
+from discord_bot.graph.publishing.guarded_publish import (
+    GuardedPublishDelivered,
+    GuardedPublishDeliveryFailed,
+    GuardedPublishDispatchUnavailable,
+    GuardedPublishPolicyBlocked,
+    GuardedPublishPolicyUnavailable,
+    GuardedPublishResult,
+    GuardedPublishSkipped,
+    guarded_publish,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +88,22 @@ PublishFragmentResult = (
 )
 
 
+def _to_publish_fragment_result(result: GuardedPublishResult) -> PublishFragmentResult:
+    match result:
+        case GuardedPublishSkipped():
+            return PublishFragmentSkipped()
+        case GuardedPublishPolicyBlocked(reason=reason):
+            return PublishFragmentPolicyBlocked(reason=reason)
+        case GuardedPublishPolicyUnavailable():
+            return PublishFragmentPolicyUnavailable()
+        case GuardedPublishDelivered():
+            return PublishFragmentDelivered()
+        case GuardedPublishDeliveryFailed(reason=reason):
+            return PublishFragmentDeliveryFailed(reason=reason)
+        case GuardedPublishDispatchUnavailable():
+            return PublishFragmentDispatchUnavailable()
+
+
 async def publish_fragment(
     *,
     fragment: SpecialistReply,
@@ -97,39 +116,16 @@ async def publish_fragment(
     outbound_dispatcher: OutboundDispatcher,
     crisis_level: CrisisLevel = CrisisLevel.NONE,
 ) -> PublishFragmentResult:
-    """Run policy then dispatch for one specialist fragment."""
-    if not fragment.body.strip():
-        return PublishFragmentSkipped()
-
-    policy_result = await output_policy.evaluate(
-        OutputPolicyRequest(
-            fragment=fragment,
-            inbound_message=inbound_message,
-            subject_id=subject_id,
-            content_origin_visibility=content_origin_visibility,
-            publish_target=publish_target,
-            crisis_level=crisis_level,
-        )
+    """Run guarded_publish for one specialist fragment."""
+    result = await guarded_publish(
+        body=fragment.body,
+        inbound_message=inbound_message,
+        subject_id=subject_id,
+        user_id=user_id,
+        content_origin_visibility=content_origin_visibility,
+        publish_target=publish_target,
+        output_policy=output_policy,
+        outbound_dispatcher=outbound_dispatcher,
+        crisis_level=crisis_level,
     )
-    block_reason = policy_result.block_reason_value()
-    if block_reason is not None:
-        return PublishFragmentPolicyBlocked(reason=block_reason)
-    assistance_mode = policy_result.approved_assistance_mode()
-    if assistance_mode is None:
-        return PublishFragmentPolicyUnavailable()
-
-    dispatch_result = await outbound_dispatcher.dispatch(
-        OutboundDispatchRequest(
-            body=fragment.body,
-            assistance_mode=assistance_mode,
-            publish_target=publish_target,
-            subject_id=subject_id,
-            user_id=user_id,
-        )
-    )
-    if dispatch_result.is_unavailable():
-        return PublishFragmentDispatchUnavailable()
-    failure_reason = dispatch_result.delivery_failure_reason()
-    if failure_reason is not None:
-        return PublishFragmentDeliveryFailed(reason=failure_reason)
-    return PublishFragmentDelivered()
+    return _to_publish_fragment_result(result)

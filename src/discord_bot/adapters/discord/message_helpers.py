@@ -21,8 +21,8 @@ from discord_bot.domain.turn import (
 )
 
 
-class PublicMentionTurnHandler(Protocol):
-    """Callable that runs the application turn from a Discord inbound event."""
+class StudentTurnHandler(Protocol):
+    """Callable that runs student_turn from a Discord inbound event."""
 
     async def __call__(
         self,
@@ -31,7 +31,7 @@ class PublicMentionTurnHandler(Protocol):
         publish_target: PublishTarget,
         content_origin_visibility: OriginVisibility,
     ) -> object:
-        """Run the student turn for one accepted public mention."""
+        """Run student_turn for one accepted inbound student message."""
 
 
 class DiscordMention(Protocol):

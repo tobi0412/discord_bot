@@ -9,14 +9,14 @@ import discord
 from discord import app_commands
 from tests.fakes.crisis_escalation import FakeCrisisEscalation
 from tests.fakes.safety_classifier import FakeSafetyClassifier
+from tests.fakes.slash_command_ingress import make_slash_command_ingress
 
-from discord_bot.adapters.discord.feedback_command_gateway import (
+from discord_bot.adapters.discord.slash_command_ingress import (
     FEEDBACK_EMPTY_REPLY,
     FEEDBACK_UNAVAILABLE_REPLY,
     FEEDBACK_UNREGISTERED_REPLY,
-    FeedbackCommandGateway,
+    SlashCommandIngress,
 )
-from discord_bot.adapters.discord.teacher_slash_commands import register_feedback_commands
 from discord_bot.domain.crisis import CRISIS_SUPPORT_BODY
 from discord_bot.domain.models import (
     CrisisLevel,
@@ -71,27 +71,27 @@ class FakeFeedbackIntake:
         return self.reply
 
 
-def _gateway(
+def _ingress(
     *,
     intake: FakeFeedbackIntake | None = None,
     safety: FakeSafetyClassifier | None = None,
     escalation: FakeCrisisEscalation | None = None,
-) -> tuple[FeedbackCommandGateway, FakeFeedbackIntake, FakeCrisisEscalation]:
+) -> tuple[SlashCommandIngress, FakeFeedbackIntake, FakeCrisisEscalation]:
     intake = intake or FakeFeedbackIntake()
     escalation = escalation or FakeCrisisEscalation()
-    gateway = FeedbackCommandGateway(
+    ingress = make_slash_command_ingress(
         subject_registry=InMemorySubjectRegistry(registrations={SUBJECT: _registration()}),
         safety_classifier=safety or FakeSafetyClassifier(),
         crisis_escalation=escalation,
         feedback_intake=intake,
     )
-    return gateway, intake, escalation
+    return ingress, intake, escalation
 
 
 async def test_feedback_stores_through_intake_with_prefixed_message() -> None:
-    gateway, intake, _ = _gateway()
+    ingress, intake, _ = _ingress()
 
-    reply = await gateway.handle_feedback(
+    reply = await ingress.handle_feedback(
         guild_id="guild-1",
         user_id=str(STUDENT),
         message="los apuntes están desactualizados",
@@ -102,9 +102,9 @@ async def test_feedback_stores_through_intake_with_prefixed_message() -> None:
 
 
 async def test_unregistered_guild_does_not_call_intake() -> None:
-    gateway, intake, _ = _gateway()
+    ingress, intake, _ = _ingress()
 
-    reply = await gateway.handle_feedback(
+    reply = await ingress.handle_feedback(
         guild_id="guild-desconocido",
         user_id=str(STUDENT),
         message="muy buena cursada",
@@ -115,9 +115,9 @@ async def test_unregistered_guild_does_not_call_intake() -> None:
 
 
 async def test_dm_without_guild_is_rejected() -> None:
-    gateway, intake, _ = _gateway()
+    ingress, intake, _ = _ingress()
 
-    reply = await gateway.handle_feedback(
+    reply = await ingress.handle_feedback(
         guild_id=None,
         user_id=str(STUDENT),
         message="muy buena cursada",
@@ -128,9 +128,9 @@ async def test_dm_without_guild_is_rejected() -> None:
 
 
 async def test_empty_message_returns_prompt_without_intake() -> None:
-    gateway, intake, _ = _gateway()
+    ingress, intake, _ = _ingress()
 
-    reply = await gateway.handle_feedback(
+    reply = await ingress.handle_feedback(
         guild_id="guild-1",
         user_id=str(STUDENT),
         message="   ",
@@ -141,9 +141,9 @@ async def test_empty_message_returns_prompt_without_intake() -> None:
 
 
 async def test_safety_unavailable_fails_closed_without_intake() -> None:
-    gateway, intake, _ = _gateway(safety=FakeSafetyClassifier(unavailable=True))
+    ingress, intake, _ = _ingress(safety=FakeSafetyClassifier(unavailable=True))
 
-    reply = await gateway.handle_feedback(
+    reply = await ingress.handle_feedback(
         guild_id="guild-1",
         user_id=str(STUDENT),
         message="muy buena cursada",
@@ -155,12 +155,12 @@ async def test_safety_unavailable_fails_closed_without_intake() -> None:
 
 async def test_crisis_feedback_escalates_and_returns_support_message() -> None:
     escalation = FakeCrisisEscalation()
-    gateway, intake, escalation = _gateway(
+    ingress, intake, escalation = _ingress(
         safety=FakeSafetyClassifier(crisis_level=CrisisLevel.SELF_HARM_EXPLICIT),
         escalation=escalation,
     )
 
-    reply = await gateway.handle_feedback(
+    reply = await ingress.handle_feedback(
         guild_id="guild-1",
         user_id=str(STUDENT),
         message="no quiero seguir",
@@ -175,12 +175,12 @@ async def test_crisis_feedback_escalates_and_returns_support_message() -> None:
 
 async def test_crisis_escalation_outage_still_returns_support_message() -> None:
     escalation = FakeCrisisEscalation(unavailable=True)
-    gateway, intake, escalation = _gateway(
+    ingress, intake, escalation = _ingress(
         safety=FakeSafetyClassifier(crisis_level=CrisisLevel.IMMINENT_RISK),
         escalation=escalation,
     )
 
-    reply = await gateway.handle_feedback(
+    reply = await ingress.handle_feedback(
         guild_id="guild-1",
         user_id=str(STUDENT),
         message="estoy en peligro",
@@ -194,9 +194,9 @@ async def test_crisis_escalation_outage_still_returns_support_message() -> None:
 def test_register_feedback_commands_adds_feedback_command() -> None:
     client = discord.Client(intents=discord.Intents.default())
     tree = app_commands.CommandTree(client)
-    gateway, _, _ = _gateway()
+    ingress, _, _ = _ingress()
 
-    register_feedback_commands(tree, gateway)
+    ingress.register_feedback_commands(tree)
 
     names = {command.name for command in tree.get_commands()}
     assert names == {"feedback"}

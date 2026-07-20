@@ -11,17 +11,15 @@ from discord_bot.domain.models import (
     SubjectId,
     UserId,
 )
-from discord_bot.domain.ports.outbound_dispatcher import (
-    OutboundDispatcher,
-    OutboundDispatchRequest,
-    PublishTarget,
-)
-from discord_bot.domain.ports.output_policy import (
-    OutputPolicy,
-    OutputPolicyRequest,
-)
+from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher, PublishTarget
+from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
-from discord_bot.domain.turn import SpecialistReply
+from discord_bot.graph.publishing.guarded_publish import (
+    GuardedPublishDelivered,
+    GuardedPublishPolicyBlocked,
+    GuardedPublishResult,
+    guarded_publish,
+)
 
 _TRANSFER_BLOCK_LEVELS: frozenset[CrisisLevel] = frozenset(
     {
@@ -87,6 +85,16 @@ DmTransferResult = (
 )
 
 
+def _to_dm_transfer_result(result: GuardedPublishResult) -> DmTransferResult:
+    match result:
+        case GuardedPublishDelivered():
+            return DmTransferPublished()
+        case GuardedPublishPolicyBlocked(reason=reason):
+            return DmTransferBlocked(reason=reason)
+        case _:
+            return DmTransferUnavailable()
+
+
 async def transfer_dm_fragment(
     *,
     fragment_text: str,
@@ -109,35 +117,18 @@ async def transfer_dm_fragment(
         return DmTransferBlocked(reason="crisis")
 
     traced_body = f"{fragment}\n\n_(compartido desde un DM a pedido de <@{user_id}>)_"
-    policy_result = await output_policy.evaluate(
-        OutputPolicyRequest(
-            fragment=SpecialistReply(body=traced_body, handoff_required=False),
-            inbound_message=fragment,
-            subject_id=subject_id,
-            content_origin_visibility=OriginVisibility.DM,
-            publish_target=PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC),
-            traced_transfer=True,
-        )
+    result = await guarded_publish(
+        body=traced_body,
+        inbound_message=fragment,
+        subject_id=subject_id,
+        user_id=user_id,
+        content_origin_visibility=OriginVisibility.DM,
+        publish_target=PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC),
+        output_policy=output_policy,
+        outbound_dispatcher=outbound_dispatcher,
+        traced_transfer=True,
     )
-    block_reason = policy_result.block_reason_value()
-    if block_reason is not None:
-        return DmTransferBlocked(reason=block_reason)
-    assistance_mode = policy_result.approved_assistance_mode()
-    if assistance_mode is None:
-        return DmTransferUnavailable()
-
-    dispatch = await outbound_dispatcher.dispatch(
-        OutboundDispatchRequest(
-            body=traced_body,
-            assistance_mode=assistance_mode,
-            publish_target=PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC),
-            subject_id=subject_id,
-            user_id=user_id,
-        )
-    )
-    if dispatch.is_delivered():
-        return DmTransferPublished()
-    return DmTransferUnavailable()
+    return _to_dm_transfer_result(result)
 
 
 def dm_transfer_reply_body(result: DmTransferResult) -> str:

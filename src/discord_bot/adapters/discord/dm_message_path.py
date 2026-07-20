@@ -8,7 +8,7 @@ from typing import Protocol
 
 from discord_bot.adapters.discord.message_helpers import (
     DiscordMessage,
-    PublicMentionTurnHandler,
+    StudentTurnHandler,
     student_code_attachments,
     turn_input_fields,
 )
@@ -74,7 +74,7 @@ class DmMessagePath:
         *,
         subject_router: SubjectRouter,
         subject_registry: SubjectRegistry,
-        turn_handler: PublicMentionTurnHandler,
+        student_turn: StudentTurnHandler,
         input_extractor: InputExtractor,
         dm_disambiguation_store: DmDisambiguationStore,
         dm_binding: DmSubjectBinding,
@@ -85,7 +85,7 @@ class DmMessagePath:
     ) -> None:
         self._subject_router = subject_router
         self._subject_registry = subject_registry
-        self._turn_handler = turn_handler
+        self._student_turn = student_turn
         self._input_extractor = input_extractor
         self._dm_disambiguation_store = dm_disambiguation_store
         self._dm_binding = dm_binding
@@ -297,7 +297,7 @@ class DmMessagePath:
             stm=None,
             input_rejection=input_rejection,
         )
-        await self._turn_handler(
+        await self._student_turn(
             turn_context=turn_context,
             publish_target=PublishTarget.dm(),
             content_origin_visibility=OriginVisibility.DM,

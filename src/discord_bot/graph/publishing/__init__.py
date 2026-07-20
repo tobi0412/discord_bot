@@ -1,5 +1,15 @@
 """Publishing orchestration."""
 
+from discord_bot.graph.publishing.guarded_publish import (
+    GuardedPublishDelivered,
+    GuardedPublishDeliveryFailed,
+    GuardedPublishDispatchUnavailable,
+    GuardedPublishPolicyBlocked,
+    GuardedPublishPolicyUnavailable,
+    GuardedPublishResult,
+    GuardedPublishSkipped,
+    guarded_publish,
+)
 from discord_bot.graph.publishing.publish_fragment import (
     PublishFragmentDelivered,
     PublishFragmentDeliveryFailed,
@@ -12,6 +22,13 @@ from discord_bot.graph.publishing.publish_fragment import (
 )
 
 __all__ = [
+    "GuardedPublishDelivered",
+    "GuardedPublishDeliveryFailed",
+    "GuardedPublishDispatchUnavailable",
+    "GuardedPublishPolicyBlocked",
+    "GuardedPublishPolicyUnavailable",
+    "GuardedPublishResult",
+    "GuardedPublishSkipped",
     "PublishFragmentDelivered",
     "PublishFragmentDeliveryFailed",
     "PublishFragmentDispatchUnavailable",
@@ -19,5 +36,6 @@ __all__ = [
     "PublishFragmentPolicyUnavailable",
     "PublishFragmentResult",
     "PublishFragmentSkipped",
+    "guarded_publish",
     "publish_fragment",
 ]

@@ -128,6 +128,10 @@ _Avoid_: direct channel send, message.reply, slash command handling, DM subject 
 Discord message-event adapter for live student messages, covering registered public @mentions and one-to-one DMs. It builds the correct `origin_visibility`, subject resolution, `PublishTarget`, typing indicator, and `TurnContext` before invoking student routing; DM disambiguation happens here before normal `student_turn`. It may own an internal DM message path collaborator; that collaborator is not a second live Discord adapter.
 _Avoid_: peer DM gateway at composition root, separate public/DM gateway drift, agent-owned Discord writes, bypassing `SubjectRouter`, building DM turns without privacy metadata
 
+**slash_command_ingress**:
+The single Discord adapter for slash commands — defer, resolve guild→subject, invoke the domain port, ephemeral reply. Owns student commands (follow-up, memory, feedback) and all slash registration; delegates teacher channel validation and DM subject-switch binding to their dedicated gateways.
+_Avoid_: follow_up_command_gateway, memory_command_gateway, feedback_command_gateway, teacher_slash_commands, per-command gateway files, duplicating subject lookup in each handler, routing slash through student_message_gateway
+
 **dm_message_path**:
 The DM-only handling owned inside `student_message_gateway` — pre-subject disambiguation, subject binding, optional traced transfer, then DM `student_turn`. Same privacy and `TurnContext` rules as the parent adapter; not an independent message ingress.
 _Avoid_: DmMessageGateway as a peer of student_message_gateway, dual Discord message adapters
@@ -193,8 +197,12 @@ arbitrary tags never belong in metadata.
 _Avoid_: TraceRecorder port, JSONL spans, raw content metadata, per-flow tracing flags
 
 **student_turn**:
-Pipeline for inbound student interactions (public channel, DM, memory/follow-up slash commands). After `turn_context` is built, forks in parallel into **`safety_monitor`** and **`agent_routing`**; may invoke `crisis_escalation` from the safety branch.
-_Avoid_: message_handler, student_handler
+Pipeline for inbound student interactions (public channel, DM, memory/follow-up slash commands). Discord ingress invokes it through **student_turn_handler** once `turn_context` and the publish target are known. After entry, forks in parallel into **`safety_monitor`** and **`agent_routing`**; may invoke `crisis_escalation` from the safety branch.
+_Avoid_: message_handler, student_handler, turn_handler
+
+**student_turn_handler**:
+Callable seam from Discord ingress to **student_turn**. Takes `turn_context`, a publish target, and content-origin visibility; returns a turn outcome the gateway may inspect for side effects.
+_Avoid_: PublicMentionTurnHandler, turn_handler
 
 **safety_monitor**:
 Parallel branch on every inbound student message. Runs `SafetyClassifier`; on risk, invokes `crisis_escalation`. Independent of **`agent_routing`**; substantive specialist publishes are blocked at **`OutputPolicy`** when crisis levels require it.
@@ -320,9 +328,13 @@ _Avoid_: exceptions for expected blocks, boolean allow/deny
 One of three outcomes for one dispatch attempt: `Delivered`, `DeliveryFailed` (carries reason), or `Unavailable` (fail closed).
 _Avoid_: fire-and-forget dispatch, batch merge API
 
+**guarded_publish**:
+Deep publishing module for one publishable body: runs `OutputPolicy`, then `OutboundDispatcher` only on `Approved`. Callers supply `crisis_level` (safety classification stays upstream). Supports `traced_transfer` for explicit DM-to-public student quotes. Crisis/fail-closed bypasses and deterministic gateway replies stay outside this seam.
+_Avoid_: student_turn, A1 assembly, batch publish helper, SafetyClassifier inside the ladder
+
 **publish_fragment**:
-Thin application orchestrator for one `SpecialistReply`: runs `OutputPolicy`, then `OutboundDispatcher` only on `Approved`. No merge step — one fragment in, one policy/dispatch attempt out. Skips policy and dispatch when there is nothing to publish (empty `body` / handoff-only).
-_Avoid_: student_turn, A1 assembly, batch publish helper
+Thin shim over `guarded_publish` for turn-graph `SpecialistReply` publishes; maps core result → `PublishFragmentResult` (including observability outcomes). Skips when `body` is empty / handoff-only.
+_Avoid_: duplicating policy→dispatch logic, student_turn, A1 assembly
 
 **assistance_mode_floor**:
 Minimum strictness from Config `active_evaluables` (e.g. active TP → at least `guided_only`). `OutputPolicy` may raise to `refuse_solution`; never lower below the floor.
@@ -381,8 +393,12 @@ Volatile intra-session state (`subject_id` binding for DM, `active_intent`, `act
 _Avoid_: cache, short-term cache
 
 **session_close**:
-Canonical implementation name for the shared session-close lifecycle unit. See [ADR-0004 §1](docs/adr/0004-langgraph-and-tool-calling.md#1-langgraph-owns-orchestration-persistence-tools-and-via-langsmith-tracing).
+Canonical implementation name for the shared session-close unit (pointer delete + LTM close-fact). Invoked by **`session_lifecycle`**, not duplicated by callers. See [ADR-0004 §1](docs/adr/0004-langgraph-and-tool-calling.md#1-langgraph-owns-orchestration-persistence-tools-and-via-langsmith-tracing).
 _Avoid_: separate sweep close path, course day, end_of_day, midnight rollover
+
+**session_lifecycle**:
+Choreography that loads the effective session pointer (reconcile checkpoint vs Store mirror), decides reuse-vs-open under **`session_inactivity_timeout`**, and runs **`session_close`** when expiry must take effect. Callers inspect or close-if-expired through this seam; they do not re-implement get→reconcile→resolve.
+_Avoid_: copying idle-expiry recipe in turn/admin/sweep, folding policy into SessionMemory I/O
 
 **retention_sweep**:
 Canonical implementation name for scheduled orphan-session cleanup. See [ADR-0004 §1](docs/adr/0004-langgraph-and-tool-calling.md#1-langgraph-owns-orchestration-persistence-tools-and-via-langsmith-tracing).

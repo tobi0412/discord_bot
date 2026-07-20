@@ -6,21 +6,22 @@ from typing import cast
 
 import discord
 from discord import app_commands
+from tests.fakes.crisis_escalation import FakeCrisisEscalation
 from tests.fakes.dm_subject_binding import FakeDmSubjectBinding
 from tests.fakes.dm_subject_candidate_resolver import FakeDmSubjectCandidateResolver
+from tests.fakes.safety_classifier import FakeSafetyClassifier
+from tests.fakes.slash_command_ingress import make_slash_command_ingress
 from tests.fakes.subject_registry import make_subject_registration, make_subject_registry
 
 from discord_bot.adapters.discord.bot_runner import StudentMentionDiscordClient
-from discord_bot.adapters.discord.feedback_command_gateway import FeedbackCommandGateway
+from discord_bot.adapters.discord.slash_command_ingress import SlashCommandIngress
 from discord_bot.adapters.discord.subject_switch_command_gateway import (
     SUBJECT_SWITCH_NO_ELIGIBLE_REPLY,
     SUBJECT_SWITCH_REJECTED_REPLY,
     SubjectSwitchCommandGateway,
     filter_options_by_prefix,
-    register_subject_switch_command,
 )
 from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
-from discord_bot.adapters.discord.teacher_slash_commands import register_feedback_commands
 from discord_bot.domain.models import (
     GuildId,
     SubjectDisplayName,
@@ -158,12 +159,19 @@ async def test_bind_is_partitioned_per_user() -> None:
     assert await binding.bound_subject(user_id=STUDENT_B) is None
 
 
+def _ingress_for_subject_switch(
+    gateway: SubjectSwitchCommandGateway,
+) -> SlashCommandIngress:
+    return make_slash_command_ingress(subject_switch_gateway=gateway)
+
+
 def test_register_subject_switch_command_adds_dm_only_command() -> None:
     client = discord.Client(intents=discord.Intents.default())
     tree = app_commands.CommandTree(client)
     gateway, _ = _gateway()
+    ingress = _ingress_for_subject_switch(gateway)
 
-    register_subject_switch_command(tree, gateway)
+    ingress.register_subject_switch_command(tree)
 
     names = {command.name for command in tree.get_commands()}
     assert names == {"cambiar-materia"}
@@ -178,13 +186,13 @@ def test_subject_switch_command_excluded_from_guild_copy() -> None:
     """
     client = discord.Client(intents=discord.Intents.default())
     tree = app_commands.CommandTree(client)
-    feedback_gateway, _ = _gateway()  # unrelated gateway, just needs *a* guild command
-    register_feedback_commands(tree, _feedback_gateway_stub())
+    ingress = make_slash_command_ingress()
+    ingress.register_feedback_commands(tree)
     guild = discord.Object(id=123)
 
     tree.copy_global_to(guild=guild)
     subject_switch_gateway, _ = _gateway()
-    register_subject_switch_command(tree, subject_switch_gateway)
+    _ingress_for_subject_switch(subject_switch_gateway).register_subject_switch_command(tree)
 
     guild_names = {command.name for command in tree.get_commands(guild=guild)}
     global_names = {command.name for command in tree.get_commands()}
@@ -223,7 +231,7 @@ class _FakeInteraction:
 def _registered_command(gateway: SubjectSwitchCommandGateway) -> app_commands.Command:
     client = discord.Client(intents=discord.Intents.default())
     tree = app_commands.CommandTree(client)
-    register_subject_switch_command(tree, gateway)
+    _ingress_for_subject_switch(gateway).register_subject_switch_command(tree)
     (command,) = tree.get_commands()
     assert isinstance(command, app_commands.Command)
     return command
@@ -325,14 +333,17 @@ async def test_setup_hook_global_sync_publishes_only_the_dm_only_command() -> No
     it never exercises setup_hook's clear + global-sync step.
     """
     subject_switch_gateway, _ = _gateway()
+    ingress = make_slash_command_ingress(
+        teacher_gateway=cast(TeacherCommandGateway, object()),
+        subject_switch_gateway=subject_switch_gateway,
+    )
 
     async def _guild_ids() -> tuple[str, ...]:
         return ("123",)
 
     client = StudentMentionDiscordClient(
         intents=discord.Intents.default(),
-        teacher_command_gateway=cast(TeacherCommandGateway, object()),
-        subject_switch_command_gateway=subject_switch_gateway,
+        slash_command_ingress=ingress,
         slash_guild_ids_provider=_guild_ids,
     )
 
@@ -360,12 +371,23 @@ async def test_setup_hook_syncs_guilds_when_only_feedback_command_registered() -
     guild loop is skipped and the command is never published to any guild.
     """
 
+    ingress = make_slash_command_ingress(
+        subject_registry=make_subject_registry(
+            registrations={
+                ALGEBRA: make_subject_registration(subject_id=ALGEBRA, guild_id=GuildId("guild-1")),
+            }
+        ),
+        safety_classifier=FakeSafetyClassifier(),
+        crisis_escalation=FakeCrisisEscalation(),
+        feedback_intake=_NullFeedbackIntake(),
+    )
+
     async def _guild_ids() -> tuple[str, ...]:
         return ("123",)
 
     client = StudentMentionDiscordClient(
         intents=discord.Intents.default(),
-        feedback_command_gateway=cast(FeedbackCommandGateway, _feedback_gateway_stub()),
+        slash_command_ingress=ingress,
         slash_guild_ids_provider=_guild_ids,
     )
 
@@ -382,25 +404,7 @@ async def test_setup_hook_syncs_guilds_when_only_feedback_command_registered() -
     assert any(guild is not None for guild in synced_guilds)
 
 
-def _feedback_gateway_stub() -> object:
-    from tests.fakes.crisis_escalation import FakeCrisisEscalation
-    from tests.fakes.safety_classifier import FakeSafetyClassifier
-
-    from discord_bot.adapters.discord.feedback_command_gateway import FeedbackCommandGateway
-
-    class _NullFeedbackIntake:
-        async def handle(self, *, subject_id: SubjectId, message: str) -> None:
-            del subject_id, message
-            raise AssertionError("not exercised in this test")
-
-    registry = make_subject_registry(
-        registrations={
-            ALGEBRA: make_subject_registration(subject_id=ALGEBRA, guild_id=GuildId("guild-1")),
-        }
-    )
-    return FeedbackCommandGateway(
-        subject_registry=registry,
-        safety_classifier=FakeSafetyClassifier(),
-        crisis_escalation=FakeCrisisEscalation(),
-        feedback_intake=_NullFeedbackIntake(),
-    )
+class _NullFeedbackIntake:
+    async def handle(self, *, subject_id: SubjectId, message: str) -> None:
+        del subject_id, message
+        raise AssertionError("not exercised in this test")

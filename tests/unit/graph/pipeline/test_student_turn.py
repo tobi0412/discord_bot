@@ -1,10 +1,9 @@
-"""Behavior tests for the student turn — driven through SessionTurnRunner (#128).
+"""Behavior tests for student_turn — driven through build_student_turn (#128).
 
-Behavior-preserving: these exercise the same compiled turn_graph the retired
-``student_turn`` did, now through the session wrapper over an ``InMemorySaver`` +
-``InMemoryStore``. Cross-turn continuity comes from a shared checkpointer + session
-pointer (a shared clock keeps consecutive turns inside the 30-min window), replacing
-the old ``FakeMemoryStore`` seeding.
+Exercises the compiled turn_graph and session wrapper through the gateway-facing
+facade over an ``InMemorySaver`` + ``InMemoryStore``. Cross-turn continuity comes
+from a shared checkpointer + session pointer (a shared clock keeps consecutive
+turns inside the 30-min window).
 """
 
 from __future__ import annotations
@@ -66,15 +65,15 @@ from discord_bot.graph import langsmith_observability
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator, A1Result
 from discord_bot.graph.agents.a3_admin import A3AdminAgent
 from discord_bot.graph.agents.specialist import SpecialistRegistry
+from discord_bot.graph.memory.session_lifecycle import SessionLifecycle
 from discord_bot.graph.memory.session_memory import SessionMemory, SessionPointer
-from discord_bot.graph.memory.session_turn import (
-    SessionTurnRunner,
+from discord_bot.graph.pipeline.student_turn import (
     StudentTurnCompleted,
     StudentTurnFailClosed,
     StudentTurnResult,
     StudentTurnSafetyUnavailable,
+    build_student_turn,
 )
-from discord_bot.graph.pipeline.turn_graph import build_turn_graph
 from discord_bot.graph.publishing.publish_fragment import (
     PublishFragmentDelivered,
     PublishFragmentPolicyBlocked,
@@ -163,7 +162,7 @@ def _turn_context(
 
 
 class _Harness:
-    """Drives SessionTurnRunner over one shared checkpointer + Store + clock."""
+    """Drives build_student_turn over one shared checkpointer + Store + clock."""
 
     def __init__(
         self,
@@ -181,7 +180,6 @@ class _Harness:
         self.safety = safety or FakeSafetyClassifier()
         self.saver = InMemorySaver()
         self.session_memory = SessionMemory(store=InMemoryStore(), saver=self.saver)
-        self.graph = build_turn_graph(self.saver)
         self._clock = [_BASE_NOW]
 
     async def run(
@@ -196,9 +194,12 @@ class _Harness:
         input_rejection: InputExtractionRejected | None = None,
         advance_minutes: int = 1,
     ) -> StudentTurnResult:
-        runner = SessionTurnRunner(
-            graph=self.graph,
+        student_turn = build_student_turn(
+            saver=self.saver,
             session_memory=self.session_memory,
+            session_lifecycle=SessionLifecycle(
+                session_memory=self.session_memory, now=lambda: self._clock[0]
+            ),
             safety_classifier=self.safety,
             a1=a1 or self.a1,
             output_policy=self.policy,
@@ -208,7 +209,7 @@ class _Harness:
             assistance_mode_resolver=assistance_mode_resolver,  # type: ignore[arg-type]
             now=lambda: self._clock[0],
         )
-        result = await runner(
+        result = await student_turn(
             turn_context=_turn_context(
                 message=message,
                 validated_code=validated_code,

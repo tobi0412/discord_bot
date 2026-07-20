@@ -7,6 +7,7 @@ from datetime import time
 import discord
 from discord import app_commands
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
+from tests.fakes.slash_command_ingress import make_slash_command_ingress
 
 from discord_bot.adapters.discord.teacher_command_gateway import (
     DIGEST_PUBLISHED_REPLY,
@@ -17,7 +18,6 @@ from discord_bot.adapters.discord.teacher_command_gateway import (
     WRONG_CHANNEL_REPLY,
     TeacherCommandGateway,
 )
-from discord_bot.adapters.discord.teacher_slash_commands import register_teacher_commands
 from discord_bot.domain.config_update import (
     ConfigStoreField,
     ConfigUpdateConfirmationRequest,
@@ -224,8 +224,9 @@ def test_register_teacher_commands_adds_all_commands() -> None:
     client = discord.Client(intents=discord.Intents.default())
     tree = app_commands.CommandTree(client)
     gateway, _, _ = _gateway()
+    ingress = make_slash_command_ingress(teacher_gateway=gateway)
 
-    register_teacher_commands(tree, gateway)
+    ingress.register_teacher_commands(tree)
 
     names = {command.name for command in tree.get_commands()}
     assert names == {

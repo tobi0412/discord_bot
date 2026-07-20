@@ -35,9 +35,9 @@ from discord_bot.domain.turn import (
     TurnContext,
 )
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
+from discord_bot.graph.memory.session_lifecycle import SessionLifecycle
 from discord_bot.graph.memory.session_memory import SessionMemory
-from discord_bot.graph.memory.session_turn import SessionTurnRunner, StudentTurnCompleted
-from discord_bot.graph.pipeline.turn_graph import build_turn_graph
+from discord_bot.graph.pipeline.student_turn import StudentTurnCompleted, build_student_turn
 from discord_bot.infrastructure.output_policy import ConfigStoreOutputPolicy
 from discord_bot.main import build_checkpointer, build_store
 from discord_bot.settings import AppSettings
@@ -130,9 +130,10 @@ async def test_session_turn_wrapper_with_async_postgres_persistence() -> None:
         await saver.setup()
         await store.setup()
         session_memory = SessionMemory(store=store, saver=saver)
-        runner = SessionTurnRunner(
-            graph=build_turn_graph(saver),
+        student_turn = build_student_turn(
+            saver=saver,
             session_memory=session_memory,
+            session_lifecycle=SessionLifecycle(session_memory=session_memory, now=lambda: now),
             safety_classifier=FakeSafetyClassifier(),
             a1=A1Coordinator(FakeToolCallingChatModel([])),
             output_policy=ConfigStoreOutputPolicy(config_store),
@@ -141,7 +142,7 @@ async def test_session_turn_wrapper_with_async_postgres_persistence() -> None:
             now=lambda: now,
         )
 
-        result = await runner(
+        result = await student_turn(
             turn_context=TurnContext(
                 subject_id=subject_id,
                 user_id=user_id,

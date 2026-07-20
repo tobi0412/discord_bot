@@ -546,7 +546,7 @@ def _gateway(*, handler: RecordingTurnHandler) -> PublicMentionGateway:
     return PublicMentionGateway(
         subject_router=router,
         subject_registry=registry,
-        turn_handler=handler,
+        student_turn=handler,
         input_extractor=CurrentMessageInputExtractor(),
     )
 
@@ -602,7 +602,7 @@ def _dm_gateway(
     dm_message_path = DmMessagePath(
         subject_router=router,
         subject_registry=registry,
-        turn_handler=turn_handler,
+        student_turn=turn_handler,
         input_extractor=input_extractor,
         dm_disambiguation_store=pending_store,
         dm_binding=dm_binding,
@@ -614,7 +614,7 @@ def _dm_gateway(
     gateway = PublicMentionGateway(
         subject_router=router,
         subject_registry=registry,
-        turn_handler=turn_handler,
+        student_turn=turn_handler,
         outbound_dispatcher=dispatcher,
         dm_message_path=dm_message_path,
         input_extractor=input_extractor,
@@ -638,7 +638,7 @@ def _crisis_gateway(
     return PublicMentionGateway(
         subject_router=router,
         subject_registry=registry,
-        turn_handler=handler,
+        student_turn=handler,
         input_extractor=CurrentMessageInputExtractor(),
         crisis_command_handler=crisis_escalation,
         now=lambda: FUTURE,
@@ -751,7 +751,7 @@ def _material_gateway(
     return PublicMentionGateway(
         subject_router=router,
         subject_registry=registry,
-        turn_handler=handler,
+        student_turn=handler,
         input_extractor=CurrentMessageInputExtractor(),
         teacher_material_command_handler=material_handler,
     )
@@ -840,7 +840,7 @@ async def test_bot_incorporar_with_unsupported_attachment_is_rejected_without_in
     gateway = PublicMentionGateway(
         subject_router=router,
         subject_registry=registry,
-        turn_handler=handler,
+        student_turn=handler,
         input_extractor=CurrentMessageInputExtractor(),
         outbound_dispatcher=dispatcher,
         teacher_material_command_handler=material_handler,
@@ -898,7 +898,7 @@ def _surface_gateway(
     gateway = PublicMentionGateway(
         subject_router=router,
         subject_registry=registry,
-        turn_handler=handler,
+        student_turn=handler,
         outbound_dispatcher=dispatcher,
         input_extractor=CurrentMessageInputExtractor(),
     )
@@ -1017,7 +1017,7 @@ async def test_public_mention_routes_after_dynamic_subject_provisioning() -> Non
     gateway = PublicMentionGateway(
         subject_router=InMemorySubjectRouter(registry, dm_candidate_resolver=NoDmCandidates()),
         subject_registry=registry,
-        turn_handler=handler,
+        student_turn=handler,
         input_extractor=CurrentMessageInputExtractor(),
     )
     message = FakeMessage(

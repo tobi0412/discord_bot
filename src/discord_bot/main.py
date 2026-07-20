@@ -22,10 +22,8 @@ from discord_bot.adapters.discord import (
     DiscordCrisisThreadGateway,
     DiscordGuildProvisioningGateway,
     DiscordMembershipReaderAdapter,
-    FeedbackCommandGateway,
-    FollowUpCommandGateway,
-    MemoryCommandGateway,
     RetryingOutboundDispatcher,
+    SlashCommandIngress,
     StudentClientDeps,
     StudentMentionDiscordClient,
     StudentMessageGateway,
@@ -103,11 +101,11 @@ from discord_bot.graph.memory.a6_draft_index import A6DraftIndex
 from discord_bot.graph.memory.dm_binding import StoreDmSubjectBinding
 from discord_bot.graph.memory.memory_admin import CheckpointerStudentMemoryAdmin
 from discord_bot.graph.memory.retention_sweep import RetentionSweep
+from discord_bot.graph.memory.session_lifecycle import SessionLifecycle
 from discord_bot.graph.memory.session_memory import SessionMemory
-from discord_bot.graph.memory.session_turn import SessionTurnRunner
 from discord_bot.graph.pipeline.a6_confirmation import A6ConfirmationRunner
+from discord_bot.graph.pipeline.student_turn import build_student_turn
 from discord_bot.graph.pipeline.teacher_ingest import teacher_ingest
-from discord_bot.graph.pipeline.turn_graph import build_turn_graph
 from discord_bot.graph.publishing.dm_transfer import (
     dm_transfer_reply_body,
     transfer_dm_fragment,
@@ -325,11 +323,13 @@ def build_live_discord_client(
     safety_classifier = HybridSafetyClassifier(crisis_level_llm)
     a1 = A1Coordinator(chat_model)
     output_policy = build_output_policy(config_store=config_store)
-    turn_graph = build_turn_graph(saver)
     session_memory = SessionMemory(store=store, saver=saver)
+    session_lifecycle = SessionLifecycle(session_memory=session_memory)
     dm_binding = StoreDmSubjectBinding(store=store)
     memory_admin = CheckpointerStudentMemoryAdmin(
-        session_memory=session_memory, dm_binding=dm_binding
+        session_memory=session_memory,
+        session_lifecycle=session_lifecycle,
+        dm_binding=dm_binding,
     )
     crisis_case_store = SqlAlchemyCrisisCaseStore(session_factory)
     feedback_store = SqlAlchemyFeedbackStore(session_factory)
@@ -372,7 +372,7 @@ def build_live_discord_client(
             subject_registry=subject_registry,
             crisis_case_store=crisis_case_store,
         )
-        command_gateways = _build_command_gateways(
+        slash_stack = _build_slash_command_ingress(
             subject_registry=subject_registry,
             outbound_dispatcher=outbound_dispatcher,
             a6_curator=a6_curator,
@@ -392,6 +392,7 @@ def build_live_discord_client(
             saver=saver,
             subject_registry=subject_registry,
             session_memory=session_memory,
+            session_lifecycle=session_lifecycle,
             follow_up_store=follow_up_store,
             crisis_case_store=crisis_case_store,
             outbound_dispatcher=outbound_dispatcher,
@@ -408,9 +409,10 @@ def build_live_discord_client(
             subject_registry,
             dm_candidate_resolver=dm_candidate_resolver,
         )
-        turn_handler = SessionTurnRunner(
-            graph=turn_graph,
+        student_turn = build_student_turn(
+            saver=saver,
             session_memory=session_memory,
+            session_lifecycle=session_lifecycle,
             safety_classifier=safety_classifier,
             a1=a1,
             output_policy=output_policy,
@@ -423,7 +425,7 @@ def build_live_discord_client(
         dm_message_path = DmMessagePath(
             subject_router=subject_router,
             subject_registry=subject_registry,
-            turn_handler=turn_handler,
+            student_turn=student_turn,
             input_extractor=input_extractor,
             dm_disambiguation_store=dm_disambiguation_store,
             dm_binding=dm_binding,
@@ -439,18 +441,14 @@ def build_live_discord_client(
             gateway=StudentMessageGateway(
                 subject_router=subject_router,
                 subject_registry=subject_registry,
-                turn_handler=turn_handler,
+                student_turn=student_turn,
                 outbound_dispatcher=outbound_dispatcher,
                 crisis_command_handler=crisis_escalation,
-                teacher_material_command_handler=command_gateways.teacher,
+                teacher_material_command_handler=slash_stack.teacher,
                 dm_message_path=dm_message_path,
                 input_extractor=input_extractor,
             ),
-            teacher_command_gateway=command_gateways.teacher,
-            follow_up_command_gateway=command_gateways.follow_up,
-            feedback_command_gateway=command_gateways.feedback,
-            memory_command_gateway=command_gateways.memory,
-            subject_switch_command_gateway=command_gateways.subject_switch,
+            slash_command_ingress=slash_stack.ingress,
             slash_guild_ids_provider=_RegisteredGuildIdsProvider(subject_registry),
             scheduler_tick=scheduler.tick,
             guild_join_handler=provisioning.on_guild_joined,
@@ -463,12 +461,9 @@ def build_live_discord_client(
 
 
 @dataclass(frozen=True, slots=True)
-class _CommandGateways:
+class _SlashCommandStack:
+    ingress: SlashCommandIngress
     teacher: TeacherCommandGateway
-    follow_up: FollowUpCommandGateway
-    feedback: FeedbackCommandGateway
-    memory: MemoryCommandGateway
-    subject_switch: SubjectSwitchCommandGateway
 
 
 def _build_specialists(
@@ -520,7 +515,7 @@ def _build_crisis_stack(
     )
 
 
-def _build_command_gateways(
+def _build_slash_command_ingress(
     *,
     subject_registry: SubjectRegistry,
     outbound_dispatcher: OutboundDispatcher,
@@ -534,38 +529,32 @@ def _build_command_gateways(
     memory_admin: CheckpointerStudentMemoryAdmin,
     dm_candidate_resolver: RegistryBackedDmSubjectCandidateResolver,
     dm_binding: StoreDmSubjectBinding,
-) -> _CommandGateways:
-    return _CommandGateways(
-        teacher=TeacherCommandGateway(
-            subject_registry=subject_registry,
-            ingest_handler=_TeacherIngestHandler(
-                a6=a6_curator,
-                a6_confirmation=a6_confirmation,
-            ),
-            outbound_dispatcher=outbound_dispatcher,
-            feedback_digest_builder=feedback_digest_service,
+) -> _SlashCommandStack:
+    teacher = TeacherCommandGateway(
+        subject_registry=subject_registry,
+        ingest_handler=_TeacherIngestHandler(
+            a6=a6_curator,
+            a6_confirmation=a6_confirmation,
         ),
-        follow_up=FollowUpCommandGateway(
-            subject_registry=subject_registry,
-            follow_up_store=follow_up_store,
-        ),
-        feedback=FeedbackCommandGateway(
-            subject_registry=subject_registry,
-            safety_classifier=safety_classifier,
-            crisis_escalation=crisis_escalation,
-            feedback_intake=specialists[ActiveSpecialist.FEEDBACK],
-        ),
-        memory=MemoryCommandGateway(
-            subject_registry=subject_registry,
-            admin=memory_admin,
-            follow_up_store=follow_up_store,
-        ),
-        subject_switch=SubjectSwitchCommandGateway(
-            subject_registry=subject_registry,
-            dm_candidate_resolver=dm_candidate_resolver,
-            dm_binding=dm_binding,
-        ),
+        outbound_dispatcher=outbound_dispatcher,
+        feedback_digest_builder=feedback_digest_service,
     )
+    subject_switch = SubjectSwitchCommandGateway(
+        subject_registry=subject_registry,
+        dm_candidate_resolver=dm_candidate_resolver,
+        dm_binding=dm_binding,
+    )
+    ingress = SlashCommandIngress(
+        subject_registry=subject_registry,
+        follow_up_store=follow_up_store,
+        safety_classifier=safety_classifier,
+        crisis_escalation=crisis_escalation,
+        feedback_intake=specialists[ActiveSpecialist.FEEDBACK],
+        memory_admin=memory_admin,
+        teacher_gateway=teacher,
+        subject_switch_gateway=subject_switch,
+    )
+    return _SlashCommandStack(ingress=ingress, teacher=teacher)
 
 
 def _build_scheduler(
@@ -575,6 +564,7 @@ def _build_scheduler(
     saver: BaseCheckpointSaver[Any],
     subject_registry: SubjectRegistry,
     session_memory: SessionMemory,
+    session_lifecycle: SessionLifecycle,
     follow_up_store: FollowUpStore,
     crisis_case_store: CrisisCaseStore,
     outbound_dispatcher: OutboundDispatcher,
@@ -593,6 +583,7 @@ def _build_scheduler(
         digest_delivery_log=SqlAlchemyDigestDeliveryLog(session_factory),
         retention_sweep_runner=RetentionSweep(
             session_memory=session_memory,
+            session_lifecycle=session_lifecycle,
             a6_draft_index=A6DraftIndex(store),
             saver=saver,
         ),

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import cast
 
 from langgraph.graph.state import CompiledStateGraph
@@ -30,13 +30,7 @@ from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.outbound_dispatcher import OutboundDispatcher, PublishTarget
 from discord_bot.domain.ports.output_policy import OutputPolicy
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
-from discord_bot.domain.session_resolver import (
-    DEFAULT_SESSION_INACTIVITY_TIMEOUT,
-    SessionPointer,
-    SessionReuse,
-    reconcile_session_pointer,
-    resolve_session,
-)
+from discord_bot.domain.session_resolver import SessionPointer, SessionReuse
 from discord_bot.domain.turn import (
     ActiveSpecialist,
     SpecialistSubTask,
@@ -45,6 +39,7 @@ from discord_bot.domain.turn import (
 )
 from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.agents.specialist import SpecialistRegistry
+from discord_bot.graph.memory.session_lifecycle import SessionLifecycle
 from discord_bot.graph.memory.session_memory import (
     SessionMemory,
     session_thread_id,
@@ -101,6 +96,7 @@ class SessionTurnRunner:
         *,
         graph: CompiledStateGraph[TurnState, Context, TurnState, TurnState],
         session_memory: SessionMemory,
+        session_lifecycle: SessionLifecycle,
         safety_classifier: SafetyClassifier,
         a1: A1Coordinator,
         output_policy: OutputPolicy,
@@ -109,10 +105,10 @@ class SessionTurnRunner:
         crisis_escalation: CrisisEscalation | None = None,
         assistance_mode_resolver: AssistanceModeResolver | None = None,
         now: Callable[[], datetime] | None = None,
-        timeout: timedelta = DEFAULT_SESSION_INACTIVITY_TIMEOUT,
     ) -> None:
         self._graph = graph
         self._session_memory = session_memory
+        self._session_lifecycle = session_lifecycle
         self._safety_classifier = safety_classifier
         self._a1 = a1
         self._output_policy = output_policy
@@ -121,7 +117,6 @@ class SessionTurnRunner:
         self._crisis_escalation = crisis_escalation
         self._assistance_mode_resolver = assistance_mode_resolver
         self._now = now or (lambda: datetime.now(UTC))
-        self._timeout = timeout
 
     async def __call__(
         self,
@@ -150,26 +145,13 @@ class SessionTurnRunner:
 
         user_id: UserId = turn_context.user_id
         now = self._now()
-        pointer = await self._session_memory.get_pointer(user_id=user_id, subject_id=subject_id)
-        checkpoint_stm = (
-            await self._session_memory.read_stm(
-                user_id=user_id,
-                subject_id=subject_id,
-                session_token=pointer.session_token,
-            )
-            if pointer is not None
-            else None
+        view = await self._session_lifecycle.inspect(user_id=user_id, subject_id=subject_id)
+        await self._session_lifecycle.close_if_expired(
+            user_id=user_id, subject_id=subject_id, view=view
         )
-        effective_pointer = reconcile_session_pointer(
-            pointer=pointer,
-            checkpoint_stm=checkpoint_stm,
-        )
-        decision = resolve_session(
-            session_token=effective_pointer.session_token if effective_pointer else None,
-            last_turn_at=effective_pointer.last_turn_at if effective_pointer else None,
-            now=now,
-            timeout=self._timeout,
-        )
+        decision = view.decision
+        effective_pointer = view.effective_pointer
+        checkpoint_stm = view.checkpoint_stm
 
         seed_stm: StmSnapshot | None = None
         opened = False
@@ -206,12 +188,6 @@ class SessionTurnRunner:
                     active_intent_origin_visibility=visible_topic_origin,
                 )
         else:
-            if effective_pointer is not None:
-                await self._session_memory.close_session(
-                    user_id=user_id,
-                    subject_id=subject_id,
-                    pointer=effective_pointer,
-                )
             token = now.isoformat()
             continuity = await self._session_memory.latest_continuity(
                 user_id=user_id,

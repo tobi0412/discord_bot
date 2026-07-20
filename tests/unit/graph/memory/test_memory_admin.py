@@ -17,6 +17,7 @@ from discord_bot.domain.turn import (
     StmSnapshot,
 )
 from discord_bot.graph.memory.memory_admin import CheckpointerStudentMemoryAdmin
+from discord_bot.graph.memory.session_lifecycle import SessionLifecycle
 from discord_bot.graph.memory.session_memory import SessionMemory, SessionPointer
 from tests.fakes.dm_subject_binding import FakeDmSubjectBinding
 from tests.unit.graph.memory._helpers import write_stm_checkpoint
@@ -38,7 +39,9 @@ def _admin(
     mem: SessionMemory, binding: FakeDmSubjectBinding, clock: list[datetime]
 ) -> CheckpointerStudentMemoryAdmin:
     return CheckpointerStudentMemoryAdmin(
-        session_memory=mem, dm_binding=binding, now=lambda: clock[0]
+        session_memory=mem,
+        session_lifecycle=SessionLifecycle(session_memory=mem, now=lambda: clock[0]),
+        dm_binding=binding,
     )
 
 

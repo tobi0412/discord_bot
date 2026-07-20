@@ -9,14 +9,9 @@ from typing import Any
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
-from discord_bot.domain.session_resolver import (
-    DEFAULT_SESSION_INACTIVITY_TIMEOUT,
-    SessionOpen,
-    reconcile_session_pointer,
-    resolve_session,
-)
 from discord_bot.graph.agents.a6_curator import DRAFT_TTL
 from discord_bot.graph.memory.a6_draft_index import A6DraftIndex, a6_confirmation_thread_id
+from discord_bot.graph.memory.session_lifecycle import SessionLifecycle
 from discord_bot.graph.memory.session_memory import (
     SessionMemory,
     SessionPointerRef,
@@ -32,26 +27,25 @@ class RetentionSweep:
         self,
         *,
         session_memory: SessionMemory,
+        session_lifecycle: SessionLifecycle,
         a6_draft_index: A6DraftIndex | None = None,
         saver: BaseCheckpointSaver[Any] | None = None,
         now: Callable[[], datetime] | None = None,
-        timeout: timedelta = DEFAULT_SESSION_INACTIVITY_TIMEOUT,
         a6_draft_ttl: timedelta = DRAFT_TTL,
     ) -> None:
         self._session_memory = session_memory
+        self._session_lifecycle = session_lifecycle
         self._a6_draft_index = a6_draft_index
         self._saver = saver
         self._now = now or (lambda: datetime.now(UTC))
-        self._timeout = timeout
         self._a6_draft_ttl = a6_draft_ttl
 
     async def run_sweep(self) -> int:
         """Return expired sessions closed plus A6 drafts force-expired."""
         closed = 0
-        now = self._now()
         for pointer_ref in await self._session_memory.list_pointer_refs():
             try:
-                closed += await self._close_if_expired(pointer_ref=pointer_ref, now=now)
+                closed += await self._close_if_expired(pointer_ref=pointer_ref)
             except Exception:
                 logger.exception(
                     "retention sweep item failed",
@@ -60,46 +54,15 @@ class RetentionSweep:
                         "subject_id": str(pointer_ref.subject_id),
                     },
                 )
-        closed += await self._expire_a6_drafts(now=now)
+        closed += await self._expire_a6_drafts(now=self._now())
         return closed
 
-    async def _close_if_expired(
-        self,
-        *,
-        pointer_ref: SessionPointerRef,
-        now: datetime,
-    ) -> int:
-        pointer = await self._session_memory.get_pointer(
+    async def _close_if_expired(self, *, pointer_ref: SessionPointerRef) -> int:
+        closed = await self._session_lifecycle.close_if_expired(
             user_id=pointer_ref.user_id,
             subject_id=pointer_ref.subject_id,
         )
-        if pointer is None:
-            return 0
-        checkpoint_stm = await self._session_memory.read_stm(
-            user_id=pointer_ref.user_id,
-            subject_id=pointer_ref.subject_id,
-            session_token=pointer.session_token,
-        )
-        effective_pointer = reconcile_session_pointer(
-            pointer=pointer,
-            checkpoint_stm=checkpoint_stm,
-        )
-        if effective_pointer is None:
-            return 0
-        decision = resolve_session(
-            session_token=effective_pointer.session_token,
-            last_turn_at=effective_pointer.last_turn_at,
-            now=now,
-            timeout=self._timeout,
-        )
-        if not isinstance(decision, SessionOpen):
-            return 0
-        await self._session_memory.close_session(
-            user_id=pointer_ref.user_id,
-            subject_id=pointer_ref.subject_id,
-            pointer=effective_pointer,
-        )
-        return 1
+        return 1 if closed else 0
 
     async def _expire_a6_drafts(self, *, now: datetime) -> int:
         if self._a6_draft_index is None or self._saver is None:

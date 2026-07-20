@@ -10,7 +10,7 @@ from discord_bot.adapters.discord._membership import participant_role
 from discord_bot.adapters.discord.dm_message_path import DmMessagePath
 from discord_bot.adapters.discord.message_helpers import (
     DiscordMessage,
-    PublicMentionTurnHandler,
+    StudentTurnHandler,
     first_attachment,
     mentions_bot,
     strip_bot_mention,
@@ -85,7 +85,7 @@ class StudentMessageGateway:
         *,
         subject_router: SubjectRouter,
         subject_registry: SubjectRegistry,
-        turn_handler: PublicMentionTurnHandler,
+        student_turn: StudentTurnHandler,
         input_extractor: InputExtractor,
         outbound_dispatcher: OutboundDispatcher | None = None,
         crisis_command_handler: CrisisThreadCommandHandler | None = None,
@@ -95,7 +95,7 @@ class StudentMessageGateway:
     ) -> None:
         self._subject_router = subject_router
         self._subject_registry = subject_registry
-        self._turn_handler = turn_handler
+        self._student_turn = student_turn
         self._outbound_dispatcher = outbound_dispatcher
         self._crisis_command_handler = crisis_command_handler
         self._teacher_material_command_handler = teacher_material_command_handler
@@ -189,7 +189,7 @@ class StudentMessageGateway:
                 stm=None,
                 input_rejection=input_rejection,
             )
-            await self._turn_handler(
+            await self._student_turn(
                 turn_context=turn_context,
                 publish_target=PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC),
                 content_origin_visibility=OriginVisibility.PUBLIC,

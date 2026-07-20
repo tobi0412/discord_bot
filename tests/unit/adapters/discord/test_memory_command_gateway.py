@@ -5,14 +5,15 @@ from __future__ import annotations
 from datetime import UTC, datetime, time
 
 from tests.fakes.follow_up import FakeFollowUpStore
+from tests.fakes.slash_command_ingress import make_slash_command_ingress
 from tests.fakes.student_memory_admin import FakeStudentMemoryAdmin
 
-from discord_bot.adapters.discord.memory_command_gateway import (
+from discord_bot.adapters.discord.slash_command_ingress import (
     MEMORY_CLEARED_REPLY,
     MEMORY_UNREGISTERED_REPLY,
     NO_MEMORY_REPLY,
     PROFILE_RESET_REPLY,
-    MemoryCommandGateway,
+    SlashCommandIngress,
 )
 from discord_bot.domain.models import (
     DiscordChannelId,
@@ -53,16 +54,16 @@ def _registration() -> SubjectRegistration:
     )
 
 
-def _gateway() -> tuple[MemoryCommandGateway, FakeStudentMemoryAdmin, FakeFollowUpStore]:
+def _ingress() -> tuple[SlashCommandIngress, FakeStudentMemoryAdmin, FakeFollowUpStore]:
     admin = FakeStudentMemoryAdmin()
     follow_up_store = FakeFollowUpStore()
     registry = InMemorySubjectRegistry(registrations={SUBJECT: _registration()})
-    gateway = MemoryCommandGateway(
+    ingress = make_slash_command_ingress(
         subject_registry=registry,
-        admin=admin,
+        memory_admin=admin,
         follow_up_store=follow_up_store,
     )
-    return gateway, admin, follow_up_store
+    return ingress, admin, follow_up_store
 
 
 def _seed_stm(admin: FakeStudentMemoryAdmin) -> None:
@@ -76,10 +77,10 @@ def _seed_stm(admin: FakeStudentMemoryAdmin) -> None:
 
 
 async def test_mi_historial_summarizes_own_memory_only() -> None:
-    gateway, admin, _ = _gateway()
+    ingress, admin, _ = _ingress()
     _seed_stm(admin)
 
-    reply = await gateway.handle_mi_historial(guild_id="guild-1", user_id="42")
+    reply = await ingress.handle_mi_historial(guild_id="guild-1", user_id="42")
 
     assert "límites y continuidad" in reply
     assert "tutoría pedagógica" in reply
@@ -88,24 +89,24 @@ async def test_mi_historial_summarizes_own_memory_only() -> None:
 
 
 async def test_mi_historial_without_memory_explains_minimal_storage() -> None:
-    gateway, _, _ = _gateway()
+    ingress, _, _ = _ingress()
 
-    reply = await gateway.handle_mi_historial(guild_id="guild-1", user_id="42")
+    reply = await ingress.handle_mi_historial(guild_id="guild-1", user_id="42")
 
     assert reply == NO_MEMORY_REPLY
 
 
 async def test_mi_historial_does_not_leak_other_users_memory() -> None:
-    gateway, admin, _ = _gateway()
+    ingress, admin, _ = _ingress()
     _seed_stm(admin)
 
-    reply = await gateway.handle_mi_historial(guild_id="guild-1", user_id="otro-99")
+    reply = await ingress.handle_mi_historial(guild_id="guild-1", user_id="otro-99")
 
     assert reply == NO_MEMORY_REPLY
 
 
 async def test_borrar_historial_clears_only_that_subject_partition() -> None:
-    gateway, admin, _ = _gateway()
+    ingress, admin, _ = _ingress()
     _seed_stm(admin)
     other_subject = SubjectId("otra")
     admin.snapshots[(USER, other_subject)] = StmSnapshot(
@@ -116,7 +117,7 @@ async def test_borrar_historial_clears_only_that_subject_partition() -> None:
         active_specialist=None,
     )
 
-    reply = await gateway.handle_borrar_historial(guild_id="guild-1", user_id="42")
+    reply = await ingress.handle_borrar_historial(guild_id="guild-1", user_id="42")
 
     assert reply == MEMORY_CLEARED_REPLY
     assert await admin.summary(user_id=USER, subject_id=SUBJECT) is None
@@ -124,12 +125,12 @@ async def test_borrar_historial_clears_only_that_subject_partition() -> None:
 
 
 async def test_restablecer_perfil_resets_follow_up_preferences() -> None:
-    gateway, _, follow_up_store = _gateway()
+    ingress, _, follow_up_store = _ingress()
     await follow_up_store.set_follow_up(
         user_id=USER, subject_id=SUBJECT, enabled=True, dm_contactable=True
     )
 
-    reply = await gateway.handle_restablecer_perfil(guild_id="guild-1", user_id="42")
+    reply = await ingress.handle_restablecer_perfil(guild_id="guild-1", user_id="42")
 
     assert reply == PROFILE_RESET_REPLY
     preferences = await follow_up_store.get_preferences(user_id=USER, subject_id=SUBJECT)
@@ -137,13 +138,13 @@ async def test_restablecer_perfil_resets_follow_up_preferences() -> None:
 
 
 async def test_unregistered_guild_is_rejected_for_all_commands() -> None:
-    gateway, admin, _ = _gateway()
+    ingress, admin, _ = _ingress()
     _seed_stm(admin)
 
     for handler in (
-        gateway.handle_mi_historial,
-        gateway.handle_borrar_historial,
-        gateway.handle_restablecer_perfil,
+        ingress.handle_mi_historial,
+        ingress.handle_borrar_historial,
+        ingress.handle_restablecer_perfil,
     ):
         reply = await handler(guild_id="guild-x", user_id="42")
         assert reply == MEMORY_UNREGISTERED_REPLY
@@ -155,13 +156,11 @@ def test_register_memory_commands_adds_three_student_commands() -> None:
     import discord
     from discord import app_commands
 
-    from discord_bot.adapters.discord.teacher_slash_commands import register_memory_commands
-
     client = discord.Client(intents=discord.Intents.default())
     tree = app_commands.CommandTree(client)
-    gateway, _, _ = _gateway()
+    ingress, _, _ = _ingress()
 
-    register_memory_commands(tree, gateway)
+    ingress.register_memory_commands(tree)
 
     names = {command.name for command in tree.get_commands()}
     assert names == {"mi-historial", "borrar-historial", "restablecer-perfil"}
