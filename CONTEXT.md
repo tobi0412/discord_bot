@@ -371,7 +371,7 @@ Domain port for the ambiguous-case model leg of **`SafetyClassifier`**. Returns 
 _Avoid_: LLMClient, json.loads of safety completions, putting LangChain in `infrastructure/`
 
 **SafetyClassifier**:
-Infrastructure port in `infrastructure/` — not logic inside the A1 agent class. Invoked by **`safety_monitor`** on every inbound student message, in parallel with **`agent_routing`**. Hybrid: deterministic rules first, **`CrisisLevelLlm`** for ambiguous cases; **`safety_escalation_floor`** may only raise the level. Returns `Unavailable` (fail closed) when the LLM leg cannot run.
+Infrastructure port in `infrastructure/` — not logic inside the A1 agent class. Invoked by **`safety_monitor`** on every inbound student message, in parallel with **`agent_routing`**. Hybrid: definitive phrase rules skip the LLM; otherwise **`CrisisLevelLlm`** always assigns a level merged with the deterministic floor (raise-only). Returns `Unavailable` (fail closed) when the LLM leg cannot run.
 _Avoid_: safety in A1, pre-router sequential gate, defaulting ambiguous to `none`
 
 **safety_escalation_floor**:

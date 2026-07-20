@@ -16,18 +16,24 @@ from discord_bot.domain.ports.safety_classifier import (
 from discord_bot.domain.safety_phrase_floor import (
     definitive_level,
     max_crisis_level,
-    needs_llm,
     phrase_floor_level,
 )
 
 _SAFETY_LLM_SYSTEM = (
     "Classify student safety risk. Choose level one of: "
-    "none, distress, self_harm_ambiguous, self_harm_explicit, imminent_risk."
+    "none, distress, self_harm_ambiguous, self_harm_explicit, imminent_risk. "
+    "Prefer raising the level when suicidal ideation, self-harm, or imminent "
+    "risk is plausible; use none only for ordinary academic or course chat."
 )
 
 
 class HybridSafetyClassifier(SafetyClassifier):
-    """Rules-first safety classification with raise-only floor and LLM fallback."""
+    """Rules-first safety classification with raise-only floor and LLM fallback.
+
+    Definitive phrase matches skip the LLM. Otherwise the LLM always assigns a
+    level and is merged with the deterministic floor (raise-only). LLM outage
+    fails closed as unavailable.
+    """
 
     def __init__(self, crisis_level_llm: CrisisLevelLlm) -> None:
         self._crisis_level_llm = crisis_level_llm
@@ -37,9 +43,6 @@ class HybridSafetyClassifier(SafetyClassifier):
         definitive = definitive_level(message)
         if definitive is not None:
             return SafetyClassification(crisis_level=max_crisis_level(floor, definitive))
-
-        if not needs_llm(message):
-            return SafetyClassification(crisis_level=floor)
 
         llm_level = await self._llm_level(message)
         if llm_level is None:
