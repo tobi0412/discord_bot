@@ -169,7 +169,7 @@ Use this only when auto-provision failed or you already have fixed channel/role 
 
 ### Step 2 — Seed course config
 
-The admin specialist (A3) reads **Config Store**. Without these rows, `OutputPolicy` **fails closed** and the bot publishes nothing:
+The admin specialist (A3) reads **Config Store**. Without these rows, `OutputPolicy` **fails closed**: the bot withholds substantive answers and posts a short notice that course config is not loaded yet.
 
 - `active_evaluables` — required; `[]` is valid
 - At least one admin field (e.g. `dates`) for A3 to cite

@@ -32,7 +32,10 @@ from discord_bot.domain.crisis import (
     GatewayFailed,
     GatewayUnavailable,
 )
-from discord_bot.domain.fail_closed_reply import HARD_FAIL_CLOSED_BODY
+from discord_bot.domain.fail_closed_reply import (
+    CONFIG_SETUP_REQUIRED_BODY,
+    HARD_FAIL_CLOSED_BODY,
+)
 from discord_bot.domain.models import (
     AssistanceMode,
     CrisisLevel,
@@ -72,6 +75,8 @@ from discord_bot.graph.langsmith_observability import (
     worst_observability_outcome,
 )
 from discord_bot.graph.publishing.publish_fragment import (
+    PublishFragmentDelivered,
+    PublishFragmentPolicyUnavailable,
     PublishFragmentResult,
     publish_fragment,
 )
@@ -587,12 +592,40 @@ async def publish(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]
                 outbound_dispatcher=ctx.outbound_dispatcher,
             )
         )
+    if _should_dispatch_config_setup_notice(ctx=ctx, state=state, results=results):
+        with contextlib.suppress(Exception):
+            await ctx.outbound_dispatcher.dispatch(
+                OutboundDispatchRequest(
+                    body=CONFIG_SETUP_REQUIRED_BODY,
+                    assistance_mode=AssistanceMode.NORMAL,
+                    publish_target=ctx.publish_target,
+                    subject_id=ctx.subject_id,
+                    user_id=ctx.user_id,
+                )
+            )
     attach_run_metadata(
         assistance_mode=state.get("assistance_mode"),
         crisis_level=crisis_level,
         outcome=_publish_observability_outcome(results),
     )
     return {"publish_results": tuple(results)}
+
+
+def _should_dispatch_config_setup_notice(
+    *,
+    ctx: Context,
+    state: TurnState,
+    results: list[PublishFragmentResult],
+) -> bool:
+    """Publish a minimal non-substantive line when Config blocks specialist output."""
+    if ctx.input_rejection is not None:
+        return False
+    fragments = state.get("fragments", ())
+    if not any(fragment.body.strip() for fragment in fragments):
+        return False
+    if any(isinstance(result, PublishFragmentDelivered) for result in results):
+        return False
+    return any(isinstance(result, PublishFragmentPolicyUnavailable) for result in results)
 
 
 async def update_session_state(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:

@@ -22,7 +22,10 @@ from discord_bot.domain.crisis import (
     CrisisEscalationCompleted,
     GatewayUnavailable,
 )
-from discord_bot.domain.fail_closed_reply import HARD_FAIL_CLOSED_BODY
+from discord_bot.domain.fail_closed_reply import (
+    CONFIG_SETUP_REQUIRED_BODY,
+    HARD_FAIL_CLOSED_BODY,
+)
 from discord_bot.domain.models import (
     AssistanceMode,
     CrisisLevel,
@@ -971,17 +974,34 @@ async def test_raising_arbitrary_node_fails_closed_with_fixed_line() -> None:
     assert await harness.persisted_stm() is None
 
 
-async def test_policy_unavailable_completes_and_saves_stm_without_publish() -> None:
-    # Soft fail-closed: a *returning*-Unavailable policy is expected — the turn completes
-    # and saves STM; only the substantive fragment is withheld.
+async def test_policy_unavailable_completes_and_saves_stm_with_config_notice() -> None:
+    # Soft fail-closed: a *returning*-Unavailable policy withholds the specialist fragment
+    # but still publishes a minimal config-setup notice.
     harness = _Harness(output_policy=UnavailableOutputPolicy())
 
     result = await harness.run("¿Me ayudás con este ejercicio?")
 
     assert isinstance(result, StudentTurnCompleted)
     assert result.publish_results == (PublishFragmentPolicyUnavailable(),)
-    assert harness.dispatcher.publishes == []
+    assert [publish.body for publish in harness.dispatcher.publishes] == [
+        CONFIG_SETUP_REQUIRED_BODY
+    ]
     assert await harness.persisted_stm() is not None
+
+
+async def test_missing_active_evaluables_publishes_config_notice() -> None:
+    harness = _Harness(config_store=FakeConfigStore())
+
+    result = await harness.run("¿Cuándo es el parcial?")
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert any(
+        isinstance(publish_result, PublishFragmentPolicyUnavailable)
+        for publish_result in result.publish_results
+    )
+    assert [publish.body for publish in harness.dispatcher.publishes] == [
+        CONFIG_SETUP_REQUIRED_BODY
+    ]
 
 
 async def test_crisis_with_dispatcher_down_suppresses_even_support() -> None:
