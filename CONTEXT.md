@@ -495,7 +495,7 @@ Minimal locator for paused `config_update_draft` threads used by `retention_swee
 _Avoid_: Config Update Draft Store, draft rows in Config Store, reading checkpoint internals during retention
 
 **config_update_extraction**:
-Hybrid A6 interpretation step that proposes a `config_update_draft` from normalized text through the forced `propose_config_fields` typed union, followed by pure domain validation that every `source_fragment` is a verbatim substring. Invalid, unsupported, unavailable, or no-confirmable-field extraction produces no draft, no publishable Config Store truth, and must not bypass teacher confirmation.
+Hybrid A6 interpretation step that proposes a `config_update_draft` from normalized text through the forced `propose_config_fields` typed union, followed by pure domain validation that every `source_fragment` resolves to a verbatim substring (exact match; recovery of LLM spans abbreviated with `...` / `…`; or recovery when real cronograma lines were stitched without the intervening rows — anchors must appear in order in the source). Invalid, unsupported, unavailable, or no-confirmable-field extraction produces no draft, no publishable Config Store truth, and must not bypass teacher confirmation.
 _Avoid_: free-form parsing, automatic config write, guessed course truth
 
 **config_update_confirmation**:

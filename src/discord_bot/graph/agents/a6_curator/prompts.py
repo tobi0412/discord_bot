@@ -21,8 +21,12 @@ EXTRACTION_SYSTEM = (
     "For dates, rules, and modality, value is normalized Spanish text. "
     "For active_evaluables, value is the complete list of "
     '{"label": ..., "assistance_mode_floor": "normal|guided_only|refuse_solution"}. '
-    "source_fragment must be an exact verbatim substring of the input that supports "
-    "the value. Only include fields explicitly present in the text."
+    "source_fragment must be an exact contiguous verbatim substring of the input that "
+    "supports the value — copy characters as they appear, including newlines; never "
+    "abbreviate with '...', never paraphrase, never invent dates or labels. "
+    "Cronogramas/tablas de clases cuentan: proponé dates y, si hay parciales/"
+    "recuperatorios/entregas nombrados, active_evaluables. "
+    "Only include fields explicitly present in the text."
 )
 
 UNAVAILABLE_BODY = (
