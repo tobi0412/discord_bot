@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from discord_bot.domain.models import AssistanceMode
+from discord_bot.graph.agents.a2_tutor.state import MAX_SEARCH_ROUNDS
 
 NO_MATERIAL_BODY = (
     "Todavía no tengo material de la cátedra cargado para esta materia, así que "
@@ -18,24 +19,37 @@ RETRIEVAL_UNAVAILABLE_BODY = (
     "No puedo recuperar material de la cátedra en este momento. Volvé a intentarlo en unos minutos."
 )
 
-_SEARCH_SYSTEM = (
-    "Formulá una única consulta semántica breve para recuperar material pedagógico "
-    "relevante al mensaje del estudiante. Debés llamar exactamente una vez a "
-    "search_kb. No respondas la consulta ni hagas búsquedas adicionales."
+_REACT_SYSTEM = (
+    "Sos el tutor pedagógico de una materia universitaria. Podés llamar a search_kb "
+    f"hasta {MAX_SEARCH_ROUNDS} veces para recuperar material oficial, o llamar a "
+    "TutorAnswerArguments cuando ya puedas responder o debas hacer handoff. "
+    "Respondé SOLO con la información de los extractos recuperados; no inventes "
+    "fuentes ni contenido de la cátedra. Explicá conceptos, interpretá consignas sin "
+    "oficializarlas, orientá sobre código y generá quizzes o checklists formativos. "
+    "Nunca des una solución completa lista para entregar, nunca corrijas oficialmente "
+    "ni asignes notas. handoff=true si el mensaje es administrativo, feedback de la "
+    "cursada, fuera del alcance de la materia o una situación de riesgo personal; en "
+    "ese caso body debe estar vacío. used contiene los números de extracto utilizados. "
+    "topic es una frase corta sin código sobre el tema trabajado, o null."
 )
 
-_TUTOR_SYSTEM = (
+_ANSWER_SYSTEM = (
     "Sos el tutor pedagógico de una materia universitaria. Respondé SOLO con la "
     "información de los extractos de la base de conocimiento provistos; no inventes "
     "fuentes ni contenido de la cátedra. Explicá conceptos, interpretá consignas sin "
     "oficializarlas, orientá sobre código y generá quizzes o checklists formativos. "
     "Nunca des una solución completa lista para entregar, nunca corrijas oficialmente "
-    "ni asignes notas. Debés llamar exactamente una vez a tutor_answer con los cuatro "
-    "campos pedidos y sin agregar prosa fuera de la herramienta. handoff=true si el "
-    "mensaje es administrativo, feedback de la cursada, fuera del alcance de la "
-    "materia o una situación de riesgo personal; en ese caso body debe estar vacío. "
-    "used contiene los números de extracto utilizados. topic es una frase corta sin "
-    "código sobre el tema trabajado, o null."
+    "ni asignes notas. Debés producir exactamente un TutorAnswerArguments con los "
+    "cuatro campos pedidos. handoff=true si el mensaje es administrativo, feedback de "
+    "la cursada, fuera del alcance de la materia o una situación de riesgo personal; "
+    "en ese caso body debe estar vacío. used contiene los números de extracto "
+    "utilizados. topic es una frase corta sin código sobre el tema trabajado, o null."
+)
+
+_REVISE_SYSTEM = (
+    "Revisá el borrador del tutor según la crítica. Corregí citas, modo de asistencia "
+    "y pedagogía. Seguí respondiendo SOLO con extractos recuperados; no inventes "
+    "fuentes. Debés producir exactamente un TutorAnswerArguments."
 )
 
 _MODE_INSTRUCTIONS: dict[AssistanceMode, str] = {

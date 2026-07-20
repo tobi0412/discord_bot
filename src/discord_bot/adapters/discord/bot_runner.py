@@ -16,7 +16,8 @@ from discord.ext import tasks
 from discord_bot.adapters.discord.feedback_command_gateway import FeedbackCommandGateway
 from discord_bot.adapters.discord.follow_up_command_gateway import FollowUpCommandGateway
 from discord_bot.adapters.discord.memory_command_gateway import MemoryCommandGateway
-from discord_bot.adapters.discord.public_mention_gateway import DiscordMessage, PublicMentionGateway
+from discord_bot.adapters.discord.message_helpers import DiscordMessage
+from discord_bot.adapters.discord.public_mention_gateway import PublicMentionGateway
 from discord_bot.adapters.discord.subject_switch_command_gateway import (
     SubjectSwitchCommandGateway,
     register_subject_switch_command,

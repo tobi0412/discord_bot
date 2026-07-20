@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 from discord_bot.domain.kb import KbMaterial, VectorSearchCompleted
 from discord_bot.domain.ports.embedding_client import TextEmbeddingsCreated
 from discord_bot.graph.agents.a2_tutor.state import (
+    DEFAULT_MAX_CHARS_PER_MATERIAL,
     A2Context,
     _SearchCompleted,
     _SearchOutcome,
@@ -79,7 +80,23 @@ async def search_kb(
         seen.add(key)
         if len(selected) >= SEARCH_LIMIT:
             break
-    return (
-        f"retrieved {len(selected)} materials",
-        _SearchCompleted(materials=tuple(selected)),
+    content = _format_new_hits(
+        selected,
+        max_chars_per_material=context.max_chars_per_material,
     )
+    return (content, _SearchCompleted(materials=tuple(selected)))
+
+
+def _format_new_hits(
+    materials: list[KbMaterial],
+    *,
+    max_chars_per_material: int = DEFAULT_MAX_CHARS_PER_MATERIAL,
+) -> str:
+    if not materials:
+        return "no materials found"
+    sections: list[str] = []
+    for material in materials:
+        label = material.source_label or f"material {material.material_id}"
+        excerpt = material.content_text[:max_chars_per_material]
+        sections.append(f"({label})\n{excerpt}")
+    return f"retrieved {len(materials)} materials:\n\n" + "\n\n".join(sections)

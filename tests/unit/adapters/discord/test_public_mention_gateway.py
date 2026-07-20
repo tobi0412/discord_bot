@@ -12,8 +12,8 @@ from tests.fakes.dm_subject_binding import FakeDmSubjectBinding
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
 from tests.fakes.subject_registry import make_subject_registration
 
+from discord_bot.adapters.discord.dm_message_path import CODE_SUBJECT_REQUIRED_BODY, DmMessagePath
 from discord_bot.adapters.discord.public_mention_gateway import (
-    CODE_SUBJECT_REQUIRED_BODY,
     WRONG_SURFACE_REPLY,
     PublicMentionGateway,
 )
@@ -252,6 +252,103 @@ async def test_dm_with_one_eligible_subject_invokes_turn_handler_as_dm() -> None
     assert call.content_origin_visibility == OriginVisibility.DM
 
 
+async def test_dm_ingress_stamps_dm_origin_and_dm_publish_target() -> None:
+    """Privacy floor: DM ingress never builds a public publish target or origin."""
+    handler = RecordingTurnHandler()
+    gateway, dispatcher, _, _ = _dm_gateway(handler=handler, subjects=(SubjectId("algebra"),))
+    message = FakeMessage(
+        content="duda privada sobre el parcial",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    call = handler.calls[0]
+    assert call.turn_context.origin_visibility is OriginVisibility.DM
+    assert call.content_origin_visibility is OriginVisibility.DM
+    assert call.publish_target == PublishTarget.dm()
+    assert call.publish_target.discord_surface is None
+    assert dispatcher.publishes == []
+
+
+async def test_dm_ignored_when_dm_message_path_not_wired() -> None:
+    """Same as today's `_dm_ready()` false: no DM collaborator ⇒ ignore DMs."""
+    handler = RecordingTurnHandler()
+    gateway = _gateway(handler=handler)
+    message = FakeMessage(
+        content="hola desde DM",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is False
+    assert handler.calls == []
+    assert message.channel.typing_entries == 0
+
+
+async def test_dm_transfer_goes_through_handler_and_confirmation_stays_on_dm() -> None:
+    """Adapter wiring: publicar: uses the transfer handler; gateway only DMs confirmation."""
+    handler = RecordingTurnHandler()
+    transfer = RecordingDmTransferHandler()
+    gateway, dispatcher, _, _ = _dm_gateway(
+        handler=handler,
+        subjects=(SubjectId("algebra"),),
+        dm_transfer_handler=transfer,
+    )
+    message = FakeMessage(
+        content="publicar: armamos grupo el jueves",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert handler.calls == []
+    assert len(transfer.calls) == 1
+    assert transfer.calls[0]["fragment"] == " armamos grupo el jueves"
+    assert len(dispatcher.publishes) == 1
+    assert dispatcher.publishes[0].publish_target == PublishTarget.dm()
+    assert dispatcher.publishes[0].publish_target.discord_surface is None
+
+
+async def test_dm_publicar_without_transfer_handler_stays_on_dm_turn() -> None:
+    """Without transfer wiring, publicar: is a normal DM turn — not a public publish."""
+    handler = RecordingTurnHandler()
+    gateway, dispatcher, _, _ = _dm_gateway(handler=handler, subjects=(SubjectId("algebra"),))
+    message = FakeMessage(
+        content="publicar: este texto no debe salir al canal por el gateway",
+        guild_id=None,
+        channel_id="dm-1",
+        author_id="42",
+        mention_ids=(),
+        role_ids=(),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="999")
+
+    assert handled is True
+    assert len(handler.calls) == 1
+    call = handler.calls[0]
+    assert call.turn_context.origin_visibility is OriginVisibility.DM
+    assert call.content_origin_visibility is OriginVisibility.DM
+    assert call.publish_target == PublishTarget.dm()
+    assert dispatcher.publishes == []
+
+
 async def test_dm_with_zero_eligible_subjects_sends_minimal_prompt_only() -> None:
     handler = RecordingTurnHandler()
     gateway, dispatcher, pending_store, _ = _dm_gateway(handler=handler, subjects=())
@@ -458,6 +555,7 @@ def _dm_gateway(
     *,
     handler: RecordingTurnHandler,
     subjects: tuple[SubjectId, ...],
+    dm_transfer_handler: RecordingDmTransferHandler | None = None,
 ) -> tuple[
     PublicMentionGateway,
     FakeOutboundDispatcher,
@@ -495,16 +593,32 @@ def _dm_gateway(
     dispatcher = FakeOutboundDispatcher()
     pending_store = FakeDmDisambiguationStore(now=lambda: datetime(2026, 7, 3, 12, 0, tzinfo=UTC))
     dm_binding = FakeDmSubjectBinding()
-    gateway = PublicMentionGateway(
+
+    def now() -> datetime:
+        return datetime(2026, 7, 3, 12, 0, tzinfo=UTC)
+
+    turn_handler = handler
+    input_extractor = CurrentMessageInputExtractor()
+    dm_message_path = DmMessagePath(
         subject_router=router,
         subject_registry=registry,
-        turn_handler=handler,
+        turn_handler=turn_handler,
+        input_extractor=input_extractor,
         dm_disambiguation_store=pending_store,
         dm_binding=dm_binding,
         outbound_dispatcher=dispatcher,
         subject_choice_interpreter=A1Coordinator(FakeToolCallingChatModel([])),
-        input_extractor=CurrentMessageInputExtractor(),
-        now=lambda: datetime(2026, 7, 3, 12, 0, tzinfo=UTC),
+        dm_transfer_handler=dm_transfer_handler,
+        now=now,
+    )
+    gateway = PublicMentionGateway(
+        subject_router=router,
+        subject_registry=registry,
+        turn_handler=turn_handler,
+        outbound_dispatcher=dispatcher,
+        dm_message_path=dm_message_path,
+        input_extractor=input_extractor,
+        now=now,
     )
     return gateway, dispatcher, pending_store, dm_binding
 
@@ -1080,8 +1194,11 @@ class RecordingDmTransferHandler:
 async def test_dm_publicar_command_routes_to_transfer_handler() -> None:
     handler = RecordingTurnHandler()
     transfer = RecordingDmTransferHandler()
-    gateway, dispatcher, _, _ = _dm_gateway(handler=handler, subjects=(SubjectId("algebra"),))
-    gateway._dm_transfer_handler = transfer  # noqa: SLF001 — wiring shortcut for the test
+    gateway, dispatcher, _, _ = _dm_gateway(
+        handler=handler,
+        subjects=(SubjectId("algebra"),),
+        dm_transfer_handler=transfer,
+    )
     message = FakeMessage(
         content="Publicar: armamos grupo de estudio el jueves",
         guild_id=None,
@@ -1104,8 +1221,11 @@ async def test_dm_publicar_command_routes_to_transfer_handler() -> None:
 async def test_dm_without_publicar_prefix_runs_normal_turn() -> None:
     handler = RecordingTurnHandler()
     transfer = RecordingDmTransferHandler()
-    gateway, _, _, _ = _dm_gateway(handler=handler, subjects=(SubjectId("algebra"),))
-    gateway._dm_transfer_handler = transfer  # noqa: SLF001
+    gateway, _, _, _ = _dm_gateway(
+        handler=handler,
+        subjects=(SubjectId("algebra"),),
+        dm_transfer_handler=transfer,
+    )
     message = FakeMessage(
         content="quiero publicar algo mañana en el blog",
         guild_id=None,

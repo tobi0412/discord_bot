@@ -127,3 +127,21 @@ Responsibilities:
 - confirm what changed and suggest `/actualizar-catedra` when content looked administrative but arrived through the content path.
 
 Guardrails: never write Config without `/actualizar-catedra` and teacher confirmation, never reject default content just because it mentions dates, never use KB as official admin source, never overwrite without audit, never modify another subject.
+
+## Reasoning patterns
+
+Each logical agent has one primary **reasoning pattern** for the course multi-agent
+story (graph shape + LangSmith traces). Product responsibilities above still own
+behavior; pattern names document how the agent graph reasons.
+
+| Agent | Pattern | Caps / notes |
+| --- | --- | --- |
+| **A1** | Router / classifier | Structured route / subject choice; no tool loop, no planner |
+| **A2** | Bounded ReAct retrieval + light reflection | ≤ **3** `search_kb` rounds (`k=5` per call); hard graph recursion bound; early stop on `TutorAnswerArguments` / handoff; after draft: deterministic citation ⊆ retrieved + assistance-mode check → **at most one** revise (no second reflection loop) |
+| **A3** | Tool-using ReAct | Bounded Config field reads (at most one read per field); deterministic provenance render |
+| **A4** | Linear scheduled draft | `eligibility → draft → attach_opt_out → dispatch`; no tools, no reflection |
+| **A5** | Router / classifier (+ store) | Forced feedback axis classification; store write; no reasoning loop |
+| **A6** | Human-in-the-loop + structured extract | `interrupt` / confirm loop; forced field extraction; no free planner |
+
+Rejected for this portfolio: open-ended planners, unbounded ReAct, multi-agent debate,
+A4 LLM reflection.

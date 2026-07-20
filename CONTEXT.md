@@ -125,8 +125,12 @@ Discord message-event adapter for the first live public student surface. It acce
 _Avoid_: direct channel send, message.reply, slash command handling, DM subject binding, responding from unregistered guilds
 
 **student_message_gateway**:
-Discord message-event adapter for live student messages, covering registered public @mentions and one-to-one DMs. It builds the correct `origin_visibility`, subject resolution, `PublishTarget`, typing indicator, and `TurnContext` before invoking student routing; DM disambiguation happens here before normal `student_turn`.
-_Avoid_: separate public/DM gateway drift, agent-owned Discord writes, bypassing `SubjectRouter`, building DM turns without privacy metadata
+Discord message-event adapter for live student messages, covering registered public @mentions and one-to-one DMs. It builds the correct `origin_visibility`, subject resolution, `PublishTarget`, typing indicator, and `TurnContext` before invoking student routing; DM disambiguation happens here before normal `student_turn`. It may own an internal DM message path collaborator; that collaborator is not a second live Discord adapter.
+_Avoid_: peer DM gateway at composition root, separate public/DM gateway drift, agent-owned Discord writes, bypassing `SubjectRouter`, building DM turns without privacy metadata
+
+**dm_message_path**:
+The DM-only handling owned inside `student_message_gateway` — pre-subject disambiguation, subject binding, optional traced transfer, then DM `student_turn`. Same privacy and `TurnContext` rules as the parent adapter; not an independent message ingress.
+_Avoid_: DmMessageGateway as a peer of student_message_gateway, dual Discord message adapters
 
 **runtime_deployment**:
 Single long-running process (bot + in-process `Scheduler`) in prod; Postgres is the primary external service and hosts the v1 `VectorStore` through pgvector. Local/dev via Docker Compose uses Postgres with the same extension when semantic retrieval is enabled.

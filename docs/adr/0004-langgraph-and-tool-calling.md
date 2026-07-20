@@ -19,6 +19,12 @@
 > scheduled graph, while the A2/A3 specialist graphs remain visible nested-agent
 > boundaries rather than being collapsed into `turn_graph` callables. See
 > [ticket #06](../tickets/06-per-agent-stategraphs.md).
+>
+> **A2 reasoning-pattern amendment (2026-07-19).** A2 moves from single-shot
+> retrieval to **bounded ReAct** (≤3 `search_kb` rounds) plus one light reflection
+> (citation ⊆ retrieved; at most one revise). See
+> [ticket #18](../tickets/18-agent-reasoning-patterns.md) and
+> [`docs/agents.md`](../agents.md#reasoning-patterns).
 
 ## Context
 
@@ -51,7 +57,7 @@ _whether_ to adopt it, but _how much hand-rolled infrastructure it lets us delet
 | Agent              | LLM call                          | Today's shape                                                                                                                         | Failure mode                                                          | Resolved tool-calling design (#113)                                                                                                                       |
 | ------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **A1** Coordinator | `route_targets`, `subject_choice` | `json.loads` of `{"targets":[…]}` / `{"subject_id":…}` (`a1_coordinator.py:160,186`)                                                  | malformed JSON → silent `set()` / `None`; classification lost         | forced structured output `route_to_specialists(targets[])` (empty = boundary) + `choose_subject(subject_id)` with a per-DM enum of the real candidate ids |
-| **A2** Tutor       | `tutor_answer`                    | always one vector search _then_ `{"handoff","body","used","topic"}` (`a2_tutor.py:111,211`)                                           | prose around JSON → whole completion treated as body                  | executed `search_kb(query)` — **single-shot**, model-formulated query, `k` fixed at 5 → forced `tutor_answer(...)` (multi-hop deferred, out of scope)     |
+| **A2** Tutor       | `tutor_answer`                    | always one vector search _then_ `{"handoff","body","used","topic"}` (`a2_tutor.py:111,211`)                                           | prose around JSON → whole completion treated as body                  | executed `search_kb(query)` — **bounded ReAct** (≤3 rounds, `k=5`) → structured `TutorAnswerArguments` + one light reflection (citation ⊆ retrieved; at most one revise); see [ticket #18](../tickets/18-agent-reasoning-patterns.md) |
 | **A3** Admin       | `admin_classification`            | `json.loads` → **one** category, then a deterministic single-field read (`a3_admin.py:155`)                                           | mixed admin question ("parcial _y_ modalidad") collapses to one field | executed `get_config_field(field)` read-loop (**multi-field**) + `defer_admin(reason)`; deterministic provenance kept                                     |
 | **A4** Follow-up   | `follow_up_draft`                 | plain prose, no JSON (`a4_follow_up.py:145`)                                                                                          | falls back to template — already safe                                 | **no tool**; small scheduled `StateGraph` (`eligibility → draft → attach_opt_out → dispatch`) with template fallback                                      |
 | **A5** Feedback    | `feedback_classification`         | `json.loads` of `{"axis","hostile"}` (`a5_feedback.py:111`)                                                                           | malformed → `(None, False)`, feedback silently mis-binned             | forced `classify_feedback(axis, hostile)` with enum axis + explicit `not_feedback` member                                                                 |
@@ -61,9 +67,11 @@ The through-line: the manual-JSON pattern is duplicated five times, each with it
 own silent-failure default. Native tool-calling replaces all five with one uniform,
 schema-validated path — and for A3 and A6 it also unlocks a capability the fixed
 pattern cannot express (multi-field admin answers, typed extraction). A2 gains a
-**model-formulated retrieval query** but deliberately stays **single-shot**; adaptive
-multi-hop retrieval is out of scope for this behavior-preserving migration. Under
-this ADR, that path is LangGraph's `ToolNode`/`bind_tools`, not a bespoke loop.
+**model-formulated retrieval query**; the initial migration kept retrieval
+**single-shot**, and [ticket #18](../tickets/18-agent-reasoning-patterns.md) later
+adopts **bounded** multi-hop ReAct (≤3 `search_kb` rounds) plus one light
+reflection — still hard-capped in the agent graph, not an open-ended planner.
+Under this ADR, that path is LangGraph's `ToolNode`/`bind_tools`, not a bespoke loop.
 
 **Two tool mechanisms (#113).** _Executed_ read-tools (`search_kb`, `get_config_field`)
 run against a real domain port via `ToolNode`; _forced structured-output_ tools
@@ -144,7 +152,9 @@ and A6 remains the durable confirmation flow. Flattening A2/A3 into bare
 **Tools.** Each agent's tools become `bind_tools` + `ToolNode` + conditional edges —
 one uniform, schema-validated path replacing all five hand-parsed blobs (see the
 per-agent table and the two-mechanism note above). A3's multi-field admin answers and
-A6's typed extraction fall out for free; A2 stays single-shot. **A4 uses no tool.**
+A6's typed extraction fall out for free; A2 uses **bounded** ReAct retrieval (≤3
+`search_kb` rounds) plus one reflection pass ([#18](../tickets/18-agent-reasoning-patterns.md)).
+**A4 uses no tool.**
 
 **Session state (STM).** A `PostgresSaver` checkpointer holds thread-scoped state,
 keyed `thread_id = f"{user_id}:{subject_id}:{session_start_ts}"` (the session token is
@@ -364,7 +374,8 @@ ticket, which holds the full detail.
    read/classify/propose only; `subject_id`/`user_id` from `Runtime`; abstention explicit
    everywhere; enums from `domain/models.py`. Accepted deltas: A3 multi-field reads
    (single-field regex dropped) with deterministic provenance; A2 model-formulated query
-   but **single-shot** (`k=5`, graph-enforced `search_kb → tutor_answer`). A4 becomes a
+   with **single-shot** retrieval in this migration step (`k=5`; bounded multi-hop +
+   reflection land later in [#18](../tickets/18-agent-reasoning-patterns.md)). A4 becomes a
    small scheduler-driven `StateGraph` in `graph/agents/a4_follow_up/`, drafting via `ChatOpenAI`;
    its scheduler remains a driving adapter in `adapters/` behind
    `FollowUpCycleRunner`/`DigestBuilder` ports promoted to `domain/ports/`. A4's
@@ -454,7 +465,8 @@ ticket, which holds the full detail.
   the architecture instead of being bolted on.
 - One uniform, schema-validated tool path replaces five hand-parsed ones; A3 answers
   mixed admin questions, A6's heaviest parser shrinks to a typed schema, A2 gains a
-  model-formulated query (still single-shot).
+  model-formulated query and (via [#18](../tickets/18-agent-reasoning-patterns.md))
+  bounded multi-hop retrieval with light reflection.
 - Durable `interrupt`/`resume` replaces the fragile 24h draft store.
 
 **Negative / trade-offs**
@@ -477,8 +489,9 @@ ticket, which holds the full detail.
 Recorded here so the destination stays fixed; each may return as its own future effort.
 
 - **Streaming** (`stream_mode="messages"`) — a new capability, not behavior-preserving.
-- **A2 adaptive multi-hop retrieval** — a behavior change beyond the destination; A2
-  ports to the tool path but stays single-shot.
+- **A2 unbounded / adaptive multi-hop retrieval** — rejected; [#18](../tickets/18-agent-reasoning-patterns.md)
+  adopts only **bounded** ReAct (≤3 `search_kb` rounds + one reflection). Open-ended
+  planners and unbounded tool loops remain out of scope.
 - **`RecursiveCharacterTextSplitter` + overlap for KB chunking** — a retrieval-quality
   upgrade orthogonal to the LangGraph move (ADR-0003 indexing path), needing a reindex +
   retrieval eval; it would also push chunking out of the SDK-free core.

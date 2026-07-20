@@ -3,131 +3,270 @@
 from __future__ import annotations
 
 import re
+from typing import Any, Literal
 
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
-from langchain_core.runnables import RunnableConfig
-from langgraph.prebuilt import ToolNode
-from langgraph.runtime import Runtime, get_runtime
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
+from langchain_core.messages.tool import ToolCall
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from langgraph.runtime import Runtime
 
+from discord_bot.domain.assistance_mode_rules import draft_violates_assistance_mode
 from discord_bot.domain.kb import KbMaterial
 from discord_bot.domain.models import AssistanceMode
 from discord_bot.domain.turn import SpecialistReply, ValidatedCode
 from discord_bot.graph.agents.a2_tutor.prompts import (
+    _ANSWER_SYSTEM,
     _MODE_INSTRUCTIONS,
-    _SEARCH_SYSTEM,
-    _TUTOR_SYSTEM,
+    _REACT_SYSTEM,
+    _REVISE_SYSTEM,
     NO_MATERIAL_BODY,
     RETRIEVAL_UNAVAILABLE_BODY,
     UNAVAILABLE_BODY,
 )
 from discord_bot.graph.agents.a2_tutor.state import (
+    MAX_SEARCH_ROUNDS,
     A2Context,
     A2State,
+    CritiqueResult,
     TutorAnswerArguments,
     _SearchCompleted,
-    _SearchOutcome,
-    _SearchToolState,
     _SearchUnavailable,
 )
 from discord_bot.graph.agents.a2_tutor.tools import SearchKbArguments, search_kb
-from discord_bot.graph.tool_calling import (
-    invoke_tool_model,
-    structured_tool_call,
-    validated_tool_arguments,
-)
+from discord_bot.graph.tool_calling import invoke_tool_model, structured_tool_call
 
 MAX_TOPIC_CHARS = 80
 _NATURAL_LANGUAGE_TOPIC = re.compile(r"^[^\W\d_]+(?:\s+[^\W\d_]+)*$", re.UNICODE)
+_TUTOR_ANSWER_TOOL_NAME = convert_to_openai_tool(TutorAnswerArguments)["function"]["name"]
+_A2_REACT_TOOLS: tuple[Any, ...] = (search_kb, TutorAnswerArguments)
 
-_SEARCH_TOOL_NODE = ToolNode([search_kb])
+RouteAfterModel = Literal["tools", "critique", "answer", "finalize"]
+RouteAfterCollect = Literal["model", "answer", "finalize"]
+RouteAfterCritique = Literal["revise", "finalize"]
 
 
-async def search_kb_node(
-    state: A2State,
-    config: RunnableConfig,
-) -> dict[str, _SearchOutcome]:
-    """Force and execute exactly one model-formulated KB query."""
-    # This node needs RunnableConfig to pass the current Runtime into ToolNode,
-    # so retrieve the same injected Runtime from LangGraph's execution context.
-    runtime = get_runtime(A2Context)
+async def model_node(state: A2State, runtime: Runtime[A2Context]) -> dict[str, Any]:
+    """One bounded ReAct turn: search_kb and/or structured tutor_answer."""
+    search_count = state.get("search_count", 0)
+    remaining = MAX_SEARCH_ROUNDS - search_count
+    assistance_mode = state.get("assistance_mode", AssistanceMode.NORMAL)
+    messages = _react_messages(
+        state=state,
+        assistance_mode=assistance_mode,
+        validated_code=runtime.context.validated_code,
+        max_chars_per_material=runtime.context.max_chars_per_material,
+        remaining_searches=remaining,
+    )
+
+    if remaining <= 0:
+        return {}
+
     response = await invoke_tool_model(
         model=runtime.context.chat_model,
-        tools=(search_kb,),
-        tool_choice="search_kb",
-        messages=(
-            SystemMessage(content=_SEARCH_SYSTEM),
-            HumanMessage(content=state["message"]),
-        ),
+        tools=_A2_REACT_TOOLS,
+        tool_choice="required" if search_count == 0 else "auto",
+        messages=messages,
     )
     if response is None:
-        return {"search_outcome": _SearchUnavailable()}
-    if (
-        validated_tool_arguments(
-            response,
-            tool_name="search_kb",
-            schema=SearchKbArguments,
-        )
-        is None
-    ):
-        return {"search_outcome": _SearchUnavailable()}
+        return {"messages": [AIMessage(content="")]}
 
-    tool_input: _SearchToolState = {"messages": [response]}
-    try:
-        result = await _SEARCH_TOOL_NODE.ainvoke(tool_input, config=config)
-    except Exception:
-        return {"search_outcome": _SearchUnavailable()}
-    tool_messages = result.get("messages", ())
-    if len(tool_messages) != 1 or not isinstance(tool_messages[0], ToolMessage):
-        return {"search_outcome": _SearchUnavailable()}
-    artifact = tool_messages[0].artifact
-    if not isinstance(artifact, (_SearchCompleted, _SearchUnavailable)):
-        return {"search_outcome": _SearchUnavailable()}
-    return {"search_outcome": artifact}
+    search_calls, draft = _bounded_react_calls(
+        response.tool_calls,
+        remaining_searches=remaining,
+    )
+    updates: dict[str, Any] = {
+        "messages": [AIMessage(content=response.content, tool_calls=search_calls)],
+    }
+    if draft is not None:
+        updates["draft"] = draft
+    return updates
 
 
-async def tutor_answer_node(
-    state: A2State,
-    runtime: Runtime[A2Context],
-) -> dict[str, SpecialistReply]:
-    """Force one structured answer from the retrieved material, then terminate."""
+def route_after_model(state: A2State) -> RouteAfterModel:
+    """Execute search tools, critique a draft, force an answer, or fail closed."""
+    if state.get("draft") is not None:
+        return "critique"
+    last = state.get("messages", [])[-1] if state.get("messages") else None
+    if isinstance(last, AIMessage) and last.tool_calls:
+        return "tools"
+    if state.get("materials"):
+        return "answer"
+    return "finalize"
+
+
+async def collect_tool_results(state: A2State) -> dict[str, Any]:
+    """Merge ToolNode search artifacts into the accumulated retrieved set."""
+    tool_messages: list[ToolMessage] = []
+    for message in reversed(state.get("messages", [])):
+        if isinstance(message, AIMessage):
+            break
+        if isinstance(message, ToolMessage):
+            tool_messages.append(message)
+    tool_messages.reverse()
+
+    materials = list(state.get("materials", ()))
+    seen = {(material.material_id, material.source_version) for material in materials}
+    search_count = state.get("search_count", 0)
+    retrieval_unavailable = state.get("retrieval_unavailable", False)
+    executed = 0
+
+    for message in tool_messages:
+        artifact = message.artifact
+        if isinstance(artifact, _SearchUnavailable):
+            retrieval_unavailable = True
+            executed += 1
+            continue
+        if not isinstance(artifact, _SearchCompleted):
+            retrieval_unavailable = True
+            executed += 1
+            continue
+        executed += 1
+        for material in artifact.materials:
+            key = (material.material_id, material.source_version)
+            if key in seen:
+                continue
+            materials.append(material)
+            seen.add(key)
+
+    return {
+        "materials": tuple(materials),
+        "search_count": search_count + executed,
+        "retrieval_unavailable": retrieval_unavailable,
+    }
+
+
+def route_after_collect(state: A2State) -> RouteAfterCollect:
+    """Continue ReAct, force an answer at the cap, or stop on hard retrieval failure."""
+    materials = state.get("materials", ())
+    if state.get("retrieval_unavailable") and not materials:
+        return "finalize"
+    if state.get("search_count", 0) >= MAX_SEARCH_ROUNDS:
+        return "answer"
+    return "model"
+
+
+async def answer_node(state: A2State, runtime: Runtime[A2Context]) -> dict[str, Any]:
+    """Force one structured answer once retrieval is done or capped."""
+    if state.get("draft") is not None:
+        return {}
+    materials = state.get("materials", ())
+    if not materials:
+        return {}
+
     assistance_mode = state.get("assistance_mode", AssistanceMode.NORMAL)
-    outcome = state.get("search_outcome", _SearchUnavailable())
-    if isinstance(outcome, _SearchUnavailable):
+    parsed = await structured_tool_call(
+        model=runtime.context.chat_model,
+        schema=TutorAnswerArguments,
+        messages=_answer_messages(
+            message=state["message"],
+            materials=materials,
+            assistance_mode=assistance_mode,
+            max_chars_per_material=runtime.context.max_chars_per_material,
+            validated_code=runtime.context.validated_code,
+        ),
+    )
+    return {"draft": parsed}
+
+
+def critique_node(state: A2State) -> dict[str, CritiqueResult]:
+    """Deterministic citation + assistance-mode critique (at most one revise follows)."""
+    draft = state.get("draft")
+    if draft is None:
+        return {"critique": CritiqueResult(passed=False, reason="missing draft")}
+    if draft.handoff:
+        return {"critique": CritiqueResult(passed=True)}
+
+    materials = state.get("materials", ())
+    assistance_mode = state.get("assistance_mode", AssistanceMode.NORMAL)
+    if not draft.body.strip():
+        return {"critique": CritiqueResult(passed=False, reason="empty body")}
+    if not _citations_subset_of_retrieved(used=tuple(draft.used), material_count=len(materials)):
+        return {
+            "critique": CritiqueResult(
+                passed=False,
+                reason="cited materials must be a subset of the retrieved set",
+            )
+        }
+    if draft_violates_assistance_mode(body=draft.body, assistance_mode=assistance_mode):
+        return {
+            "critique": CritiqueResult(
+                passed=False,
+                reason="draft violates the active assistance_mode constraints",
+            )
+        }
+    return {"critique": CritiqueResult(passed=True)}
+
+
+def route_after_critique(state: A2State) -> RouteAfterCritique:
+    """Revise once on critique failure; never loop reflection."""
+    critique = state.get("critique")
+    if (
+        critique is not None
+        and not critique.passed
+        and not state.get("revise_used", False)
+        and state.get("materials")
+    ):
+        return "revise"
+    return "finalize"
+
+
+async def revise_node(state: A2State, runtime: Runtime[A2Context]) -> dict[str, Any]:
+    """One revise pass driven by the critique reason; no second reflection."""
+    draft = state.get("draft")
+    critique = state.get("critique")
+    materials = state.get("materials", ())
+    if draft is None or critique is None or not materials:
+        return {"revise_used": True}
+
+    assistance_mode = state.get("assistance_mode", AssistanceMode.NORMAL)
+    parsed = await structured_tool_call(
+        model=runtime.context.chat_model,
+        schema=TutorAnswerArguments,
+        messages=_revise_messages(
+            message=state["message"],
+            materials=materials,
+            draft=draft,
+            critique_reason=critique.reason or "revise the draft",
+            assistance_mode=assistance_mode,
+            max_chars_per_material=runtime.context.max_chars_per_material,
+            validated_code=runtime.context.validated_code,
+        ),
+    )
+    updates: dict[str, Any] = {"revise_used": True}
+    if parsed is not None:
+        updates["draft"] = parsed
+    return updates
+
+
+def finalize_node(state: A2State, runtime: Runtime[A2Context]) -> dict[str, SpecialistReply]:
+    """Build the specialist candidate reply; policy/dispatcher stay outside."""
+    materials = state.get("materials", ())
+    if state.get("retrieval_unavailable") and not materials:
         return {
             "reply": SpecialistReply(
                 body=RETRIEVAL_UNAVAILABLE_BODY,
                 handoff_required=False,
             )
         }
-    if not outcome.materials:
-        return {
-            "reply": SpecialistReply(
-                body=NO_MATERIAL_BODY,
-                handoff_required=False,
-            )
-        }
 
-    parsed = await structured_tool_call(
-        model=runtime.context.chat_model,
-        schema=TutorAnswerArguments,
-        messages=_answer_messages(
-            message=state["message"],
-            materials=outcome.materials,
-            assistance_mode=assistance_mode,
-            max_chars_per_material=runtime.context.max_chars_per_material,
-            validated_code=runtime.context.validated_code,
-        ),
-    )
-    if parsed is None:
-        return {
-            "reply": SpecialistReply(
-                body=UNAVAILABLE_BODY,
-                handoff_required=False,
-            )
-        }
-    if parsed.handoff:
+    draft = state.get("draft")
+    if draft is not None and draft.handoff:
         return {"reply": SpecialistReply(body="", handoff_required=True)}
-    if not parsed.body.strip():
+
+    if not materials:
+        if state.get("search_count", 0) > 0:
+            return {
+                "reply": SpecialistReply(
+                    body=NO_MATERIAL_BODY,
+                    handoff_required=False,
+                )
+            }
         return {
             "reply": SpecialistReply(
                 body=UNAVAILABLE_BODY,
@@ -135,18 +274,88 @@ async def tutor_answer_node(
             )
         }
 
-    cited = _cited_materials(outcome.materials, tuple(parsed.used))
+    if draft is None or not draft.body.strip():
+        return {
+            "reply": SpecialistReply(
+                body=UNAVAILABLE_BODY,
+                handoff_required=False,
+            )
+        }
+
+    assistance_mode = state.get("assistance_mode", AssistanceMode.NORMAL)
+    cited = _cited_materials(materials, tuple(draft.used))
     return {
         "reply": SpecialistReply(
-            body=f"{parsed.body.strip()}\n\n{_citation_line(cited)}",
+            body=f"{draft.body.strip()}\n\n{_citation_line(cited)}",
             handoff_required=False,
             requested_assistance_mode=assistance_mode,
             proposed_memory_topic=_validated_topic(
-                parsed.topic,
+                draft.topic,
                 validated_code=runtime.context.validated_code,
             ),
         )
     }
+
+
+def _bounded_react_calls(
+    calls: list[ToolCall],
+    *,
+    remaining_searches: int,
+) -> tuple[list[ToolCall], TutorAnswerArguments | None]:
+    search_calls: list[ToolCall] = []
+    draft: TutorAnswerArguments | None = None
+    searches_left = remaining_searches
+    for call in calls:
+        name = call["name"]
+        if name == "search_kb":
+            if searches_left <= 0 or draft is not None:
+                continue
+            try:
+                SearchKbArguments.model_validate(call["args"])
+            except ValueError:
+                continue
+            search_calls.append(call)
+            searches_left -= 1
+        elif name == _TUTOR_ANSWER_TOOL_NAME:
+            if draft is not None:
+                continue
+            try:
+                draft = TutorAnswerArguments.model_validate(call["args"])
+            except ValueError:
+                continue
+    return search_calls, draft
+
+
+def _react_messages(
+    *,
+    state: A2State,
+    assistance_mode: AssistanceMode,
+    validated_code: ValidatedCode | None,
+    max_chars_per_material: int,
+    remaining_searches: int,
+) -> list[BaseMessage]:
+    materials = state.get("materials", ())
+    catalog = _material_catalog(materials, max_chars_per_material=max_chars_per_material)
+    # Keep current-message code out of the first retrieval turn so it cannot shape
+    # the embedding query; expose it on later ReAct turns once materials exist.
+    include_code = bool(materials) or state.get("search_count", 0) > 0
+    code_context = _code_context(validated_code) if include_code else ""
+    history = [
+        message
+        for message in state.get("messages", [])
+        if isinstance(message, (AIMessage, ToolMessage))
+    ]
+    return [
+        SystemMessage(content=_REACT_SYSTEM + _MODE_INSTRUCTIONS.get(assistance_mode, "")),
+        HumanMessage(
+            content=(
+                f"Búsquedas restantes: {remaining_searches}.\n\n"
+                f"Extractos recuperados hasta ahora:\n{catalog}\n\n"
+                f"Mensaje del estudiante:\n{state['message']}{code_context}"
+            )
+        ),
+        *history,
+    ]
 
 
 def _answer_messages(
@@ -157,27 +366,72 @@ def _answer_messages(
     max_chars_per_material: int,
     validated_code: ValidatedCode | None = None,
 ) -> list[BaseMessage]:
-    sections = []
-    for index, material in enumerate(materials, start=1):
-        excerpt = material.content_text[:max_chars_per_material]
-        sections.append(f"[{index}] ({_material_label(material)})\n{excerpt}")
-    joined = "\n\n".join(sections)
-    code_context = (
-        f"\n\nCódigo validado del mensaje actual:\n{validated_code.text}"
-        if validated_code is not None
-        else ""
-    )
+    catalog = _material_catalog(materials, max_chars_per_material=max_chars_per_material)
+    code_context = _code_context(validated_code)
     return [
         SystemMessage(
-            content=_TUTOR_SYSTEM + _MODE_INSTRUCTIONS.get(assistance_mode, ""),
+            content=_ANSWER_SYSTEM + _MODE_INSTRUCTIONS.get(assistance_mode, ""),
         ),
         HumanMessage(
             content=(
-                f"Extractos de la base de conocimiento:\n{joined}\n\n"
+                f"Extractos de la base de conocimiento:\n{catalog}\n\n"
                 f"Mensaje del estudiante:\n{message}{code_context}"
             )
         ),
     ]
+
+
+def _revise_messages(
+    *,
+    message: str,
+    materials: tuple[KbMaterial, ...],
+    draft: TutorAnswerArguments,
+    critique_reason: str,
+    assistance_mode: AssistanceMode,
+    max_chars_per_material: int,
+    validated_code: ValidatedCode | None,
+) -> list[BaseMessage]:
+    catalog = _material_catalog(materials, max_chars_per_material=max_chars_per_material)
+    code_context = _code_context(validated_code)
+    return [
+        SystemMessage(content=_REVISE_SYSTEM + _MODE_INSTRUCTIONS.get(assistance_mode, "")),
+        HumanMessage(
+            content=(
+                f"Extractos de la base de conocimiento:\n{catalog}\n\n"
+                f"Mensaje del estudiante:\n{message}{code_context}\n\n"
+                f"Borrador previo:\n"
+                f"body={draft.body!r}\nhandoff={draft.handoff}\n"
+                f"used={draft.used}\ntopic={draft.topic!r}\n\n"
+                f"Crítica a corregir: {critique_reason}"
+            )
+        ),
+    ]
+
+
+def _material_catalog(
+    materials: tuple[KbMaterial, ...],
+    *,
+    max_chars_per_material: int,
+) -> str:
+    if not materials:
+        return "(ninguno)"
+    sections: list[str] = []
+    for index, material in enumerate(materials, start=1):
+        excerpt = material.content_text[:max_chars_per_material]
+        sections.append(f"[{index}] ({_material_label(material)})\n{excerpt}")
+    return "\n\n".join(sections)
+
+
+def _code_context(validated_code: ValidatedCode | None) -> str:
+    if validated_code is None:
+        return ""
+    return f"\n\nCódigo validado del mensaje actual:\n{validated_code.text}"
+
+
+def _citations_subset_of_retrieved(*, used: tuple[int, ...], material_count: int) -> bool:
+    if not used:
+        return True
+    return all(1 <= index <= material_count for index in used)
 
 
 def _validated_topic(

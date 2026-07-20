@@ -33,6 +33,7 @@ from discord_bot.adapters.discord import (
     TeacherCommandGateway,
     public_mention_intents,
 )
+from discord_bot.adapters.discord.dm_message_path import DmMessagePath
 from discord_bot.adapters.llm import (
     ChatModelCrisisLevelLlm,
     OpenAITextEmbeddingClient,
@@ -403,36 +404,47 @@ def build_live_discord_client(
             guild_provisioning_gateway=DiscordGuildProvisioningGateway(client),
             outbound_dispatcher=outbound_dispatcher,
         )
+        subject_router = InMemorySubjectRouter(
+            subject_registry,
+            dm_candidate_resolver=dm_candidate_resolver,
+        )
+        turn_handler = SessionTurnRunner(
+            graph=turn_graph,
+            session_memory=session_memory,
+            safety_classifier=safety_classifier,
+            a1=a1,
+            output_policy=output_policy,
+            outbound_dispatcher=outbound_dispatcher,
+            specialists=specialists,
+            crisis_escalation=crisis_escalation,
+            assistance_mode_resolver=ConfigStoreOutputPolicy(config_store),
+        )
+        input_extractor = CurrentMessageInputExtractor()
+        dm_message_path = DmMessagePath(
+            subject_router=subject_router,
+            subject_registry=subject_registry,
+            turn_handler=turn_handler,
+            input_extractor=input_extractor,
+            dm_disambiguation_store=dm_disambiguation_store,
+            dm_binding=dm_binding,
+            outbound_dispatcher=outbound_dispatcher,
+            subject_choice_interpreter=a1,
+            dm_transfer_handler=_DmTransferHandler(
+                safety_classifier=safety_classifier,
+                output_policy=output_policy,
+                outbound_dispatcher=outbound_dispatcher,
+            ),
+        )
         return StudentClientDeps(
             gateway=StudentMessageGateway(
-                subject_router=InMemorySubjectRouter(
-                    subject_registry,
-                    dm_candidate_resolver=dm_candidate_resolver,
-                ),
+                subject_router=subject_router,
                 subject_registry=subject_registry,
-                turn_handler=SessionTurnRunner(
-                    graph=turn_graph,
-                    session_memory=session_memory,
-                    safety_classifier=safety_classifier,
-                    a1=a1,
-                    output_policy=output_policy,
-                    outbound_dispatcher=outbound_dispatcher,
-                    specialists=specialists,
-                    crisis_escalation=crisis_escalation,
-                    assistance_mode_resolver=ConfigStoreOutputPolicy(config_store),
-                ),
-                dm_disambiguation_store=dm_disambiguation_store,
-                dm_binding=dm_binding,
+                turn_handler=turn_handler,
                 outbound_dispatcher=outbound_dispatcher,
-                subject_choice_interpreter=a1,
                 crisis_command_handler=crisis_escalation,
                 teacher_material_command_handler=command_gateways.teacher,
-                dm_transfer_handler=_DmTransferHandler(
-                    safety_classifier=safety_classifier,
-                    output_policy=output_policy,
-                    outbound_dispatcher=outbound_dispatcher,
-                ),
-                input_extractor=CurrentMessageInputExtractor(),
+                dm_message_path=dm_message_path,
+                input_extractor=input_extractor,
             ),
             teacher_command_gateway=command_gateways.teacher,
             follow_up_command_gateway=command_gateways.follow_up,
