@@ -17,7 +17,7 @@ from discord_bot.adapters.discord.subject_switch_command_gateway import (
 from discord_bot.adapters.discord.teacher_command_gateway import TeacherCommandGateway
 from discord_bot.adapters.discord.teacher_document_extraction import (
     TeacherDocumentRejected,
-    extract_from_attachment,
+    resolve_teacher_text_and_attachment,
 )
 from discord_bot.domain.crisis import (
     CRISIS_ESCALATION_LEVELS,
@@ -75,8 +75,13 @@ FEEDBACK_UNAVAILABLE_REPLY = (
 
 MISSING_MATERIAL_REPLY = (
     "No recibí contenido: escribí el material en `contenido` o adjuntá un "
-    "archivo .txt/.md en `archivo`."
+    "archivo .txt/.md/.pdf/.docx en `archivo`."
 )
+MISSING_CATEDRA_REPLY = (
+    "No recibí contenido: escribí las novedades en `texto` o adjuntá un "
+    "archivo .txt/.md/.pdf/.docx en `archivo`."
+)
+TEACHER_ATTACHMENT_HELP = "Documento .txt, .md, .pdf o .docx (opcional)"
 
 _FEEDBACK_COMMAND_PREFIX = "/feedback "
 
@@ -262,18 +267,34 @@ class SlashCommandIngress:
             name="actualizar-catedra",
             description="Proponer actualización de configuración oficial de la cátedra",
         )
-        @app_commands.describe(texto="Texto con las novedades (fechas, reglas, modalidad)")
-        async def actualizar_catedra(interaction: discord.Interaction, texto: str) -> None:
-            await _run_ephemeral(
-                interaction,
-                lambda: gateway.handle_actualizar_catedra(
-                    guild_id=_guild_id(interaction),
-                    channel_id=str(interaction.channel_id),
-                    user_id=str(interaction.user.id),
-                    role_ids=_interaction_role_ids(interaction),
-                    text=texto,
-                ),
+        @app_commands.describe(
+            texto="Novedades (fechas, reglas, modalidad); opcional si hay archivo",
+            archivo=TEACHER_ATTACHMENT_HELP,
+        )
+        async def actualizar_catedra(
+            interaction: discord.Interaction,
+            texto: str | None = None,
+            archivo: discord.Attachment | None = None,
+        ) -> None:
+            await interaction.response.defer(ephemeral=True)
+            resolved = await resolve_teacher_text_and_attachment(
+                inline_text=texto,
+                attachment=archivo,
             )
+            if resolved is None:
+                await interaction.followup.send(MISSING_CATEDRA_REPLY, ephemeral=True)
+                return
+            if isinstance(resolved, TeacherDocumentRejected):
+                await interaction.followup.send(resolved.body, ephemeral=True)
+                return
+            reply = await gateway.handle_actualizar_catedra(
+                guild_id=_guild_id(interaction),
+                channel_id=str(interaction.channel_id),
+                user_id=str(interaction.user.id),
+                role_ids=_interaction_role_ids(interaction),
+                text=resolved.text,
+            )
+            await interaction.followup.send(reply, ephemeral=True)
 
         @app_commands.command(
             name="confirmar-catedra",
@@ -307,7 +328,7 @@ class SlashCommandIngress:
         @app_commands.describe(
             contenido="Texto del material (opcional si adjuntás un archivo)",
             fuente="Etiqueta de la fuente (opcional)",
-            archivo="Documento .txt o .md con el material (opcional)",
+            archivo=TEACHER_ATTACHMENT_HELP,
         )
         async def incorporar_material(
             interaction: discord.Interaction,
@@ -316,25 +337,23 @@ class SlashCommandIngress:
             archivo: discord.Attachment | None = None,
         ) -> None:
             await interaction.response.defer(ephemeral=True)
-            content = (contenido or "").strip()
-            source_label = fuente
-            if archivo is not None:
-                extraction = await extract_from_attachment(archivo)
-                if isinstance(extraction, TeacherDocumentRejected):
-                    await interaction.followup.send(extraction.body, ephemeral=True)
-                    return
-                content = extraction.text
-                source_label = fuente or extraction.source_label
-            if not content:
+            resolved = await resolve_teacher_text_and_attachment(
+                inline_text=contenido,
+                attachment=archivo,
+            )
+            if resolved is None:
                 await interaction.followup.send(MISSING_MATERIAL_REPLY, ephemeral=True)
+                return
+            if isinstance(resolved, TeacherDocumentRejected):
+                await interaction.followup.send(resolved.body, ephemeral=True)
                 return
             reply = await gateway.handle_incorporar_material(
                 guild_id=_guild_id(interaction),
                 channel_id=str(interaction.channel_id),
                 user_id=str(interaction.user.id),
                 role_ids=_interaction_role_ids(interaction),
-                content=content,
-                source_label=source_label,
+                content=resolved.text,
+                source_label=fuente or resolved.source_label,
             )
             await interaction.followup.send(reply, ephemeral=True)
 

@@ -20,6 +20,7 @@ from discord_bot.adapters.discord.message_helpers import (
 from discord_bot.adapters.discord.teacher_document_extraction import (
     TeacherDocumentRejected,
     extract_from_attachment,
+    merge_teacher_text_sources,
 )
 from discord_bot.domain.crisis import (
     CrisisThreadCommandRequest,
@@ -262,7 +263,8 @@ class StudentMessageGateway:
         first, _, rest = stripped.partition(" ")
         if first.lower() != "incorporar":
             return False
-        content = rest.strip()
+        inline_text = rest.strip()
+        content = inline_text
         source_label: str | None = None
 
         attachment = first_attachment(message)
@@ -275,7 +277,10 @@ class StudentMessageGateway:
                     user_id=UserId(str(message.author.id)),
                 )
                 return True
-            content = extraction.text
+            content = merge_teacher_text_sources(
+                inline_text=inline_text,
+                extracted_text=extraction.text,
+            )
             source_label = extraction.source_label
 
         guild = message.guild

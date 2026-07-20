@@ -32,16 +32,19 @@ Check off everything below before running the bot.
 cp .env.example .env
 ```
 
-Fill in these **required** values:
+Fill in these values (see [`.env.example`](.env.example) for the full list):
 
 | Variable | What to put |
 | -------- | ----------- |
 | `DISCORD_TOKEN` | Bot token from the Developer Portal |
-| `DATABASE_URL` | `postgresql+psycopg://user:password@localhost:5432/discord_bot` (matches Compose Postgres) |
-| `LITELLM_MODEL_DEFAULT` | LiteLLM alias, e.g. `openai/gpt-5-mini` |
+| `DATABASE_URL` | `postgresql+psycopg://user:password@localhost:5432/discord_bot` (matches Compose Postgres; Compose overrides host to `postgres`) |
+| `LITELLM_MODEL_DEFAULT` | Chat model id as listed by your proxy `/v1/models` (e.g. `gpt-4.1-mini` or `openai/gpt-5-mini`) |
 | `LITELLM_BASE_URL` | LiteLLM proxy OpenAI-compatible endpoint, e.g. `https://your-litellm-proxy/v1` |
 | `LITELLM_API_KEY` | API key for the LiteLLM proxy |
-| `OPENAI_API_KEY` | Provider key for your chosen model (when the proxy forwards to that provider) |
+| `LITELLM_EMBEDDING_MODEL` | Embedding model for A2 KB search / material indexing (e.g. `text-embedding-3-small`) |
+| `OPENAI_API_KEY` | Optional provider key if your proxy forwards to that provider |
+| `LITELLM_MODEL_REVIEW` | Optional; falls back to `LITELLM_MODEL_DEFAULT` |
+| `LANGSMITH_*` | Tracing off by default; set `LANGSMITH_API_KEY` / `LANGSMITH_PROJECT` only if you enable tracing |
 
 > **Secrets:** never commit `.env` or live credentials. Team-shared dev secrets go through a secure channel, not the repo.
 
@@ -116,7 +119,7 @@ The admin specialist (A3) reads **Config Store**. Without these rows, `OutputPol
 - `active_evaluables` — required; `[]` is valid
 - At least one admin field (e.g. `dates`) for A3 to cite
 
-**Production:** teachers post `/actualizar-catedra <texto>` in the teacher-material channel; A6 proposes a draft and publishes after confirmation.
+**Production:** in `bot-material-docente`, teachers run `/actualizar-catedra` with text and/or a `.txt`/`.md`/`.pdf`/`.docx` attachment (PDF must have a text layer; no OCR). A6 proposes a Config draft from that content; publish only after `/confirmar-catedra`. Use `/incorporar-material` (same file types) for pedagogical KB material — see [`docs/critical-flows.md`](docs/critical-flows.md).
 
 **Local demo (SQL):** replace `your-subject-id` with your `subject_id`:
 

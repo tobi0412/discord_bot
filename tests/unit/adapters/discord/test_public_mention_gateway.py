@@ -829,6 +829,40 @@ async def test_bot_incorporar_with_text_attachment_extracts_document() -> None:
     ]
 
 
+async def test_bot_incorporar_merges_inline_text_with_attachment() -> None:
+    handler = RecordingTurnHandler()
+    material_handler = RecordingMaterialHandler()
+    gateway = _material_gateway(handler=handler, material_handler=material_handler)
+    message = FakeMessage(
+        content="<@99> incorporar Nota docente",
+        guild_id="guild-1",
+        channel_id="101",
+        author_id="teacher-7",
+        mention_ids=("99",),
+        role_ids=("teacher-role",),
+    )
+    message.attachments = (
+        FakeAttachment(
+            filename="apunte.txt",
+            size=12,
+            data=b"Texto del archivo",
+        ),
+    )
+
+    handled = await gateway.handle_message(message=message, bot_user_id="99")
+
+    assert handled is True
+    assert material_handler.calls == [
+        {
+            "guild_id": "guild-1",
+            "channel_id": "101",
+            "user_id": "teacher-7",
+            "content": "Nota docente\n\nTexto del archivo",
+            "source_label": "apunte.txt",
+        }
+    ]
+
+
 async def test_bot_incorporar_with_unsupported_attachment_is_rejected_without_ingest() -> None:
     handler = RecordingTurnHandler()
     material_handler = RecordingMaterialHandler()
@@ -853,7 +887,7 @@ async def test_bot_incorporar_with_unsupported_attachment_is_rejected_without_in
         mention_ids=("99",),
         role_ids=("teacher-role",),
     )
-    message.attachments = (FakeAttachment(filename="programa.pdf", size=64, data=b"%PDF-1.7"),)
+    message.attachments = (FakeAttachment(filename="clase.pptx", size=64, data=b"PK"),)
 
     handled = await gateway.handle_message(message=message, bot_user_id="99")
 
@@ -861,7 +895,7 @@ async def test_bot_incorporar_with_unsupported_attachment_is_rejected_without_in
     assert material_handler.calls == []
     assert len(dispatcher.publishes) == 1
     assert dispatcher.publishes[0].publish_target.channel_id == "101"
-    assert ".txt" in dispatcher.publishes[0].body
+    assert ".pdf" in dispatcher.publishes[0].body
 
 
 async def test_material_channel_mention_without_incorporar_keyword_is_ignored() -> None:
