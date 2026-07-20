@@ -51,7 +51,7 @@ async def test_fresh_guild_provisioning_persists_complete_subject_registration()
     assert await registry.subject_for_guild(GuildId("guild-1")) == registration.subject_id
 
 
-async def test_existing_guild_is_idempotent_and_does_not_reprovision() -> None:
+async def test_existing_guild_is_idempotent_and_resyncs_discord_surfaces() -> None:
     registration = make_subject_registration(
         subject_id=SubjectId("math"),
         guild_id=GuildId("guild-1"),
@@ -68,7 +68,8 @@ async def test_existing_guild_is_idempotent_and_does_not_reprovision() -> None:
     result = await service.provision_guild(guild_id=GuildId("guild-1"))
 
     assert result == SubjectProvisioningAlreadyExists(registration=registration)
-    assert gateway.calls == []
+    assert gateway.calls == [GuildId("guild-1")]
+    assert await registry.list_subject_registrations() == (registration,)
 
 
 async def test_missing_discord_permissions_return_blocked_without_registry_write() -> None:

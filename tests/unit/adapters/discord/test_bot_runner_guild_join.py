@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import PropertyMock, patch
+
 import discord
 
 from discord_bot.adapters.discord.bot_runner import StudentMentionDiscordClient
@@ -32,6 +34,37 @@ async def test_on_guild_join_handler_failure_is_contained() -> None:
     )
 
     await client.on_guild_join(FakeGuild("123"))
+
+
+async def test_on_ready_syncs_guild_surfaces_once() -> None:
+    handler = RecordingGuildJoinHandler()
+    client = StudentMentionDiscordClient(
+        intents=discord.Intents.default(),
+        guild_surface_sync_handler=handler,
+    )
+
+    with patch.object(
+        StudentMentionDiscordClient,
+        "guilds",
+        new_callable=PropertyMock,
+        return_value=[FakeGuild("111"), FakeGuild("222")],
+    ):
+        await client.on_ready()
+        await client.on_ready()
+
+    assert handler.guild_ids == ["111", "222"]
+
+
+async def test_on_ready_without_surface_sync_handler_is_ignored() -> None:
+    client = StudentMentionDiscordClient(intents=discord.Intents.default())
+
+    with patch.object(
+        StudentMentionDiscordClient,
+        "guilds",
+        new_callable=PropertyMock,
+        return_value=[FakeGuild("111")],
+    ):
+        await client.on_ready()
 
 
 class RecordingGuildJoinHandler:

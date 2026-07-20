@@ -28,9 +28,9 @@ async def test_existing_channels_and_roles_are_discovered_without_creation() -> 
         guild_id=123,
         name="Sistemas Multiagente",
         roles=[
-            FakeRole(1, STUDENT_ROLE_NAME),
-            FakeRole(2, TEACHER_ROLE_NAME),
-            FakeRole(3, ASSISTANT_ROLE_NAME),
+            FakeRole(1, STUDENT_ROLE_NAME, position=10),
+            FakeRole(2, TEACHER_ROLE_NAME, position=20),
+            FakeRole(3, ASSISTANT_ROLE_NAME, position=30),
         ],
         channels=[
             FakeTextChannel(10, STUDENT_PUBLIC_CHANNEL_NAME),
@@ -78,6 +78,73 @@ async def test_missing_channels_and_roles_are_created() -> None:
     ]
 
 
+async def test_teacher_channels_are_created_private_from_students() -> None:
+    """Students must not see teacher surfaces; @everyone is denied view_channel."""
+    guild = FakeGuild(guild_id=123, name="Sistemas Multiagente")
+    gateway = DiscordGuildProvisioningGateway(FakeGuildClient(guild))
+
+    result = await gateway.provision_guild(GuildId("123"))
+
+    assert isinstance(result, GuildSubjectInfrastructure)
+    teacher_role = next(role for role in guild.roles if role.name == TEACHER_ROLE_NAME)
+    assistant_role = next(role for role in guild.roles if role.name == ASSISTANT_ROLE_NAME)
+    teacher_channel_names = {
+        TEACHER_MATERIAL_CHANNEL_NAME,
+        TEACHER_DIGEST_CHANNEL_NAME,
+        TEACHER_CRISIS_CHANNEL_NAME,
+    }
+    for channel in guild.created_channels:
+        if channel.name not in teacher_channel_names:
+            continue
+        overwrites = channel.overwrites
+        assert overwrites[guild.default_role].view_channel is False
+        assert overwrites[teacher_role].view_channel is True
+        assert overwrites[assistant_role].view_channel is True
+        assert overwrites[guild.me].view_channel is True
+        assert guild.default_role in overwrites
+        # Estudiante must not get an allow that would reopen teacher surfaces.
+        student_role = next(role for role in guild.roles if role.name == STUDENT_ROLE_NAME)
+        student_overwrite = overwrites.get(student_role)
+        assert student_overwrite is None or student_overwrite.view_channel is not True
+
+
+async def test_existing_teacher_channels_are_synced_private_from_students() -> None:
+    """Re-provision heals teacher channels that were created without overwrites."""
+    teacher_material = FakeTextChannel(11, TEACHER_MATERIAL_CHANNEL_NAME)
+    teacher_digest = FakeTextChannel(12, TEACHER_DIGEST_CHANNEL_NAME)
+    teacher_crisis = FakeTextChannel(13, TEACHER_CRISIS_CHANNEL_NAME)
+    guild = FakeGuild(
+        guild_id=123,
+        name="Sistemas Multiagente",
+        roles=[
+            FakeRole(1, STUDENT_ROLE_NAME, position=10),
+            FakeRole(2, TEACHER_ROLE_NAME, position=20),
+            FakeRole(3, ASSISTANT_ROLE_NAME, position=30),
+        ],
+        channels=[
+            FakeTextChannel(10, STUDENT_PUBLIC_CHANNEL_NAME),
+            teacher_material,
+            teacher_digest,
+            teacher_crisis,
+        ],
+    )
+    gateway = DiscordGuildProvisioningGateway(FakeGuildClient(guild))
+
+    result = await gateway.provision_guild(GuildId("123"))
+
+    assert isinstance(result, GuildSubjectInfrastructure)
+    assert guild.created_channels == []
+    teacher_role = next(role for role in guild.roles if role.name == TEACHER_ROLE_NAME)
+    for channel in (teacher_material, teacher_digest, teacher_crisis):
+        assert channel.overwrites[guild.default_role].view_channel is False
+        assert channel.overwrites[teacher_role].view_channel is True
+        assert channel.overwrites[guild.me].view_channel is True
+        # Allows before @everyone deny — avoids admin-only lock if staff grant fails.
+        assert channel.permission_targets[-1] is guild.default_role
+        assert guild.me in channel.permission_targets[:-1]
+        assert teacher_role in channel.permission_targets[:-1]
+
+
 async def test_missing_permissions_returns_blocked_with_setup_channel() -> None:
     guild = FakeGuild(
         guild_id=123,
@@ -90,11 +157,49 @@ async def test_missing_permissions_returns_blocked_with_setup_channel() -> None:
 
     result = await gateway.provision_guild(GuildId("123"))
 
-    assert result == GuildProvisioningBlocked(
-        guild_id=GuildId("123"),
-        reason="missing_permissions",
-        setup_channel_id="10",
+    assert isinstance(result, GuildProvisioningBlocked)
+    assert result.guild_id == GuildId("123")
+    assert result.reason == "missing_permissions"
+    assert result.setup_channel_id == "10"
+
+
+async def test_role_above_bot_returns_hierarchy_blocked() -> None:
+    guild = FakeGuild(
+        guild_id=123,
+        name="Sistemas Multiagente",
+        bot_top_position=5,
+        roles=[
+            FakeRole(1, STUDENT_ROLE_NAME, position=1),
+            FakeRole(2, TEACHER_ROLE_NAME, position=10),
+            FakeRole(3, ASSISTANT_ROLE_NAME, position=2),
+        ],
+        channels=[FakeTextChannel(10, "general")],
     )
+    guild.system_channel = guild.text_channels[0]
+    gateway = DiscordGuildProvisioningGateway(FakeGuildClient(guild))
+
+    result = await gateway.provision_guild(GuildId("123"))
+
+    assert isinstance(result, GuildProvisioningBlocked)
+    assert result.reason == "role_hierarchy"
+    assert "por encima" in result.body
+
+
+async def test_missing_manage_roles_returns_blocked_before_mutations() -> None:
+    guild = FakeGuild(
+        guild_id=123,
+        name="Sistemas Multiagente",
+        manage_roles=False,
+        channels=[FakeTextChannel(10, "general")],
+    )
+    gateway = DiscordGuildProvisioningGateway(FakeGuildClient(guild))
+
+    result = await gateway.provision_guild(GuildId("123"))
+
+    assert isinstance(result, GuildProvisioningBlocked)
+    assert result.reason == "missing_manage_roles"
+    assert guild.created_roles == []
+    assert guild.created_channels == []
 
 
 async def test_unavailable_guild_returns_blocked() -> None:
@@ -125,9 +230,20 @@ class FakeGuild:
         channels: list[FakeTextChannel] | None = None,
         create_role_error: Exception | None = None,
         create_channel_error: Exception | None = None,
+        bot_top_position: int = 100,
+        manage_channels: bool = True,
+        manage_roles: bool = True,
     ) -> None:
         self.id = guild_id
         self.name = name
+        self.default_role = FakeRole(0, "@everyone", position=0)
+        bot_top = FakeRole(1, "Bot", position=bot_top_position)
+        self.me = FakeMember(
+            999,
+            top_role=bot_top,
+            manage_channels=manage_channels,
+            manage_roles=manage_roles,
+        )
         self.roles = roles or []
         self.text_channels = channels or []
         self.system_channel: FakeTextChannel | None = None
@@ -140,31 +256,84 @@ class FakeGuild:
         del reason
         if self._create_role_error is not None:
             raise self._create_role_error
-        role = FakeRole(100 + len(self.roles), name)
+        # Newly created roles sit below the bot (Discord default for manageable roles).
+        role = FakeRole(100 + len(self.roles), name, position=1 + len(self.roles))
         self.roles.append(role)
         self.created_roles.append(role)
         return role
 
-    async def create_text_channel(self, *, name: str, reason: str) -> FakeTextChannel:
+    async def create_text_channel(
+        self,
+        *,
+        name: str,
+        reason: str,
+        overwrites: dict[object, discord.PermissionOverwrite] | None = None,
+    ) -> FakeTextChannel:
         del reason
         if self._create_channel_error is not None:
             raise self._create_channel_error
-        channel = FakeTextChannel(200 + len(self.text_channels), name)
+        channel = FakeTextChannel(
+            200 + len(self.text_channels),
+            name,
+            overwrites=overwrites or {},
+        )
         self.text_channels.append(channel)
         self.created_channels.append(channel)
         return channel
 
 
 class FakeRole:
-    def __init__(self, role_id: int, name: str) -> None:
+    def __init__(self, role_id: int, name: str, *, position: int = 1) -> None:
         self.id = role_id
         self.name = name
+        self.position = position
+
+    def __ge__(self, other: object) -> bool:
+        if not isinstance(other, FakeRole):
+            return NotImplemented
+        return (self.position, self.id) >= (other.position, other.id)
+
+
+class FakeMember:
+    def __init__(
+        self,
+        member_id: int,
+        *,
+        top_role: FakeRole,
+        manage_channels: bool = True,
+        manage_roles: bool = True,
+    ) -> None:
+        self.id = member_id
+        self.top_role = top_role
+        self.guild_permissions = SimpleNamespace(
+            manage_channels=manage_channels,
+            manage_roles=manage_roles,
+        )
 
 
 class FakeTextChannel:
-    def __init__(self, channel_id: int, name: str) -> None:
+    def __init__(
+        self,
+        channel_id: int,
+        name: str,
+        *,
+        overwrites: dict[object, discord.PermissionOverwrite] | None = None,
+    ) -> None:
         self.id = channel_id
         self.name = name
+        self.overwrites = overwrites or {}
+        self.permission_targets: list[object] = []
+
+    async def set_permissions(
+        self,
+        target: object,
+        *,
+        overwrite: discord.PermissionOverwrite,
+        reason: str,
+    ) -> None:
+        del reason
+        self.permission_targets.append(target)
+        self.overwrites[target] = overwrite
 
 
 def _discord_forbidden() -> discord.Forbidden:

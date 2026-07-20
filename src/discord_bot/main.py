@@ -452,6 +452,7 @@ def build_live_discord_client(
             slash_guild_ids_provider=_RegisteredGuildIdsProvider(subject_registry),
             scheduler_tick=scheduler.tick,
             guild_join_handler=provisioning.on_guild_joined,
+            guild_surface_sync_handler=provisioning.sync_guild_surfaces,
         )
 
     return StudentMentionDiscordClient.wired(

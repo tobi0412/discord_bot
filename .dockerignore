@@ -1,16 +1,15 @@
-# Keep secrets, virtualenvs, and caches out of the build context.
 .git
 .gitignore
+.github
 
-# Local secrets — never bake into an image.
+# Secrets — never bake into an image.
 .env
 .env.local
 .env.*.local
+subject.json
 
-# Virtual environments
 .venv
 
-# Python-generated files
 __pycache__/
 *.py[oc]
 build/
@@ -18,9 +17,21 @@ dist/
 wheels/
 *.egg-info
 
-# Tool caches
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
+.import_linter_cache/
 .coverage
 htmlcov/
+
+# README.md is required by hatchling / pyproject.
+tests/
+docs/
+.agents/
+.claude/
+*.md
+!README.md
+subject.json.example
+skills-lock.json
+main.py
+LICENSE

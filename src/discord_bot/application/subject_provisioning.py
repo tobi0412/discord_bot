@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -30,6 +31,8 @@ from discord_bot.domain.subject import (
     SubjectRegistration,
 )
 
+LOGGER = logging.getLogger(__name__)
+
 DEFAULT_COURSE_TIMEZONE = "America/Argentina/Buenos_Aires"
 DEFAULT_QUIET_HOURS_START = time(2, 0)
 DEFAULT_QUIET_HOURS_END = time(10, 0)
@@ -52,6 +55,14 @@ class SubjectProvisioningService:
         if existing_subject is not None:
             registration = await self.subject_registry.registration_for_subject(existing_subject)
             if registration is not None:
+                # Re-sync Discord roles/channel overwrites without rewriting subject_id.
+                synced = await self.guild_provisioning_gateway.provision_guild(guild_id)
+                if isinstance(synced, GuildProvisioningBlocked):
+                    LOGGER.warning(
+                        "discord surface sync blocked for guild %s: %s",
+                        guild_id,
+                        synced.reason,
+                    )
                 return SubjectProvisioningAlreadyExists(registration=registration)
 
         provisioned = await self.guild_provisioning_gateway.provision_guild(guild_id)
@@ -78,6 +89,14 @@ class SubjectProvisioningService:
                 user_id=UserId("guild-setup"),
             )
         )
+
+    async def sync_guild_surfaces(self, guild_id: str) -> None:
+        """Re-sync Discord roles/channel overwrites without posting setup notes.
+
+        Safe to call on bot startup for guilds already in the cache: blocked outcomes
+        are returned quietly (no outbound message), so reconnect loops do not spam.
+        """
+        await self.provision_guild(guild_id=GuildId(guild_id))
 
     async def _registration_from_infrastructure(
         self,

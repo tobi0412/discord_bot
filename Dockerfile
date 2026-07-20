@@ -1,32 +1,40 @@
 # syntax=docker/dockerfile:1
 
-# Runtime image for the Discord multi-agent assistant.
-# Installs uv into a slim CPython 3.12 base so the container resolves exactly
-# what `uv.lock` pins, matching the local `uv sync` developer workflow.
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-bookworm AS builder
 
-# Install the same package manager used locally.
-RUN pip install --no-cache-dir uv
+COPY --from=ghcr.io/astral-sh/uv:0.11.28 /uv /uvx /bin/
 
-# uv: compile bytecode for faster startup and copy files into the image layer
-# (hardlinks do not work across the build cache mount).
+# copy mode is required when the uv cache mount and the project venv live on
+# different filesystems.
 ENV UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=0
 
 WORKDIR /app
 
-# Install third-party dependencies first so this layer is cached until the
-# lockfile changes, not on every source edit.
-COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-install-project --no-dev
+# Deps layer cached until the lockfile changes.
+RUN --mount=type=cache,target=/root/.cache/uv \
+    --mount=type=bind,source=uv.lock,target=uv.lock \
+    --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
+    uv sync --frozen --no-install-project --no-dev
 
-# Install the project itself (provides the discord-bot* console scripts).
+# Source must stay in the image: Alembic revisions live under src/.
 COPY . .
-RUN uv sync --frozen --no-dev
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev
 
-# Put the project venv on PATH so `discord-bot`, `discord-bot-migrate`, and
-# `discord-bot-seed-subject` resolve without the `uv run` prefix.
-ENV PATH="/app/.venv/bin:$PATH"
+FROM python:3.12-slim-bookworm
 
-# Default process: the live Discord bot. The migrate/seed services override this.
+RUN groupadd --system --gid 999 app \
+    && useradd --system --gid 999 --uid 999 --create-home app
+
+WORKDIR /app
+
+COPY --from=builder --chown=app:app /app /app
+
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1
+
+USER app
+
 CMD ["discord-bot"]

@@ -65,6 +65,7 @@ def test_build_live_discord_client_wires_public_mention_gateway() -> None:
     assert client.__class__.__name__ == "StudentMentionDiscordClient"
     assert client.gateway is not None
     assert client.guild_join_handler is not None
+    assert client.guild_surface_sync_handler is not None
     assert client.intents.message_content is True
     assert client.intents.members is True
 

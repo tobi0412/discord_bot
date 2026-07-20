@@ -25,6 +25,7 @@ _DEFAULT_TICK_INTERVAL_SECONDS = 3600.0
 GuildIdsProvider = Callable[[], Awaitable[tuple[str, ...]]]
 SchedulerTick = Callable[[], Awaitable[None]]
 GuildJoinHandler = Callable[[str], Awaitable[None]]
+GuildSurfaceSyncHandler = Callable[[str], Awaitable[None]]
 StudentClientWire = Callable[["StudentMentionDiscordClient"], "StudentClientDeps"]
 
 
@@ -37,6 +38,7 @@ class StudentClientDeps:
     slash_guild_ids_provider: GuildIdsProvider
     scheduler_tick: SchedulerTick
     guild_join_handler: GuildJoinHandler
+    guild_surface_sync_handler: GuildSurfaceSyncHandler | None = None
     tick_interval_seconds: float = _DEFAULT_TICK_INTERVAL_SECONDS
 
 
@@ -53,6 +55,7 @@ class StudentMentionDiscordClient(discord.Client):
         scheduler_tick: SchedulerTick | None = None,
         tick_interval_seconds: float = _DEFAULT_TICK_INTERVAL_SECONDS,
         guild_join_handler: GuildJoinHandler | None = None,
+        guild_surface_sync_handler: GuildSurfaceSyncHandler | None = None,
         wire: StudentClientWire | None = None,
     ) -> None:
         super().__init__(intents=intents)
@@ -64,11 +67,13 @@ class StudentMentionDiscordClient(discord.Client):
             scheduler_tick = deps.scheduler_tick
             tick_interval_seconds = deps.tick_interval_seconds
             guild_join_handler = deps.guild_join_handler
+            guild_surface_sync_handler = deps.guild_surface_sync_handler
         self.gateway = gateway
         self.slash_command_ingress = slash_command_ingress
         self.slash_guild_ids_provider = slash_guild_ids_provider
         self.scheduler_tick = scheduler_tick
         self.guild_join_handler = guild_join_handler
+        self.guild_surface_sync_handler = guild_surface_sync_handler
         self.tree = app_commands.CommandTree(self)
         self._scheduler_loop: tasks.Loop[Any] | None = None
         if scheduler_tick is not None:
@@ -78,6 +83,7 @@ class StudentMentionDiscordClient(discord.Client):
         # interactions here (e.g. from `on_interaction`). Until then edit-target
         # dispatch fails closed with `interaction_not_found`.
         self._interaction_cache: dict[int, discord.Interaction] = {}
+        self._startup_surface_sync_done = False
 
     def _build_scheduler_loop(self, tick_interval_seconds: float) -> tasks.Loop[Any]:
         loop = tasks.loop(seconds=tick_interval_seconds)(self._run_scheduler_tick)
@@ -155,6 +161,20 @@ class StudentMentionDiscordClient(discord.Client):
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
         await super().close()
+
+    async def on_ready(self) -> None:
+        """Re-sync channel/role overwrites once per process after the cache is ready."""
+        if self._startup_surface_sync_done or self.guild_surface_sync_handler is None:
+            return
+        self._startup_surface_sync_done = True
+        for guild in self.guilds:
+            try:
+                await self.guild_surface_sync_handler(str(guild.id))
+            except Exception:
+                LOGGER.exception(
+                    "startup guild surface sync failed for guild %s",
+                    guild.id,
+                )
 
     async def on_message(self, message: discord.Message) -> None:
         """Handle one Discord message event."""
