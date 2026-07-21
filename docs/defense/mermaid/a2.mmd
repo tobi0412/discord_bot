@@ -11,18 +11,18 @@
 flowchart LR
   classDef n fill:#163A5F,stroke:#0B1F3A,color:#FFFFFF,stroke-width:1px
   classDef lbl fill:#FFFFFF,stroke:#163A5F,color:#0B1F3A,stroke-width:2px
-  START([START]):::n --> M[model]:::n
-  M --> L1[tool call]:::lbl
-  L1 --> T["tools<br/>search_kb"]:::n
-  T --> C[collect]:::n
-  C --> L2["más búsqueda ≤3"]:::lbl
+  START([START]):::n --> M["model<br/>razona"]:::n
+  M --> L1[needs tools]:::lbl
+  L1 --> T["search KB<br/>hasta 3 veces"]:::n
+  T --> C["collect<br/>hallazgos"]:::n
+  C --> L2[otra búsqueda]:::lbl
   L2 --> M
-  M --> L3["respuesta / handoff"]:::lbl
-  L3 --> A[answer]:::n
-  A --> K[critique]:::n
+  M --> L3[answer / handoff]:::lbl
+  L3 --> A["draft<br/>borrador"]:::n
+  A --> K["critique<br/>chequea mode"]:::n
   K --> L4[ok]:::lbl
-  L4 --> F[finalize]:::n
-  K --> L5["fix ≤1"]:::lbl
-  L5 --> R[revise]:::n
+  L4 --> F["finalize<br/>cierra"]:::n
+  K --> L5[revise ≤1]:::lbl
+  L5 --> R["revise<br/>regenera draft"]:::n
   R --> F
   F --> ENDN([END]):::n

@@ -206,36 +206,25 @@ function agentGraphStrip(slide, x, y, w, title, pattern, nodes, note) {
 
 
 function addAgentMermaid(slide, opts) {
-  const { title, pattern, png, note, n } = opts;
+  const { title, png, note, n } = opts;
   softBg(slide);
   sectionBar(slide, title);
-  slide.addText(pattern, {
-    x: 0.5,
-    y: 0.9,
-    w: 9.0,
-    h: 0.3,
-    fontSize: 13,
-    italic: true,
-    fontFace: FONT,
-    color: C.muted,
-    margin: 0,
-  });
-  card(slide, 0.3, 1.2, 9.4, 3.55);
+  card(slide, 0.3, 0.95, 9.4, 3.75);
   // Fit image inside card with padding
   const maxW = 9.0;
-  const maxH = 2.9;
+  const maxH = 3.15;
   const [iw, ih] = opts.dims;
   const scale = Math.min(maxW / iw, maxH / ih);
   const w = iw * scale;
   const h = ih * scale;
   const x = 0.3 + (9.4 - w) / 2;
-  const y = 1.35 + Math.max(0, (2.95 - h) / 2);
+  const y = 1.1 + Math.max(0, (3.2 - h) / 2);
   slide.addImage({ path: png, x, y, w, h });
   slide.addText(note, {
     x: 0.55,
-    y: 4.35,
+    y: 4.4,
     w: 8.9,
-    h: 0.35,
+    h: 0.4,
     fontSize: 12,
     fontFace: FONT,
     color: C.ink,
@@ -463,7 +452,7 @@ async function main() {
       ["Administrativo", "Fechas y reglas publicadas, deriva casos personales"],
       ["Seguimiento", "DM proactivo suave, con opt-out"],
       ["Feedback", "Opinión voluntaria → digest anónimo a docentes"],
-      ["Material vivo", "La cátedra actualiza KB y configuración en Discord"],
+      ["Material vivo", "La cátedra actualiza KB y Config en Discord"],
       ["Crisis", "Escalamiento separado, pausa el seguimiento proactivo"],
     ];
     caps.forEach((c, i) => {
@@ -533,10 +522,10 @@ async function main() {
       "No da la solución evaluable completa en un solo mensaje",
       "No gestiona trámites ni datos institucionales del caso personal",
       "No reemplaza al docente ni a canales oficiales",
-      "No republica contenido de DM en público (salvo transferencia explícita y trazada)",
-      "No mezcla materias: cada interacción tiene exactamente un subject_id",
-      "Crisis ≠ tutoring ≠ feedback ≠ analytics",
-      "Si falla la política de salida, el clasificador de seguridad o el publicador → no publica respuesta substantiva (fail closed)",
+      "No republica contenido privado en público (salvo pedido explícito y trazado)",
+      "No mezcla materias: cada interacción pertenece a exactamente un subject",
+      "Crisis ≠ tutoría ≠ feedback ≠ analítica",
+      "Si falla gate output, classify safety o publish → no publica respuesta substantiva (fail closed)",
     ];
     limits.forEach((t, i) => {
       const y = 0.95 + i * 0.48;
@@ -595,8 +584,8 @@ async function main() {
         "Mensajes directos (DM)",
         "Slash commands (estudiante / docente)",
         "Adjuntos de texto y bloques de código",
-        "Roles y permisos del guild",
-        "Join a servidor → provisionamiento",
+        "Roles y permisos del servidor",
+        "Al unirse → prepara canales y roles",
       ],
       { h: 2.9, size: 13 }
     );
@@ -621,9 +610,9 @@ async function main() {
         "Respuestas en canal o DM",
         "Embeds de digest docente",
         "Hilos privados de crisis",
-        "Mensajes efímeros (previews, confirms)",
-        "Botones de confirmación cátedra",
-        "Un solo publicador: OutboundDispatcher",
+        "Mensajes efímeros (preview, confirm)",
+        "Botones de confirmación de cátedra",
+        "Un solo dispatcher hacia Discord",
       ],
       { h: 2.9, size: 13 }
     );
@@ -642,7 +631,7 @@ async function main() {
     });
     sectionBar(s, "Un servidor = una materia");
     s.addText(
-      "Modelo de tenancy: un Discord guild por cursada. El bot crea o descubre canales y roles al unirse.",
+      "Un servidor Discord por cursada. Al unirse, el bot crea o reconoce los canales y roles de esa materia.",
       {
         x: 0.5,
         y: 0.9,
@@ -723,7 +712,7 @@ async function main() {
     });
     sectionBar(s, "Un bot Discord · seis agentes lógicos");
     s.addText(
-      "Misma identidad conversacional hacia el usuario. Especialización interna. Parametrizados por materia (subject_id).",
+      "Misma identidad conversacional hacia el usuario. Especialización interna. Parametrizados por subject / materia.",
       {
         x: 0.5,
         y: 0.9,
@@ -740,7 +729,7 @@ async function main() {
       ["A2", "Tutor", "Teoría, código, quiz, checklist", "Reactivo"],
       ["A3", "Admin", "Fechas y reglas publicadas", "Reactivo"],
       ["A4", "Seguimiento", "DM proactivo post-sesión", "Proactivo"],
-      ["A5", "Feedback", "Ingesta + digest docente", "Reactivo"],
+      ["A5", "Feedback", "Opinión + digest docente", "Reactivo"],
       ["A6", "Curador", "Incorpora material y Config", "Reactivo + HITL"],
     ];
     agents.forEach((a, i) => {
@@ -818,13 +807,13 @@ async function main() {
     sectionBar(s, "Glosario operativo");
     const terms = [
       ["Conversación", "Secuencia coherente de turnos sobre un intent, en un canal o hilo."],
-      ["Sesión", "Intervalo continuo de uso (usuario + materia). Cierra tras ~30 min de inactividad."],
-      ["STM", "Estado volátil intra-sesión: specialist activo, intent, hints de routing. Se limpia al cerrar."],
+      ["Sesión", "Uso continuo (usuario + materia). Cierra tras ~30 min sin actividad."],
+      ["STM", "Memoria de corto plazo: specialist activo, intent, hints de routing. Se limpia al cerrar."],
       ["LTM", "Hechos mínimos entre sesiones (tema, duda abierta). Nunca código crudo."],
-      ["subject_id", "Clave de partición de la materia. Toda interacción pertenece a exactamente una."],
-      ["origin_visibility", "public o dm: etiqueta de origen para memoria y política de publicación."],
-      ["assistance_mode", "normal | guided_only | refuse_solution — acota cuánta ayuda da A2."],
-      ["active_specialist", "Si está seteado, el siguiente mensaje va directo al especialista (sin A1)."],
+      ["Subject", "Partición de la materia. Toda interacción pertenece a exactamente una."],
+      ["Origin visibility", "public o dm: etiqueta de origen para memoria y output policy."],
+      ["Assistance mode", "normal · solo pistas · rechazo de solución — acota cuánta ayuda da A2."],
+      ["Active specialist", "Si hay uno, el siguiente mensaje va directo a él (sin pasar por A1)."],
     ];
     terms.forEach((t, i) => {
       const col = i % 2;
@@ -872,10 +861,10 @@ async function main() {
       {
         t: "En el servidor",
         items: [
-          "guild_id → subject_id",
+          "Guild → subject de esa cursada",
           "Canales y roles de esa materia",
           "KB y Config particionados",
-          "Memoria: user_id + subject_id",
+          "Memoria: user + subject",
         ],
       },
       {
@@ -884,15 +873,15 @@ async function main() {
           "Binding de materia abierta",
           "O /cambiar-materia",
           "Si hay varias elegibles → menú",
-          "Sin materia elegible → ayuda mínima (sin agentes)",
+          "Sin materia → ayuda mínima (sin agentes)",
         ],
       },
       {
         t: "Aislamiento",
         items: [
           "Feedback por materia",
-          "Crisis por user + materia",
-          "Digest nunca cruza subjects",
+          "Crisis por user + subject",
+          "El digest nunca cruza subjects",
           "Misma lógica de agentes, otro contexto",
         ],
       },
@@ -948,15 +937,15 @@ async function main() {
       }
     );
     const infra = [
-      ["SubjectRouter", "Resuelve materia (guild o DM)"],
-      ["AuthRoleCheck", "Valida rol antes de ejecutar"],
-      ["InputExtractor", "Extrae código del mensaje actual"],
-      ["SafetyClassifier", "crisis_level en cada mensaje"],
-      ["OutputPolicy", "Privacidad + assistance_mode"],
-      ["OutboundDispatcher", "Único escritor a Discord"],
-      ["MemoryStore", "STM / LTM / preferencias"],
-      ["Scheduler", "A4, recordatorios, digests"],
-      ["CrisisCaseStore", "Casos restringidos (no LTM)"],
+      ["Resolve subject", "Pick materia from guild or DM"],
+      ["Check roles", "Validate permissions before acting"],
+      ["Extract code", "Pull code from the current message"],
+      ["Classify safety", "Crisis level on every student message"],
+      ["Gate output", "Privacy + assistance mode before publish"],
+      ["Publish to Discord", "Single writer back to the environment"],
+      ["Student memory", "STM / LTM / preferences"],
+      ["Schedule jobs", "A4, reminders, digests"],
+      ["Crisis cases", "Restricted cases (outside LTM)"],
     ];
     infra.forEach((it, i) => {
       const col = i % 3;
@@ -1001,12 +990,12 @@ async function main() {
     });
     sectionBar(s, "Stores (particionados por materia)");
     const stores = [
-      ["KB Store", "Material pedagógico versionado. Lo escribe A6, lo lee A2 con citas."],
-      ["Config Store", "Fechas, reglas, modalidad, evaluables activos. Solo A6 (confirmado)."],
-      ["Memory Store", "STM + LTM + prefs. Clave: user_id + subject_id."],
-      ["Feedback Store", "Feedback voluntario anónimo + digests. No se infiere de actividad."],
-      ["Crisis Case Store", "Casos de riesgo. Separado de memoria y feedback."],
-      ["DM Disambiguation", "Prompt temporal pre-materia, se limpia al elegir o expirar."],
+      ["KB", "Material pedagógico versionado. Lo escribe A6; A2 lo cita."],
+      ["Config", "Fechas, modalidad, evaluables. Solo tras confirmación humana."],
+      ["Memory", "STM + LTM + prefs. Clave: user + subject."],
+      ["Feedback", "Opinión voluntaria anónima + digests. No se infiere de actividad."],
+      ["Crisis cases", "Riesgo. Separado de memoria y feedback."],
+      ["DM disambiguation", "Menú temporal pre-materia; se limpia al elegir o expirar."],
     ];
     stores.forEach((st, i) => {
       const y = 0.95 + i * 0.65;
@@ -1081,7 +1070,7 @@ async function main() {
           "Teoría con citas de KB",
           "Código del mensaje actual",
           "Quiz / checklist / práctica",
-          "Respeta assistance_mode",
+          "Respeta assistance mode",
           "Handoff si no es su dominio",
         ],
       },
@@ -1089,8 +1078,8 @@ async function main() {
         id: "A3",
         title: "Admin",
         items: [
-          "Solo Config Store publicado",
-          "Cita fuente/versión",
+          "Solo Config publicado",
+          "Cita fuente / versión",
           "Caso personal → deriva",
           "Nunca decide elegibilidad",
           "No escribe Config",
@@ -1150,7 +1139,7 @@ async function main() {
         id: "A5",
         title: "Feedback",
         items: [
-          "Solo /feedback voluntario",
+          "Solo feedback voluntario (/feedback)",
           "Ejes: cursada · material · asistente",
           "Anónimo por defecto",
           "Digest semanal o on-demand",
@@ -1161,8 +1150,8 @@ async function main() {
         id: "A6",
         title: "Curador",
         items: [
-          "/incorporar-material → KB",
-          "/actualizar-catedra → draft Config",
+          "Incorporar: /incorporar-material → KB",
+          "Cátedra: /actualizar-catedra → draft Config",
           "Confirmación con botones Discord",
           "Versionado, no pisa sin auditoría",
           "Human-in-the-loop en Config",
@@ -1202,50 +1191,44 @@ async function main() {
       {
         n: 15,
         title: "Grafo A1 · Frontera / coordinador",
-        pattern: "Patrón: router / classifier (sin tool loop)",
         png: base + "a1.png",
-        dims: [3582, 249],
-        note: "Heurísticas + clasificación estructurada → boundary (fuera de dominio) o ruta a A2/A3/A5.",
+        dims: [2096, 208],
+        note: "Heuristics + classify → boundary o ruta a A2/A3/A5.",
       },
       {
         n: 16,
         title: "Grafo A2 · Tutor",
-        pattern: "Patrón: ReAct acotado + una reflexión (loops visibles)",
         png: base + "a2.png",
-        dims: [4743, 960],
-        note: "Loop model⇄tools ≤3. Tras answer: critique → revise (máx. 1) o finalize. Early stop en handoff.",
+        dims: [3168, 660],
+        note: "Search KB ≤3. Critique puede pedir un revise (regenera el draft una vez) y luego finalize — sin segundo critique.",
       },
       {
         n: 17,
         title: "Grafo A3 · Admin",
-        pattern: "Patrón: ReAct con lecturas acotadas de Config",
         png: base + "a3.png",
-        dims: [3030, 690],
-        note: "Loop model⇄tools (≤1 lectura por campo). Render determinístico con provenance, sin escritura a Config.",
+        dims: [2086, 508],
+        note: "Read Config (un campo por vez). Render con cita de fuente; no escribe Config.",
       },
       {
         n: 18,
         title: "Grafo A4 · Seguimiento",
-        pattern: "Patrón: pipeline lineal (scheduler) — sin tools ni reflexión",
         png: base + "a4.png",
-        dims: [3504, 249],
-        note: "Si eligibility falla, no hay contacto. Solo DM, incluye /seguimiento-desactivar.",
+        dims: [2606, 208],
+        note: "Si eligibility falla, no hay contacto. Solo DM; siempre incluye /seguimiento-desactivar.",
       },
       {
         n: 19,
         title: "Grafo A5 · Feedback",
-        pattern: "Patrón: classifier + store (sin loop de razonamiento)",
         png: base + "a5.png",
-        dims: [3051, 249],
-        note: "Ejes: cursada · material · asistente. Hostil → aviso, crisis → escalamiento (fuera del digest).",
+        dims: [1964, 208],
+        note: "Ejes: cursada · material · asistente. Hostil → aviso; crisis → escalamiento (fuera del digest).",
       },
       {
         n: 20,
-        title: "Grafo A6 · Curador (humano en el loop)",
-        pattern: "Patrón: extract → interrupt → publish (loops de confirmación)",
+        title: "Grafo A6 · Curador (human-in-the-loop)",
         png: base + "a6.png",
-        dims: [4767, 1218],
-        note: "pause espera botones en Discord. Puede volver a pause si falta confirmar campos o hay conflicto.",
+        dims: [3168, 780],
+        note: "Pause espera botones en Discord. Puede volver a pause si falta confirmar o hay conflicto.",
       },
     ];
     for (const g of graphs) {
@@ -1266,7 +1249,7 @@ async function main() {
     });
     sectionBar(s, "Diagrama: quién habla con quién");
     s.addText(
-      "Flujo de estudiante (arriba) · caminos laterales A4/A6 · todo lo publicable pasa por Policy + Dispatcher",
+      "Flujo de estudiante (arriba) · caminos laterales A4/A6 · todo lo publicable pasa por gate output + publish",
       {
         x: 0.5,
         y: 0.88,
@@ -1280,11 +1263,11 @@ async function main() {
     );
     const flow = [
       [0.35, C.discord, "Discord"],
-      [1.85, C.navyMid, "Gateway\nRouter"],
+      [1.85, C.navyMid, "Resolve\nsubject"],
       [3.35, C.accent, "A1"],
       [4.85, C.navy, "A2 / A3 / A5"],
-      [6.7, C.ink, "OutputPolicy"],
-      [8.35, C.navyMid, "Dispatcher"],
+      [6.7, C.ink, "Gate\noutput"],
+      [8.35, C.navyMid, "Publish"],
     ];
     flow.forEach((f, i) => {
       s.addShape("roundRect", {
@@ -1344,7 +1327,7 @@ async function main() {
       margin: 0,
     });
     s.addText(
-      "No entra por A1. Evalúa LTM/preferencias → borrador de DM → OutputPolicy → Dispatcher. Solo DM, pausa si hay crisis.",
+      "No entra por A1. Mira LTM/preferencias → draft de DM → gate output → publish. Solo DM; pausa si hay crisis.",
       {
         x: 0.6,
         y: 3.45,
@@ -1369,7 +1352,7 @@ async function main() {
       margin: 0,
     });
     s.addText(
-      "Canal material + AuthRoleCheck. Escribe KB o propone Config, Config solo tras botones humanos. Respuestas efímeras vía Dispatcher.",
+      "Canal bot-material-docente + check roles. Escribe KB o propone Config; Config solo tras botones humanos. Respuestas efímeras vía publish.",
       {
         x: 5.3,
         y: 3.45,
@@ -1397,12 +1380,12 @@ async function main() {
     sectionBar(s, "Diagrama: turno de estudiante");
     const steps = [
       ["1", "Entrada", "Mención / DM / slash"],
-      ["2", "Preparar", "Rol · materia · código"],
+      ["2", "Preparar", "Rol · subject · código"],
       ["3a", "Safety", "Classifier ∥ paralelo"],
       ["3b", "Routing", "A1 o specialist"],
-      ["4", "Borrador", "Fragmento del especialista"],
-      ["5", "Política", "OutputPolicy"],
-      ["6", "Publicar", "OutboundDispatcher"],
+      ["4", "Draft", "Fragmento del especialista"],
+      ["5", "Policy", "Privacidad y mode"],
+      ["6", "Publish", "Único escritor"],
     ];
     steps.forEach((st, i) => {
       const x = 0.35 + i * 1.35;
@@ -1480,8 +1463,8 @@ async function main() {
       8.6,
       [
         "Safety y routing corren en paralelo: la crisis no espera al tutor.",
-        "En crisis, OutputPolicy bloquea respuestas substantivas de especialistas, el mensaje de apoyo sí se publica.",
-        "Si OutputPolicy, SafetyClassifier o Dispatcher fallan → fail closed (sin respuesta substantiva).",
+        "En crisis, gate output bloquea respuestas substantivas de specialists; el mensaje de apoyo sí se publica.",
+        "Si fallan gate output, safety o publish → fail closed (sin respuesta substantiva).",
       ],
       { h: 0.9, size: 13, gap: 3 }
     );
@@ -1507,7 +1490,7 @@ async function main() {
       h: 0.55,
       fill: { color: C.accent },
     });
-    s.addText("Nueva (sin active_specialist)", {
+    s.addText("Nueva (sin active specialist)", {
       x: 0.6,
       y: 1.15,
       w: 4.1,
@@ -1528,7 +1511,7 @@ async function main() {
         "Clasifica intent(s)",
         "Puede disparar A2 y A3 en paralelo",
         "Cada uno publica su fragmento",
-        "Setea active_specialist (dominante)",
+        "Deja un active specialist (dominante)",
       ],
       { h: 2.6, size: 14 }
     );
@@ -1557,11 +1540,11 @@ async function main() {
       1.85,
       4.0,
       [
-        "Va directo al especialista",
+        "Va directo al specialist",
         "Si no es su dominio → handoff",
         "A1 re-enruta",
         "Mixtos en continuación → handoff + descomposición",
-        "Evita re-clasificar cada mensaje",
+        "Evita reclasificar cada mensaje",
       ],
       { h: 2.6, size: 14 }
     );
@@ -1578,7 +1561,7 @@ async function main() {
       h: 5.625,
       fill: { color: C.soft },
     });
-    sectionBar(s, "Código y modes de asistencia");
+    sectionBar(s, "Código y modos de asistencia");
     card(s, 0.4, 1.0, 4.5, 3.85);
     s.addText("Cómo llega el código", {
       x: 0.6,
@@ -1598,18 +1581,18 @@ async function main() {
       4.1,
       [
         "Bloque fenced en el mensaje dirigido",
-        "Adjunto de texto UTF-8 (extensiones permitidas)",
-        "Tope ~64 KiB por mensaje",
-        "No: capturas, links a mensajes previos",
+        "Adjunto de texto (extensiones permitidas)",
+        "Tope de tamaño por mensaje",
+        "No: capturas ni links a mensajes previos",
         "No se persiste código crudo en LTM",
         "Ilegible / oversized → aviso, sin tutoring",
       ],
       { h: 2.9, size: 13 }
     );
     const modes = [
-      ["normal", "Práctica no evaluable: explica y sugiere pasos"],
-      ["guided_only", "Evaluable activo: pistas / categorías de error"],
-      ["refuse_solution", "Pedido de solución lista: rechazo + hint mínimo"],
+      ["Normal", "Práctica no evaluable: explica y sugiere pasos"],
+      ["Solo pistas", "Evaluable activo: pistas / categorías de error"],
+      ["Rechazo de solución", "Pedido de solución lista: rechazo + hint mínimo"],
     ];
     modes.forEach((m, i) => {
       const y = 1.0 + i * 1.25;
@@ -1677,7 +1660,7 @@ async function main() {
       [
         "Visible para lectores del canal",
         "No se trata como confidencial",
-        "Memoria marcada origin=public",
+        "Memoria marcada origin = public",
         "Ideal para dudas generales",
       ],
       { h: 2.6, size: 14 }
@@ -1709,7 +1692,7 @@ async function main() {
       [
         "Solo estudiante + bot",
         "No va a digest ni a canal público",
-        "OutputPolicy bloquea filtrado",
+        "Gate output bloquea filtrados",
         "Transferencia: pedido explícito + fragmento + traza",
       ],
       { h: 2.6, size: 14 }
@@ -1729,10 +1712,10 @@ async function main() {
     });
     sectionBar(s, "Crisis: flujo separado");
     const levels = [
-      ["none", "Flujo normal"],
-      ["distress", "Apoyo breve + hold, sin caso salvo escalamiento"],
-      ["self_harm_*", "Crea/actualiza caso restringido"],
-      ["imminent_risk", "Caso urgente + prioridad"],
+      ["Sin riesgo", "Flujo normal"],
+      ["Malestar", "Apoyo breve + hold, sin caso salvo escalamiento"],
+      ["Autolesión", "Crea o actualiza caso restringido"],
+      ["Riesgo inminente", "Caso urgente + prioridad"],
     ];
     levels.forEach((lv, i) => {
       const x = 0.4 + i * 2.4;
@@ -1766,11 +1749,11 @@ async function main() {
       2.6,
       8.7,
       [
-        "SafetyClassifier en cada mensaje de estudiante, en paralelo al tutoring.",
+        "Classify safety en cada mensaje de estudiante, en paralelo al tutoring.",
         "Un hilo privado por caso activo en bot-crisis-docente (sin duplicar).",
         "Paquete inicial: usuario, materia, nivel, mensaje, transcript de sesión.",
         "Mensaje de apoyo al estudiante (no diagnóstico) + recursos humanos.",
-        "Docentes: ampliar historial DM (auditado) y cerrar caso (pausa A4 hasta hold).",
+        "Docentes: ampliar historial DM (auditado) y cerrar caso (pausa A4 / hold).",
         "Crisis no entra a LTM, feedback ni evaluación académica.",
       ],
       { h: 2.0, size: 13, gap: 3 }
@@ -1804,7 +1787,7 @@ async function main() {
         items: [
           "Solo voluntario (/feedback)",
           "Anónimo por defecto",
-          "Digest en canal docente",
+          "Digest en bot-feedback-docente",
           "No es evaluación oficial",
         ],
       },
@@ -1861,9 +1844,9 @@ async function main() {
       ["3", "Tutor", "Teoría con cita · continuación · handoff a admin"],
       ["4", "Mixto", "Fecha + ejercicio → dos fragmentos"],
       ["5", "Código", "Bloque fenced · pedido de solución completa"],
-      ["6", "DM", "Consulta privada · binding de materia"],
-      ["7", "Feedback", "/feedback → canal digest (o trigger)"],
-      ["8", "Crisis", "Señal de riesgo → hilo docente · pausa seguimiento"],
+      ["6", "DM", "Consulta privada · binding · /cambiar-materia"],
+      ["7", "Feedback", "/feedback → bot-feedback-docente"],
+      ["8", "Crisis", "Señal de riesgo → bot-crisis-docente · pausa A4"],
     ];
     demo.forEach((d, i) => {
       const col = i % 2;

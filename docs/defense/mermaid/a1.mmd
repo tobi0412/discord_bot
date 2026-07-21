@@ -2,10 +2,10 @@
   "theme": "neutral",
   "themeVariables": {
     "fontFamily": "arial",
-    "fontSize": "18px",
+    "fontSize": "16px",
     "edgeLabelBackground": "#FFFFFF"
   },
-  "themeCSS": ".label foreignObject, .edgeLabel, .edgeLabel span, .edgeLabel p { color: #0B1F3A !important; fill: #0B1F3A !important; font-weight: 700 !important; font-size: 18px !important; } .edgeLabel rect { fill: #FFFFFF !important; opacity: 1 !important; stroke: #D0DCE8 !important; }",
+  "themeCSS": ".label foreignObject, .edgeLabel, .edgeLabel span, .edgeLabel p { color: #0B1F3A !important; fill: #0B1F3A !important; font-weight: 700 !important; font-size: 16px !important; } .edgeLabel rect { fill: #FFFFFF !important; opacity: 1 !important; stroke: #D0DCE8 !important; }",
   "flowchart": {
     "htmlLabels": true,
     "curve": "basis",
@@ -16,7 +16,7 @@
 }}%%
 flowchart LR
   classDef n fill:#163A5F,stroke:#0B1F3A,color:#FFFFFF,stroke-width:1px
-  START([START]):::n --> H[heuristic_hints]:::n
-  H --> C[classify_or_decompose]:::n
-  C --> B[boundary_or_route]:::n
+  START([START]):::n --> H["heuristics<br/>pistas rápidas"]:::n
+  H --> C["classify<br/>intent o split"]:::n
+  C --> B["route<br/>boundary o A2/A3/A5"]:::n
   B --> ENDN([END]):::n

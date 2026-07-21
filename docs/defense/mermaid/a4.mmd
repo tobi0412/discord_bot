@@ -2,10 +2,10 @@
   "theme": "neutral",
   "themeVariables": {
     "fontFamily": "arial",
-    "fontSize": "18px",
+    "fontSize": "16px",
     "edgeLabelBackground": "#FFFFFF"
   },
-  "themeCSS": ".label foreignObject, .edgeLabel, .edgeLabel span, .edgeLabel p { color: #0B1F3A !important; fill: #0B1F3A !important; font-weight: 700 !important; font-size: 18px !important; } .edgeLabel rect { fill: #FFFFFF !important; opacity: 1 !important; stroke: #D0DCE8 !important; }",
+  "themeCSS": ".label foreignObject, .edgeLabel, .edgeLabel span, .edgeLabel p { color: #0B1F3A !important; fill: #0B1F3A !important; font-weight: 700 !important; font-size: 16px !important; } .edgeLabel rect { fill: #FFFFFF !important; opacity: 1 !important; stroke: #D0DCE8 !important; }",
   "flowchart": {
     "htmlLabels": true,
     "curve": "basis",
@@ -16,8 +16,8 @@
 }}%%
 flowchart LR
   classDef n fill:#163A5F,stroke:#0B1F3A,color:#FFFFFF,stroke-width:1px
-  START([START]):::n --> E[eligibility]:::n
-  E --> D[draft]:::n
-  D --> O[attach_opt_out]:::n
-  O --> P[dispatch]:::n
+  START([START]):::n --> E["eligibility<br/>¿puede contactar?"]:::n
+  E --> D["draft DM<br/>mensaje suave"]:::n
+  D --> O["opt-out<br/>cómo darse de baja"]:::n
+  O --> P["publish<br/>solo DM"]:::n
   P --> ENDN([END]):::n
