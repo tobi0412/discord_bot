@@ -10,7 +10,18 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 
+from discord_bot.domain.config_update import ConfigStoreField
+from discord_bot.domain.kb import KbMaterial
+from discord_bot.domain.kb_label_match import (
+    AmbiguousEvaluables,
+    SkipAnchoredRetrieval,
+    ambiguous_evaluables_body,
+    match_kb_materials_by_label,
+    missing_consigna_body,
+    resolve_anchored_label,
+)
 from discord_bot.domain.models import AssistanceMode, SubjectId
+from discord_bot.domain.ports.config_store import ConfigStore
 from discord_bot.domain.ports.embedding_client import TextEmbeddingClient
 from discord_bot.domain.ports.kb_store import KbStore
 from discord_bot.domain.ports.vector_store import VectorStore
@@ -86,12 +97,14 @@ class A2TutorAgent:
         kb_store: KbStore,
         vector_store: VectorStore | None = None,
         embedding_client: TextEmbeddingClient | None = None,
+        config_store: ConfigStore | None = None,
         max_chars_per_material: int = DEFAULT_MAX_CHARS_PER_MATERIAL,
     ) -> None:
         self._chat_model = chat_model
         self._kb_store = kb_store
         self._vector_store = vector_store
         self._embedding_client = embedding_client
+        self._config_store = config_store
         self._max_chars_per_material = max_chars_per_material
         self._graph = build_a2_graph()
 
@@ -103,6 +116,14 @@ class A2TutorAgent:
         assistance_mode: AssistanceMode = AssistanceMode.NORMAL,
         validated_code: ValidatedCode | None = None,
     ) -> SpecialistReply:
+        preloaded, early = await self._anchored_consigna_preload(
+            subject_id=subject_id,
+            message=message,
+            assistance_mode=assistance_mode,
+        )
+        if early is not None:
+            return early
+
         context = A2Context(
             subject_id=subject_id,
             chat_model=self._chat_model,
@@ -119,7 +140,7 @@ class A2TutorAgent:
                     "message": message,
                     "assistance_mode": assistance_mode,
                     "search_count": 0,
-                    "materials": (),
+                    "materials": preloaded,
                     "retrieval_unavailable": False,
                     "draft": None,
                     "critique": None,
@@ -130,3 +151,48 @@ class A2TutorAgent:
             ),
         )
         return final["reply"]
+
+    async def _anchored_consigna_preload(
+        self,
+        *,
+        subject_id: SubjectId,
+        message: str,
+        assistance_mode: AssistanceMode,
+    ) -> tuple[tuple[KbMaterial, ...], SpecialistReply | None]:
+        if self._config_store is None:
+            return (), None
+        field = await self._config_store.get_field(
+            subject_id=subject_id,
+            field=ConfigStoreField.ACTIVE_EVALUABLES,
+        )
+        published = field.published()
+        if published is None:
+            return (), None
+        value, _version = published
+        if not isinstance(value, tuple):
+            return (), None
+        evaluables = value
+        label_decision = resolve_anchored_label(
+            message=message,
+            assistance_mode=assistance_mode,
+            active_evaluables=evaluables,
+        )
+        match label_decision:
+            case SkipAnchoredRetrieval():
+                return (), None
+            case AmbiguousEvaluables(labels=labels):
+                return (), SpecialistReply(
+                    body=ambiguous_evaluables_body(labels),
+                    handoff_required=False,
+                )
+            case str() as label:
+                materials = await self._kb_store.list_materials(subject_id=subject_id)
+                matched = match_kb_materials_by_label(materials=materials, label=label)
+                if not matched:
+                    return (), SpecialistReply(
+                        body=missing_consigna_body(label),
+                        handoff_required=False,
+                    )
+                return matched, None
+            case _:
+                return (), None

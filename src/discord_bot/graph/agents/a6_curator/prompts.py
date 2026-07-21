@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import cast
 
+from discord_bot.domain.config_operations import assistance_mode_ui_label
 from discord_bot.domain.config_update import (
     ActiveEvaluable,
     ConfigStoreField,
     ConfigStoreFieldValue,
     ConfigUpdateDraft,
+    ConfigUpdateDraftFieldStatus,
     ConfigUpdateDraftNotFound,
     ConfigUpdateFieldProposal,
     ConfigUpdatePublishedField,
@@ -16,17 +18,26 @@ from discord_bot.domain.config_update import (
 from discord_bot.domain.kb import KbMaterial
 
 EXTRACTION_SYSTEM = (
-    "Extract official course configuration updates from the teacher text by calling "
-    "propose_config_fields. field is one of dates, rules, modality, active_evaluables. "
-    "For dates, rules, and modality, value is normalized Spanish text. "
-    "For active_evaluables, value is the complete list of "
-    '{"label": ..., "assistance_mode_floor": "normal|guided_only|refuse_solution"}. '
-    "source_fragment must be an exact contiguous verbatim substring of the input that "
-    "supports the value — copy characters as they appear, including newlines; never "
-    "abbreviate with '...', never paraphrase, never invent dates or labels. "
-    "Cronogramas/tablas de clases cuentan: proponé dates y, si hay parciales/"
-    "recuperatorios/entregas nombrados, active_evaluables. "
-    "Only include fields explicitly present in the text."
+    "Classify the teacher text into configuration operations by calling "
+    "propose_config_operations. Each item in operations has kind and source_fragment.\n"
+    "Kinds:\n"
+    "- activar_evaluable: {kind, label, assistance_mode_floor?, source_fragment} — "
+    "omit assistance_mode_floor unless the teacher names a mode explicitly "
+    "(modo normal / solo pistas / sin solución).\n"
+    "- desactivar_evaluable: {kind, label, source_fragment}\n"
+    '- agregar_fecha: {kind, line ("Name: date"), replace_all?, source_fragment} — '
+    "set replace_all only if the teacher asks to replace the whole schedule.\n"
+    "- actualizar_reglas: {kind, text, replace_all?, source_fragment} — "
+    "set replace_all only for explicit replace/nuevo reglamento.\n"
+    "- actualizar_modalidad: {kind, text, source_fragment} — full modality block.\n"
+    "source_fragment must be an exact contiguous verbatim substring of the input; "
+    "never abbreviate with '...', never paraphrase, never invent dates or labels.\n"
+    "Only include operations clearly supported by the text. "
+    "Do not invent rules when the teacher only activates an evaluable or adds a date. "
+    "When the text names an evaluable entity (TP, parcial, final, recuperatorio) with a "
+    "date, emit both agregar_fecha and activar_evaluable. "
+    "When the text is only a date (e.g. recuperatorio) without asking to activate "
+    "restricted assistance, emit only agregar_fecha."
 )
 
 UNAVAILABLE_BODY = (
@@ -35,7 +46,7 @@ UNAVAILABLE_BODY = (
 )
 
 NO_FIELDS_BODY = (
-    "No encontré campos de configuración confirmables en el texto "
+    "No encontré cambios de configuración confirmables en el texto "
     "(fechas, reglas, modalidad o evaluables activos con cita clara). "
     "No se guardó ningún borrador."
 )
@@ -58,9 +69,27 @@ WRONG_SURFACE_BODY = (
 )
 
 DRAFT_NOT_FOUND_BODY = (
-    "No hay un borrador pendiente con ese identificador para esta materia "
+    "No hay un borrador pendiente para esta materia "
     "(puede haber expirado a las 24 horas). Volvé a enviar /actualizar-catedra."
 )
+
+_FIELD_UI = {
+    ConfigStoreField.DATES: "Fecha nueva",
+    ConfigStoreField.RULES: "Reglas",
+    ConfigStoreField.MODALITY: "Modalidad",
+    ConfigStoreField.ACTIVE_EVALUABLES: "Evaluable activo",
+}
+
+_FIELD_UI_SHORT = {
+    ConfigStoreField.DATES: "fecha",
+    ConfigStoreField.RULES: "reglas",
+    ConfigStoreField.MODALITY: "modalidad",
+    ConfigStoreField.ACTIVE_EVALUABLES: "evaluable activo",
+}
+
+
+def config_field_ui_label(field: ConfigStoreField) -> str:
+    return _FIELD_UI[field]
 
 
 def material_ingested_body(
@@ -95,24 +124,29 @@ def draft_created_body(
     *,
     draft: ConfigUpdateDraft,
     proposals: tuple[ConfigUpdateFieldProposal, ...],
+    missing_kb_labels: tuple[str, ...] = (),
 ) -> str:
-    lines = [f"Borrador de configuración {draft.draft_id} creado. Campos propuestos:"]
-    for proposal in proposals:
+    lines = ["Cambios propuestos (expiran en 24 h)", ""]
+    for index, proposal in enumerate(proposals, start=1):
+        lines.append(f"{index}. {config_field_ui_label(proposal.field)}")
+        lines.extend(_proposal_diff_lines(proposal))
+        lines.append("")
+
+    untouched = _untouched_footer(proposals)
+    if untouched:
+        lines.append(untouched)
+        lines.append("")
+
+    if missing_kb_labels:
+        labels = ", ".join(missing_kb_labels)
         lines.append(
-            f"- {proposal.field.value}: "
-            f"{_format_value(field=proposal.field, value=proposal.proposed_value)}"
-            f' (fuente: "{proposal.source_fragment}")'
+            "Recordá: para que el tutoring use la consigna, incorporá el material "
+            f"con /incorporar-material usando el mismo nombre ({labels})."
         )
-        if proposal.conflicts_with_current and proposal.current_value is not None:
-            lines.append(
-                "  ⚠ difiere del valor publicado actual: "
-                f"{_format_value(field=proposal.field, value=proposal.current_value)}"
-            )
-    lines.append(
-        "Ningún campo fue publicado. Confirmá campo por campo con el borrador "
-        f"{draft.draft_id}; expira en 24 horas."
-    )
-    return "\n".join(lines)
+        lines.append("")
+
+    lines.append("Ningún cambio se publica hasta que confirmes con los botones.")
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def confirmed_body(
@@ -120,24 +154,34 @@ def confirmed_body(
     published: tuple[ConfigUpdatePublishedField, ...],
     stale: tuple[ConfigStoreField, ...],
     not_confirmable: tuple[ConfigStoreField, ...],
+    pending: tuple[ConfigStoreField, ...] = (),
+    published_summaries: tuple[str, ...] = (),
 ) -> str:
     lines: list[str] = []
     if published:
-        names = ", ".join(item.field.value for item in published)
-        lines.append(f"Campos publicados en la configuración oficial: {names}.")
-    if stale:
-        names = ", ".join(field.value for field in stale)
+        if published_summaries:
+            for summary in published_summaries:
+                lines.append(f"Publicado: {summary}.")
+        else:
+            names = ", ".join(_FIELD_UI_SHORT[item.field] for item in published)
+            lines.append(f"Publicado: {names}.")
+    if pending:
+        names = ", ".join(_FIELD_UI_SHORT[field] for field in pending)
         lines.append(
-            f"Campos no publicados por cambios posteriores al borrador: {names}. "
-            "Revisá el valor vigente y generá un borrador nuevo."
+            f"Pendiente en el borrador: {names} (expira en 24 h). "
+            "Volvé a abrir el borrador o reenviá /actualizar-catedra."
+        )
+    if stale:
+        names = ", ".join(_FIELD_UI_SHORT[field] for field in stale)
+        lines.append(
+            f"No pude publicar ({names}): la configuración oficial cambió después "
+            "del borrador. Generá un preview nuevo con /actualizar-catedra."
         )
     if not_confirmable:
-        names = ", ".join(field.value for field in not_confirmable)
-        lines.append(
-            f"Campos no confirmables (no están en el borrador o ya fueron confirmados): {names}."
-        )
+        names = ", ".join(_FIELD_UI_SHORT[field] for field in not_confirmable)
+        lines.append(f"No confirmables (no estaban pendientes en el borrador): {names}.")
     if not lines:
-        lines.append("No se publicó ningún campo.")
+        lines.append("No se publicó ningún cambio.")
     return "\n".join(lines)
 
 
@@ -147,10 +191,10 @@ def writer_unavailable_body(*, published: tuple[ConfigUpdatePublishedField, ...]
             "No pude publicar la configuración en este momento. "
             "No se aplicó ningún cambio; volvé a intentarlo."
         )
-    names = ", ".join(item.field.value for item in published)
+    names = ", ".join(_FIELD_UI_SHORT[item.field] for item in published)
     return (
-        f"Se publicaron los campos {names}, pero la publicación se interrumpió. "
-        "Reintentá la confirmación para los campos restantes."
+        f"Se publicó {names}, pero la publicación se interrumpió. "
+        "Reintentá la confirmación para los cambios restantes."
     )
 
 
@@ -158,12 +202,116 @@ def draft_not_found() -> ConfigUpdateDraftNotFound:
     return ConfigUpdateDraftNotFound(body=DRAFT_NOT_FOUND_BODY)
 
 
-def _format_value(*, field: ConfigStoreField, value: ConfigStoreFieldValue) -> str:
+def published_field_summary(
+    *,
+    field: ConfigStoreField,
+    value: ConfigStoreFieldValue,
+) -> str:
     if field is ConfigStoreField.ACTIVE_EVALUABLES:
         evaluables = cast(tuple[ActiveEvaluable, ...], value)
         if not evaluables:
-            return "sin evaluables activos"
-        return ", ".join(
-            f"{item.label} (mínimo {item.assistance_mode_floor.value})" for item in evaluables
+            return "evaluable activo — ninguno"
+        parts = ", ".join(
+            f"{item.label} ({assistance_mode_ui_label(item.assistance_mode_floor)})"
+            for item in evaluables
         )
-    return cast(str, value)
+        return f"evaluable activo — {parts}"
+    if field is ConfigStoreField.DATES:
+        return f"fecha — {cast(str, value)}"
+    if field is ConfigStoreField.RULES:
+        return "reglas"
+    if field is ConfigStoreField.MODALITY:
+        return "modalidad"
+    raise AssertionError(f"unhandled field: {field!r}")
+
+
+def remaining_pending_fields(draft: ConfigUpdateDraft) -> tuple[ConfigStoreField, ...]:
+    return tuple(
+        field.field
+        for field in draft.fields
+        if field.status is ConfigUpdateDraftFieldStatus.PENDING
+    )
+
+
+def _proposal_diff_lines(proposal: ConfigUpdateFieldProposal) -> list[str]:
+    if proposal.field is ConfigStoreField.ACTIVE_EVALUABLES:
+        return _evaluable_diff_lines(proposal)
+    if proposal.field is ConfigStoreField.MODALITY:
+        return [
+            f"   → {cast(str, proposal.proposed_value)}",
+            f"   Actualmente: {_format_current(proposal.current_value)}",
+        ]
+    if proposal.field is ConfigStoreField.DATES:
+        return _dates_diff_lines(proposal)
+    if proposal.field is ConfigStoreField.RULES:
+        return [
+            f"   + {cast(str, proposal.proposed_value)}",
+            f"   Actualmente: {_format_current(proposal.current_value)}",
+        ]
+    raise AssertionError(f"unhandled field: {proposal.field!r}")
+
+
+def _evaluable_diff_lines(proposal: ConfigUpdateFieldProposal) -> list[str]:
+    assert isinstance(proposal.proposed_value, tuple)
+    proposed = proposal.proposed_value
+    current: tuple[ActiveEvaluable, ...] = (
+        proposal.current_value if isinstance(proposal.current_value, tuple) else ()
+    )
+    current_by_label = {item.label.casefold(): item for item in current}
+    proposed_by_label = {item.label.casefold(): item for item in proposed}
+    lines: list[str] = []
+    for item in proposed:
+        prev = current_by_label.get(item.label.casefold())
+        label = f"{item.label} ({assistance_mode_ui_label(item.assistance_mode_floor)})"
+        if prev is None:
+            lines.append(f"   + {label}")
+        elif prev.assistance_mode_floor is not item.assistance_mode_floor:
+            lines.append(f"   → {label}")
+    for item in current:
+        if item.label.casefold() not in proposed_by_label:
+            lines.append(
+                f"   − {item.label} ({assistance_mode_ui_label(item.assistance_mode_floor)})"
+            )
+    if not lines:
+        lines.append("   (sin cambios de lista)")
+    lines.append(f"   Actualmente: {_format_current(current)}")
+    return lines
+
+
+def _dates_diff_lines(proposal: ConfigUpdateFieldProposal) -> list[str]:
+    assert isinstance(proposal.proposed_value, str)
+    proposed = proposal.proposed_value
+    current = proposal.current_value if isinstance(proposal.current_value, str) else None
+    lines = [f"   + {proposed}"]
+    if current:
+        lines.append(f"   Se suma a / actualiza: {current}")
+    else:
+        lines.append("   Actualmente: ninguna fecha publicada")
+    return lines
+
+
+def _format_current(value: ConfigStoreFieldValue | None) -> str:
+    if value is None:
+        return "ninguno"
+    if isinstance(value, tuple):
+        if not value:
+            return "ninguno"
+        return ", ".join(
+            f"{item.label} ({assistance_mode_ui_label(item.assistance_mode_floor)})"
+            for item in value
+        )
+    return value
+
+
+def _untouched_footer(proposals: tuple[ConfigUpdateFieldProposal, ...]) -> str | None:
+    touched = {proposal.field for proposal in proposals}
+    missing: list[str] = []
+    if ConfigStoreField.RULES not in touched:
+        missing.append("reglas")
+    if ConfigStoreField.MODALITY not in touched:
+        missing.append("modalidad")
+    if not missing:
+        return None
+    if len(missing) == 1:
+        return f"No se propone cambiar {missing[0]}."
+    return f"No se propone cambiar {' ni '.join(missing)}."

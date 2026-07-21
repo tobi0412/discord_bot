@@ -49,22 +49,23 @@ NOW = datetime(2026, 7, 8, 12, 0, tzinfo=UTC)
 UPDATE_TEXT = "El primer parcial pasa al 20/08. TP1 sigue activo con ayuda guiada."
 
 EXTRACTION_ARGS = {
-    "fields": [
+    "operations": [
         {
-            "field": "dates",
-            "value": "Primer parcial: 2026-08-20.",
+            "kind": "agregar_fecha",
+            "line": "Primer parcial: 2026-08-20.",
             "source_fragment": "El primer parcial pasa al 20/08",
         },
         {
-            "field": "active_evaluables",
-            "value": [{"label": "TP1", "assistance_mode_floor": "guided_only"}],
+            "kind": "activar_evaluable",
+            "label": "TP1",
+            "assistance_mode_floor": "guided_only",
             "source_fragment": "TP1 sigue activo con ayuda guiada",
         },
     ]
 }
 
 EXTRACTION_TOOL_CALL = tool_call(
-    "ProposeConfigFields",
+    "ProposeConfigOperations",
     EXTRACTION_ARGS,
 )
 
@@ -218,21 +219,22 @@ async def test_teacher_update_creates_pending_draft_with_source_fragments() -> N
     assert by_field[ConfigStoreField.DATES].conflicts_with_current is True
     assert by_field[ConfigStoreField.DATES].current_value == "Primer parcial: 2026-08-10."
     assert by_field[ConfigStoreField.ACTIVE_EVALUABLES].current_value is None
-    assert "draft-1" in result.body
+    assert "Cambios propuestos" in result.body
+    assert "draft-1" not in result.body
     assert chat_model.bindings[0][1] == "any"
     schema = chat_model.bindings[0][0][0].model_json_schema()
-    assert set(schema["properties"]) == {"fields"}
+    assert set(schema["properties"]) == {"operations"}
 
 
 @pytest.mark.asyncio
 async def test_fragment_missing_from_text_drops_field_and_avoids_draft() -> None:
     bad_extraction = tool_call(
-        "ProposeConfigFields",
+        "ProposeConfigOperations",
         {
-            "fields": [
+            "operations": [
                 {
-                    "field": "dates",
-                    "value": "Primer parcial: 2026-08-20.",
+                    "kind": "agregar_fecha",
+                    "line": "Primer parcial: 2026-08-20.",
                     "source_fragment": "texto que no aparece en el mensaje",
                 }
             ]
@@ -263,7 +265,9 @@ async def test_unparseable_extraction_fails_closed_as_unavailable() -> None:
 @pytest.mark.asyncio
 async def test_empty_proposal_list_is_explicit_abstention() -> None:
     runner, curator, _, _, lang_store = build_pipeline(
-        chat_model=FakeToolCallingChatModel([tool_call("ProposeConfigFields", {"fields": []})])
+        chat_model=FakeToolCallingChatModel(
+            [tool_call("ProposeConfigOperations", {"operations": []})]
+        )
     )
 
     result = await _ingest(update_request(), runner=runner, curator=curator)
@@ -278,8 +282,8 @@ async def test_multiple_forced_proposal_calls_use_first_match() -> None:
         chat_model=FakeToolCallingChatModel(
             [
                 tool_calls(
-                    ("ProposeConfigFields", EXTRACTION_ARGS),
-                    ("ProposeConfigFields", {"fields": []}),
+                    ("ProposeConfigOperations", EXTRACTION_ARGS),
+                    ("ProposeConfigOperations", {"operations": []}),
                 )
             ]
         )
@@ -292,17 +296,17 @@ async def test_multiple_forced_proposal_calls_use_first_match() -> None:
 
 
 @pytest.mark.asyncio
-async def test_field_discriminated_schema_rejects_wrong_value_shape() -> None:
+async def test_operation_schema_rejects_wrong_value_shape() -> None:
     runner, curator, _, _, lang_store = build_pipeline(
         chat_model=FakeToolCallingChatModel(
             [
                 tool_call(
-                    "ProposeConfigFields",
+                    "ProposeConfigOperations",
                     {
-                        "fields": [
+                        "operations": [
                             {
-                                "field": "active_evaluables",
-                                "value": "TP1",
+                                "kind": "activar_evaluable",
+                                "label": 123,
                                 "source_fragment": "TP1 sigue activo",
                             }
                         ]

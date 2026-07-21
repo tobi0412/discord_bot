@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Protocol
 
 from discord_bot.adapters.discord._membership import participant_role, surface_for_channel
+from discord_bot.adapters.discord.config_draft_buttons import (
+    TeacherConfigEphemeralReply,
+    parse_config_field_csv,
+)
 from discord_bot.domain.config_update import (
     ConfigStoreField,
     ConfigUpdateConfirmationRequest,
+    ConfigUpdateConfirmed,
+    ConfigUpdateDraftCreated,
+    ConfigUpdateDraftFieldStatus,
     TeacherCommand,
     TeacherIngestRequest,
     TeacherIngestResult,
@@ -63,6 +71,13 @@ class TeacherIngestHandler(Protocol):
         request: TeacherIngestRequest | ConfigUpdateConfirmationRequest,
     ) -> TeacherIngestResult:
         """Run teacher_ingest for one normalized request."""
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolvedTeacherContext:
+    subject_id: SubjectId
+    role: ParticipantRole
+    surface: DiscordSurface
 
 
 class TeacherCommandGateway:
@@ -129,20 +144,24 @@ class TeacherCommandGateway:
         user_id: str,
         role_ids: Sequence[str],
         text: str,
-    ) -> str:
-        return await self._handle_teacher_request(
+    ) -> TeacherConfigEphemeralReply:
+        resolved = await self._resolve_teacher_material_context(
             guild_id=guild_id,
             channel_id=channel_id,
-            builder=lambda subject_id, role, surface: TeacherIngestRequest(
-                subject_id=subject_id,
-                user_id=UserId(user_id),
-                role=role,
-                surface=surface,
-                command=TeacherCommand.ACTUALIZAR_CATEDRA,
-                text=text,
-            ),
             role_ids=role_ids,
         )
+        if isinstance(resolved, str):
+            return TeacherConfigEphemeralReply(body=resolved)
+        request = TeacherIngestRequest(
+            subject_id=resolved.subject_id,
+            user_id=UserId(user_id),
+            role=resolved.role,
+            surface=resolved.surface,
+            command=TeacherCommand.ACTUALIZAR_CATEDRA,
+            text=text,
+        )
+        result = await self._ingest_handler(request)
+        return _ephemeral_from_ingest(result)
 
     async def handle_incorporar_material(
         self,
@@ -169,6 +188,44 @@ class TeacherCommandGateway:
             role_ids=role_ids,
         )
 
+    async def confirm_config_fields(
+        self,
+        *,
+        guild_id: str | None,
+        channel_id: str,
+        user_id: str,
+        role_ids: Sequence[str],
+        draft_id: str,
+        fields: tuple[ConfigStoreField, ...],
+    ) -> TeacherConfigEphemeralReply:
+        """Confirm selected draft fields (button path); ephemeral only."""
+
+        resolved = await self._resolve_teacher_material_context(
+            guild_id=guild_id,
+            channel_id=channel_id,
+            role_ids=role_ids,
+        )
+        if isinstance(resolved, str):
+            return TeacherConfigEphemeralReply(body=resolved)
+        request = ConfigUpdateConfirmationRequest(
+            subject_id=resolved.subject_id,
+            user_id=UserId(user_id),
+            role=resolved.role,
+            surface=resolved.surface,
+            draft_id=ConfigUpdateDraftId(draft_id.strip()),
+            fields=fields,
+        )
+        result = await self._ingest_handler(request)
+        reply = _ephemeral_from_ingest(result)
+        if reply.pending_fields:
+            return TeacherConfigEphemeralReply(
+                body=reply.body,
+                draft_id=draft_id.strip(),
+                subject_id=str(resolved.subject_id),
+                pending_fields=reply.pending_fields,
+            )
+        return reply
+
     async def handle_confirmar_catedra(
         self,
         *,
@@ -178,22 +235,19 @@ class TeacherCommandGateway:
         role_ids: Sequence[str],
         draft_id: str,
         fields_raw: str,
-    ) -> str:
-        fields = _parse_fields(fields_raw)
+    ) -> TeacherConfigEphemeralReply:
+        """Internal/test confirmation path; slash registration removed in v2."""
+
+        fields = parse_config_field_csv(fields_raw)
         if fields is None:
-            return INVALID_FIELDS_REPLY
-        return await self._handle_teacher_request(
+            return TeacherConfigEphemeralReply(body=INVALID_FIELDS_REPLY)
+        return await self.confirm_config_fields(
             guild_id=guild_id,
             channel_id=channel_id,
-            builder=lambda subject_id, role, surface: ConfigUpdateConfirmationRequest(
-                subject_id=subject_id,
-                user_id=UserId(user_id),
-                role=role,
-                surface=surface,
-                draft_id=ConfigUpdateDraftId(draft_id.strip()),
-                fields=fields,
-            ),
+            user_id=user_id,
             role_ids=role_ids,
+            draft_id=draft_id,
+            fields=fields,
         )
 
     async def _handle_teacher_request(
@@ -204,6 +258,28 @@ class TeacherCommandGateway:
         role_ids: Sequence[str],
         builder: _RequestBuilder,
     ) -> str:
+        resolved = await self._resolve_teacher_material_context(
+            guild_id=guild_id,
+            channel_id=channel_id,
+            role_ids=role_ids,
+        )
+        if isinstance(resolved, str):
+            return resolved
+        request = builder(resolved.subject_id, resolved.role, resolved.surface)
+        result = await self._ingest_handler(request)
+        return await self._publish_result(
+            body=result.body,
+            subject_id=resolved.subject_id,
+            user_id=request.user_id,
+        )
+
+    async def _resolve_teacher_material_context(
+        self,
+        *,
+        guild_id: str | None,
+        channel_id: str,
+        role_ids: Sequence[str],
+    ) -> _ResolvedTeacherContext | str:
         if guild_id is None:
             return UNREGISTERED_GUILD_REPLY
         subject_id = await self._subject_registry.subject_for_guild(GuildId(guild_id))
@@ -218,13 +294,7 @@ class TeacherCommandGateway:
             return WRONG_CHANNEL_REPLY
 
         role = participant_role(role_ids=role_ids, registration=registration)
-        request = builder(subject_id, role, surface)
-        result = await self._ingest_handler(request)
-        return await self._publish_result(
-            body=result.body,
-            subject_id=subject_id,
-            user_id=request.user_id,
-        )
+        return _ResolvedTeacherContext(subject_id=subject_id, role=role, surface=surface)
 
     async def _publish_result(
         self,
@@ -247,14 +317,24 @@ class TeacherCommandGateway:
         return RESULT_DELIVERY_FAILED_REPLY
 
 
-def _parse_fields(fields_raw: str) -> tuple[ConfigStoreField, ...] | None:
-    names = [part.strip() for part in fields_raw.split(",") if part.strip()]
-    if not names:
-        return None
-    fields: list[ConfigStoreField] = []
-    for name in names:
-        try:
-            fields.append(ConfigStoreField(name))
-        except ValueError:
-            return None
-    return tuple(fields)
+def _ephemeral_from_ingest(result: TeacherIngestResult) -> TeacherConfigEphemeralReply:
+    if isinstance(result, ConfigUpdateDraftCreated):
+        pending = tuple(
+            field.field
+            for field in result.draft.fields
+            if field.status is ConfigUpdateDraftFieldStatus.PENDING
+        )
+        return TeacherConfigEphemeralReply(
+            body=result.body,
+            draft_id=str(result.draft.draft_id),
+            subject_id=str(result.draft.subject_id),
+            pending_fields=pending,
+        )
+    if isinstance(result, ConfigUpdateConfirmed):
+        return TeacherConfigEphemeralReply(
+            body=result.body,
+            draft_id=None,
+            subject_id=None,
+            pending_fields=result.pending,
+        )
+    return TeacherConfigEphemeralReply(body=result.body)

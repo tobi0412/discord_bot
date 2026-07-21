@@ -12,7 +12,6 @@ from tests.fakes.slash_command_ingress import make_slash_command_ingress
 from discord_bot.adapters.discord.teacher_command_gateway import (
     DIGEST_PUBLISHED_REPLY,
     INVALID_FIELDS_REPLY,
-    RESULT_PUBLISHED_REPLY,
     UNAUTHORIZED_DIGEST_REPLY,
     UNREGISTERED_GUILD_REPLY,
     WRONG_CHANNEL_REPLY,
@@ -90,7 +89,7 @@ def _gateway(
     return gateway, resolved_handler, resolved_dispatcher
 
 
-async def test_actualizar_catedra_routes_normalized_request_and_publishes_result() -> None:
+async def test_actualizar_catedra_routes_normalized_request_ephemeral_without_channel() -> None:
     gateway, handler, dispatcher = _gateway()
 
     reply = await gateway.handle_actualizar_catedra(
@@ -101,7 +100,8 @@ async def test_actualizar_catedra_routes_normalized_request_and_publishes_result
         text="El parcial pasa al 20/08.",
     )
 
-    assert reply == RESULT_PUBLISHED_REPLY
+    assert reply.body == "resultado A6"
+    assert reply.pending_fields == ()
     assert len(handler.requests) == 1
     request = handler.requests[0]
     assert isinstance(request, TeacherIngestRequest)
@@ -109,10 +109,7 @@ async def test_actualizar_catedra_routes_normalized_request_and_publishes_result
     assert request.subject_id == SUBJECT
     assert request.role is ParticipantRole.TEACHER
     assert request.surface is DiscordSurface.TEACHER_MATERIAL
-    assert len(dispatcher.publishes) == 1
-    publish = dispatcher.publishes[0]
-    assert publish.body == "resultado A6"
-    assert publish.publish_target.discord_surface is DiscordSurface.TEACHER_MATERIAL
+    assert dispatcher.publishes == []
 
 
 async def test_wrong_channel_is_rejected_before_ingest() -> None:
@@ -126,7 +123,7 @@ async def test_wrong_channel_is_rejected_before_ingest() -> None:
         text="El parcial pasa al 20/08.",
     )
 
-    assert reply == WRONG_CHANNEL_REPLY
+    assert reply.body == WRONG_CHANNEL_REPLY
     assert handler.requests == []
     assert dispatcher.publishes == []
 
@@ -142,12 +139,12 @@ async def test_unregistered_guild_is_rejected() -> None:
         text="novedades",
     )
 
-    assert reply == UNREGISTERED_GUILD_REPLY
+    assert reply.body == UNREGISTERED_GUILD_REPLY
     assert handler.requests == []
 
 
 async def test_confirmar_catedra_parses_draft_and_fields() -> None:
-    gateway, handler, _ = _gateway()
+    gateway, handler, dispatcher = _gateway()
 
     reply = await gateway.handle_confirmar_catedra(
         guild_id="guild-1",
@@ -158,7 +155,8 @@ async def test_confirmar_catedra_parses_draft_and_fields() -> None:
         fields_raw="dates, active_evaluables",
     )
 
-    assert reply == RESULT_PUBLISHED_REPLY
+    assert reply.body == "resultado A6"
+    assert dispatcher.publishes == []
     request = handler.requests[0]
     assert isinstance(request, ConfigUpdateConfirmationRequest)
     assert str(request.draft_id) == "draft-9"
@@ -181,7 +179,7 @@ async def test_confirmar_catedra_rejects_unknown_fields_without_ingest() -> None
         fields_raw="dates, notas",
     )
 
-    assert reply == INVALID_FIELDS_REPLY
+    assert reply.body == INVALID_FIELDS_REPLY
     assert handler.requests == []
 
 
@@ -231,7 +229,6 @@ def test_register_teacher_commands_adds_all_commands() -> None:
     names = {command.name for command in tree.get_commands()}
     assert names == {
         "actualizar-catedra",
-        "confirmar-catedra",
         "incorporar-material",
         "digest-feedback",
     }

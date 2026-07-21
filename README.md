@@ -180,7 +180,7 @@ The admin specialist (A3) reads **Config Store**. Without these rows, `OutputPol
 - `active_evaluables` — required; `[]` is valid
 - At least one admin field (e.g. `dates`) for A3 to cite
 
-**Production:** in `bot-material-docente`, teachers run `/actualizar-catedra` with text and/or a `.txt`/`.md`/`.pdf`/`.docx` attachment (PDF must have a text layer; no OCR). A6 proposes a Config draft from that content; publish only after `/confirmar-catedra`. Use `/incorporar-material` (same file types) for pedagogical KB material — see [`docs/critical-flows.md`](docs/critical-flows.md).
+**Production:** in `bot-material-docente`, teachers run `/actualizar-catedra` with text and/or a `.txt`/`.md`/`.pdf`/`.docx` attachment (PDF must have a text layer; no OCR). A6 proposes a Config draft with a Spanish ephemeral preview; publish only after confirming with the message buttons (no `/confirmar-catedra`). Use `/incorporar-material` (same file types) for pedagogical KB material — use the **same name** as an active evaluable `label` when uploading a consigna so A2 can load it by `source_label`. See [`docs/critical-flows.md`](docs/critical-flows.md).
 
 **Local demo (SQL):** replace `your-subject-id` with your `subject_id`:
 

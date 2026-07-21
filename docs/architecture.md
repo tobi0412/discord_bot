@@ -60,7 +60,7 @@ Do not persist raw code or conversations by default. Store minimal learning fact
 There are two teacher ingestion paths:
 
 - `/incorporar-material` or `@bot incorporar`: always goes to KB Store as content. If it looks administrative, A6 may suggest `/actualizar-catedra`, but must not write Config.
-- `/actualizar-catedra`: extracts candidate dates, rules, modality, and active evaluables from normalized teacher-provided text into a paused, checkpoint-backed Config update draft with source fragments. Confirmation resumes that graph field by field; confirmed fields are then versioned into Config Store, while stale fields remain unpublished.
+- `/actualizar-catedra`: classifies teacher intent into operations, merges dates/rules (or replaces modality / rebuilds the active-evaluables list), and creates a paused, checkpoint-backed Config update draft with source fragments. The teacher confirms via ephemeral Discord buttons (not `/confirmar-catedra`); confirmed fields are versioned into Config Store, while stale fields remain unpublished.
 
 A3 and `OutputPolicy` consume administrative truth only from Config Store. A2 consumes pedagogical truth from KB Store via semantic retrieval over versioned chunks (canonical text in KB Store; vector index is a separate adapter concern).
 

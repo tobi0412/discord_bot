@@ -17,7 +17,7 @@ from discord_bot.graph.agents.a6_curator.state import (
     A6ConfirmationContext,
     A6ConfirmationState,
     A6Curator,
-    ProposeConfigFields,
+    ProposeConfigOperations,
 )
 
 __all__ = [
@@ -26,7 +26,7 @@ __all__ = [
     "A6Curator",
     "A6KnowledgeCurator",
     "DRAFT_TTL",
-    "ProposeConfigFields",
+    "ProposeConfigOperations",
     "authorize_teacher_ingest",
     "build_a6_confirmation_graph",
     "build_a6_graph",

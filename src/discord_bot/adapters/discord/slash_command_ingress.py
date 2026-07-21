@@ -13,6 +13,10 @@ from discord_bot.adapters.discord._course_roles import (
     STUDENT_SLASH_COMMAND_PERMISSIONS,
 )
 from discord_bot.adapters.discord._subject_lookup import subject_for_guild_or_none
+from discord_bot.adapters.discord.config_draft_buttons import (
+    handle_config_draft_component,
+    view_for_config_reply,
+)
 from discord_bot.adapters.discord.subject_switch_command_gateway import (
     SUBJECT_SWITCH_NO_ELIGIBLE_REPLY,
     SubjectSwitchCommandGateway,
@@ -264,6 +268,13 @@ class SlashCommandIngress:
         """Register DM-only slash commands (ADR-0005 ordering)."""
         self.register_subject_switch_command(tree)
 
+    async def handle_component_interaction(self, interaction: discord.Interaction) -> bool:
+        """Route component interactions owned by this ingress. True if handled."""
+        return await handle_config_draft_component(
+            interaction,
+            gateway=self._teacher_gateway,
+        )
+
     def register_teacher_commands(self, tree: app_commands.CommandTree) -> None:
         gateway = self._teacher_gateway
 
@@ -299,33 +310,15 @@ class SlashCommandIngress:
                 role_ids=_interaction_role_ids(interaction),
                 text=resolved.text,
             )
-            await interaction.followup.send(reply, ephemeral=True)
-
-        @app_commands.command(
-            name="confirmar-catedra",
-            description="Confirmar campos de un borrador de configuración pendiente",
-        )
-        @app_commands.default_permissions(STAFF_SLASH_COMMAND_PERMISSIONS)
-        @app_commands.describe(
-            borrador="Identificador del borrador",
-            campos="Campos a publicar, separados por coma (dates,rules,modality,active_evaluables)",
-        )
-        async def confirmar_catedra(
-            interaction: discord.Interaction,
-            borrador: str,
-            campos: str,
-        ) -> None:
-            await _run_ephemeral(
-                interaction,
-                lambda: gateway.handle_confirmar_catedra(
-                    guild_id=_guild_id(interaction),
-                    channel_id=str(interaction.channel_id),
-                    user_id=str(interaction.user.id),
-                    role_ids=_interaction_role_ids(interaction),
-                    draft_id=borrador,
-                    fields_raw=campos,
-                ),
-            )
+            config_view = view_for_config_reply(reply)
+            if config_view is None:
+                await interaction.followup.send(reply.body, ephemeral=True)
+            else:
+                await interaction.followup.send(
+                    reply.body,
+                    ephemeral=True,
+                    view=config_view,
+                )
 
         @app_commands.command(
             name="incorporar-material",
@@ -381,7 +374,6 @@ class SlashCommandIngress:
             )
 
         tree.add_command(actualizar_catedra)
-        tree.add_command(confirmar_catedra)
         tree.add_command(incorporar_material)
         tree.add_command(digest_feedback)
 

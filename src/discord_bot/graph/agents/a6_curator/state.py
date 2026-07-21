@@ -9,7 +9,6 @@ from typing import Annotated, Literal, Protocol, TypedDict
 from pydantic import BaseModel, Field
 
 from discord_bot.domain.config_update import (
-    ConfigStoreField,
     ConfigUpdateConfirmationRequest,
     ConfigUpdateDraftCreated,
     TeacherIngestRequest,
@@ -25,45 +24,53 @@ from discord_bot.domain.ports.config_store_writer import ConfigStoreWriter
 DRAFT_TTL = timedelta(hours=24)
 
 
-class DatesProposal(BaseModel):
-    field: Literal[ConfigStoreField.DATES]
-    value: str = Field(min_length=1)
-    source_fragment: str = Field(min_length=1)
-
-
-class RulesProposal(BaseModel):
-    field: Literal[ConfigStoreField.RULES]
-    value: str = Field(min_length=1)
-    source_fragment: str = Field(min_length=1)
-
-
-class ModalityProposal(BaseModel):
-    field: Literal[ConfigStoreField.MODALITY]
-    value: str = Field(min_length=1)
-    source_fragment: str = Field(min_length=1)
-
-
-class ActiveEvaluableProposal(BaseModel):
+class ActivarEvaluableExtraction(BaseModel):
+    kind: Literal["activar_evaluable"]
     label: str = Field(min_length=1)
-    assistance_mode_floor: AssistanceMode
-
-
-class ActiveEvaluablesProposal(BaseModel):
-    field: Literal[ConfigStoreField.ACTIVE_EVALUABLES]
-    value: list[ActiveEvaluableProposal]
+    assistance_mode_floor: AssistanceMode | None = None
     source_fragment: str = Field(min_length=1)
 
 
-ConfigFieldProposal = Annotated[
-    DatesProposal | RulesProposal | ModalityProposal | ActiveEvaluablesProposal,
-    Field(discriminator="field"),
+class DesactivarEvaluableExtraction(BaseModel):
+    kind: Literal["desactivar_evaluable"]
+    label: str = Field(min_length=1)
+    source_fragment: str = Field(min_length=1)
+
+
+class AgregarFechaExtraction(BaseModel):
+    kind: Literal["agregar_fecha"]
+    line: str = Field(min_length=1)
+    replace_all: bool = False
+    source_fragment: str = Field(min_length=1)
+
+
+class ActualizarReglasExtraction(BaseModel):
+    kind: Literal["actualizar_reglas"]
+    text: str = Field(min_length=1)
+    replace_all: bool = False
+    source_fragment: str = Field(min_length=1)
+
+
+class ActualizarModalidadExtraction(BaseModel):
+    kind: Literal["actualizar_modalidad"]
+    text: str = Field(min_length=1)
+    source_fragment: str = Field(min_length=1)
+
+
+ConfigOperationExtraction = Annotated[
+    ActivarEvaluableExtraction
+    | DesactivarEvaluableExtraction
+    | AgregarFechaExtraction
+    | ActualizarReglasExtraction
+    | ActualizarModalidadExtraction,
+    Field(discriminator="kind"),
 ]
 
 
-class ProposeConfigFields(BaseModel):
-    """Forced structured output for config proposals; never an executed tool."""
+class ProposeConfigOperations(BaseModel):
+    """Forced structured output for config operations; never an executed tool."""
 
-    fields: list[ConfigFieldProposal]
+    operations: list[ConfigOperationExtraction]
 
 
 class A6Curator(Protocol):

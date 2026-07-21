@@ -91,19 +91,19 @@ def _runner(
         chat_model=FakeToolCallingChatModel(
             [
                 tool_call(
-                    "ProposeConfigFields",
+                    "ProposeConfigOperations",
                     {
-                        "fields": []
+                        "operations": []
                         if empty_proposal
                         else [
                             {
-                                "field": "dates",
-                                "value": "Primer parcial: 2026-08-20.",
+                                "kind": "agregar_fecha",
+                                "line": "Primer parcial: 2026-08-20.",
                                 "source_fragment": "El primer parcial pasa al 20/08",
                             },
                             {
-                                "field": "rules",
-                                "value": "Se permite calculadora.",
+                                "kind": "actualizar_reglas",
+                                "text": "Se permite calculadora.",
                                 "source_fragment": "Se permite calculadora",
                             },
                         ]

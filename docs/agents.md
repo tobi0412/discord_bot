@@ -120,11 +120,12 @@ Responsibilities:
 - validate role, channel, subject, and explicit trigger;
 - route by command, not by guessed content type;
 - write `/incorporar-material` and `@bot incorporar` to KB Store;
-- extract `/actualizar-catedra` inputs into pending Config update drafts with source fragments;
-- write only confirmed Config update draft fields to Config Store;
+- extract `/actualizar-catedra` inputs into pending Config update drafts with source fragments (operations → merged field proposals; dates/rules merge by default);
+- write only button-confirmed Config update draft fields to Config Store (ephemeral Discord buttons; no `/confirmar-catedra` slash);
 - version changes and preserve obsolete versions;
 - mark ambiguous or conflicting Config updates as pending confirmation;
-- confirm what changed and suggest `/actualizar-catedra` when content looked administrative but arrived through the content path.
+- confirm what changed and suggest `/actualizar-catedra` when content looked administrative but arrived through the content path;
+- nudge `/incorporar-material` with the same name when an active evaluable lacks a matching KB `source_label`.
 
 Guardrails: never write Config without `/actualizar-catedra` and teacher confirmation, never reject default content just because it mentions dates, never use KB as official admin source, never overwrite without audit, never modify another subject.
 
@@ -141,7 +142,7 @@ behavior; pattern names document how the agent graph reasons.
 | **A3** | Tool-using ReAct | Bounded Config field reads (at most one read per field); deterministic provenance render |
 | **A4** | Linear scheduled draft | `eligibility → draft → attach_opt_out → dispatch`; no tools, no reflection |
 | **A5** | Router / classifier (+ store) | Forced feedback axis classification; store write; no reasoning loop |
-| **A6** | Human-in-the-loop + structured extract | `interrupt` / confirm loop; forced field extraction; no free planner |
+| **A6** | Human-in-the-loop + structured extract | `interrupt` / Discord-button confirm loop; forced operation extraction + domain merge; no free planner |
 
 Rejected for this portfolio: open-ended planners, unbounded ReAct, multi-agent debate,
 A4 LLM reflection.

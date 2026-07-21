@@ -44,6 +44,21 @@ def validate_config_update_candidates(
     return tuple(validated)
 
 
+def validate_operation_source_fragments(
+    *,
+    fragments: tuple[str, ...],
+    source_text: str,
+) -> tuple[str, ...]:
+    """Return recoverable verbatim fragments; drop ops whose citation cannot be recovered."""
+    resolved: list[str] = []
+    for fragment in fragments:
+        recovered = resolve_source_fragment(fragment=fragment, source_text=source_text)
+        if recovered is None:
+            continue
+        resolved.append(recovered)
+    return tuple(resolved)
+
+
 def resolve_source_fragment(*, fragment: str, source_text: str) -> str | None:
     """Return a verbatim substring of ``source_text``, or ``None`` if unsupported.
 

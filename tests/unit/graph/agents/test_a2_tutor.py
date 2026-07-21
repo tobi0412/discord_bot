@@ -5,6 +5,7 @@ from __future__ import annotations
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
+from discord_bot.domain.config_update import ActiveEvaluable, ConfigStoreField
 from discord_bot.domain.kb import (
     VectorIndexEntry,
     VectorSearchResult,
@@ -35,6 +36,7 @@ from discord_bot.graph.agents.a2_tutor import (
     search_kb,
 )
 from tests.fakes.chat_model import FakeToolCallingChatModel, tool_call, tool_calls
+from tests.fakes.config_store import FakeConfigStore
 from tests.fakes.embedding_client import FakeTextEmbeddingClient
 from tests.fakes.kb_store import FakeKbStore
 from tests.fakes.vector_store import FakeVectorStore
@@ -679,3 +681,169 @@ async def test_model_failure_without_materials_is_unavailable() -> None:
     reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
 
     assert reply.body == UNAVAILABLE_BODY
+
+
+async def test_theory_question_skips_kb_listing_when_evaluable_active() -> None:
+    class RecordingKbStore(FakeKbStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.list_calls = 0
+
+        async def list_materials(self, *, subject_id: SubjectId):
+            self.list_calls += 1
+            return await super().list_materials(subject_id=subject_id)
+
+    kb = RecordingKbStore()
+    await kb.add_material(
+        subject_id=SUBJECT,
+        content_text="apuntes",
+        source_label="Apunte",
+        created_by=TEACHER,
+    )
+    config = FakeConfigStore()
+    config.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.ACTIVE_EVALUABLES,
+        value=(ActiveEvaluable("TP Sistemas Multiagente", AssistanceMode.GUIDED_ONLY),),
+        source_version=SourceVersion("cfg-1"),
+    )
+    answer = tool_call(
+        "TutorAnswerArguments",
+        {
+            "body": "ReAct es un patrón de razonamiento.",
+            "handoff": False,
+            "used": [],
+            "topic": "ReAct",
+        },
+    )
+    tutor = A2TutorAgent(
+        chat_model=FakeToolCallingChatModel([answer]),  # type: ignore[arg-type]
+        kb_store=kb,
+        vector_store=RecordingVectorStore(),
+        embedding_client=RecordingEmbeddingClient(),
+        config_store=config,
+    )
+
+    await tutor.handle(
+        subject_id=SUBJECT,
+        message="¿Qué es ReAct?",
+        assistance_mode=AssistanceMode.GUIDED_ONLY,
+    )
+
+    assert kb.list_calls == 0
+
+
+async def test_anchored_consigna_missing_kb_fails_clear_without_search() -> None:
+    kb = FakeKbStore()
+    await kb.add_material(
+        subject_id=SUBJECT,
+        content_text="apuntes de clase",
+        source_label="Apunte clase",
+        created_by=TEACHER,
+    )
+    config = FakeConfigStore()
+    config.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.ACTIVE_EVALUABLES,
+        value=(ActiveEvaluable("TP Sistemas Multiagente", AssistanceMode.GUIDED_ONLY),),
+        source_version=SourceVersion("cfg-1"),
+    )
+    vector = RecordingVectorStore()
+    tutor = A2TutorAgent(
+        chat_model=FakeToolCallingChatModel([]),  # type: ignore[arg-type]
+        kb_store=kb,
+        vector_store=vector,
+        embedding_client=RecordingEmbeddingClient(),
+        config_store=config,
+    )
+
+    reply = await tutor.handle(
+        subject_id=SUBJECT,
+        message="No entiendo la consigna del TP activo",
+        assistance_mode=AssistanceMode.GUIDED_ONLY,
+    )
+
+    assert "TP Sistemas Multiagente" in reply.body
+    assert "/incorporar-material" in reply.body
+    assert vector.searches == []
+
+
+async def test_anchored_consigna_preloads_matching_label() -> None:
+    kb = FakeKbStore()
+    await kb.add_material(
+        subject_id=SUBJECT,
+        content_text="Consigna del TP: implementar un agente ReAct.",
+        source_label="TP Sistemas Multiagente",
+        created_by=TEACHER,
+    )
+    config = FakeConfigStore()
+    config.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.ACTIVE_EVALUABLES,
+        value=(ActiveEvaluable("TP Sistemas Multiagente", AssistanceMode.GUIDED_ONLY),),
+        source_version=SourceVersion("cfg-1"),
+    )
+    answer = tool_call(
+        "TutorAnswerArguments",
+        {
+            "body": "La consigna pide implementar un agente ReAct (extracto 1).",
+            "handoff": False,
+            "used": [1],
+            "topic": "consigna TP",
+        },
+    )
+    tutor = A2TutorAgent(
+        chat_model=FakeToolCallingChatModel([answer]),  # type: ignore[arg-type]
+        kb_store=kb,
+        vector_store=RecordingVectorStore(),
+        embedding_client=RecordingEmbeddingClient(),
+        config_store=config,
+    )
+
+    reply = await tutor.handle(
+        subject_id=SUBJECT,
+        message="No entiendo la consigna del TP Sistemas Multiagente",
+        assistance_mode=AssistanceMode.GUIDED_ONLY,
+    )
+
+    assert "ReAct" in reply.body
+    assert not reply.handoff_required
+
+
+async def test_anchored_consigna_disambiguates_two_evaluables() -> None:
+    kb = FakeKbStore()
+    await kb.add_material(
+        subject_id=SUBJECT,
+        content_text="A",
+        source_label="TP A",
+        created_by=TEACHER,
+    )
+    await kb.add_material(
+        subject_id=SUBJECT,
+        content_text="B",
+        source_label="TP B",
+        created_by=TEACHER,
+    )
+    config = FakeConfigStore()
+    config.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.ACTIVE_EVALUABLES,
+        value=(
+            ActiveEvaluable("TP A", AssistanceMode.GUIDED_ONLY),
+            ActiveEvaluable("TP B", AssistanceMode.GUIDED_ONLY),
+        ),
+        source_version=SourceVersion("cfg-1"),
+    )
+    tutor = A2TutorAgent(
+        chat_model=FakeToolCallingChatModel([]),  # type: ignore[arg-type]
+        kb_store=kb,
+        config_store=config,
+    )
+
+    reply = await tutor.handle(
+        subject_id=SUBJECT,
+        message="No entiendo la consigna del TP activo",
+        assistance_mode=AssistanceMode.GUIDED_ONLY,
+    )
+
+    assert "TP A" in reply.body and "TP B" in reply.body

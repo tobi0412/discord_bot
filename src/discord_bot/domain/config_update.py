@@ -182,6 +182,7 @@ class ConfigUpdateConfirmed:
     stale: tuple[ConfigStoreField, ...]
     not_confirmable: tuple[ConfigStoreField, ...]
     body: str
+    pending: tuple[ConfigStoreField, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

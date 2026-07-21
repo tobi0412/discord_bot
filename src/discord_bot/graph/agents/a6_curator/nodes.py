@@ -13,6 +13,15 @@ from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
 from discord_bot.application.kb_indexing import embed_material_chunks
+from discord_bot.domain.config_operations import (
+    ActivarEvaluableOp,
+    ActualizarModalidadOp,
+    ActualizarReglasOp,
+    AgregarFechaOp,
+    ConfigOperation,
+    DesactivarEvaluableOp,
+    apply_operations_to_published,
+)
 from discord_bot.domain.config_update import (
     ActiveEvaluable,
     ConfigStoreField,
@@ -32,19 +41,18 @@ from discord_bot.domain.config_update import (
     TeacherIngestResult,
     TeacherIngestUnavailable,
 )
-from discord_bot.domain.config_update_extraction import (
-    ConfigUpdateExtractionCandidate,
-    validate_config_update_candidates,
-)
+from discord_bot.domain.config_update_extraction import resolve_source_fragment
 from discord_bot.domain.kb import (
     KbMaterial,
     VectorUpserted,
 )
+from discord_bot.domain.kb_label_match import labels_missing_from_kb
 from discord_bot.domain.models import (
     ConfigUpdateDraftId,
     DiscordSurface,
     ParticipantRole,
     SourceVersion,
+    SubjectId,
 )
 from discord_bot.domain.ports.config_store import ConfigStore
 from discord_bot.domain.ports.embedding_client import TextEmbeddingClient
@@ -62,15 +70,21 @@ from discord_bot.graph.agents.a6_curator.prompts import (
     draft_created_body,
     draft_not_found,
     material_ingested_body,
+    published_field_summary,
+    remaining_pending_fields,
     writer_unavailable_body,
 )
 from discord_bot.graph.agents.a6_curator.state import (
     DRAFT_TTL,
     A6ConfirmationContext,
     A6ConfirmationState,
-    ActiveEvaluablesProposal,
-    ConfigFieldProposal,
-    ProposeConfigFields,
+    ActivarEvaluableExtraction,
+    ActualizarModalidadExtraction,
+    ActualizarReglasExtraction,
+    AgregarFechaExtraction,
+    ConfigOperationExtraction,
+    DesactivarEvaluableExtraction,
+    ProposeConfigOperations,
 )
 from discord_bot.graph.tool_calling import structured_tool_call
 
@@ -174,7 +188,7 @@ class A6KnowledgeCurator:
 
         extraction = await structured_tool_call(
             model=self._chat_model,
-            schema=ProposeConfigFields,
+            schema=ProposeConfigOperations,
             messages=(
                 SystemMessage(content=EXTRACTION_SYSTEM),
                 HumanMessage(content=request.text),
@@ -182,43 +196,57 @@ class A6KnowledgeCurator:
         )
         if extraction is None:
             return TeacherIngestUnavailable(body=UNAVAILABLE_BODY)
-        candidates = validate_config_update_candidates(
-            candidates=tuple(_domain_candidate(item) for item in extraction.fields),
+
+        operations = _validated_operations(
+            extractions=tuple(extraction.operations),
             source_text=request.text,
         )
-        if not candidates:
+        if not operations:
+            return ConfigUpdateNoConfirmableFields(body=NO_FIELDS_BODY)
+
+        published_snapshot: dict[ConfigStoreField, ConfigStoreFieldValue | None] = {}
+        observed_versions: dict[ConfigStoreField, SourceVersion | None] = {}
+        for field in ConfigStoreField:
+            current = await self._config_store.get_field(
+                subject_id=request.subject_id,
+                field=field,
+            )
+            published = current.published()
+            if published is None:
+                published_snapshot[field] = None
+                observed_versions[field] = None
+            else:
+                published_snapshot[field], observed_versions[field] = published
+
+        built = apply_operations_to_published(
+            operations=operations,
+            published=published_snapshot,
+            teacher_text=request.text,
+        )
+        if not built:
             return ConfigUpdateNoConfirmableFields(body=NO_FIELDS_BODY)
 
         proposals: list[ConfigUpdateFieldProposal] = []
         draft_fields: list[ConfigUpdateDraftField] = []
-        for candidate in candidates:
-            current = await self._config_store.get_field(
-                subject_id=request.subject_id,
-                field=candidate.field,
-            )
-            published = current.published()
-            if published is None:
-                current_value: ConfigStoreFieldValue | None = None
-                observed_version: SourceVersion | None = None
-            else:
-                current_value, observed_version = published
+        for item in built:
+            current_value = published_snapshot.get(item.field)
             proposals.append(
                 ConfigUpdateFieldProposal(
-                    field=candidate.field,
-                    proposed_value=candidate.value,
-                    source_fragment=candidate.source_fragment,
+                    field=item.field,
+                    proposed_value=item.proposed_value,
+                    source_fragment=item.source_fragment,
                     current_value=current_value,
                     conflicts_with_current=(
-                        current_value is not None and current_value != candidate.value
+                        current_value is not None and current_value != item.proposed_value
                     ),
                 )
             )
             draft_fields.append(
                 ConfigUpdateDraftField(
-                    field=candidate.field,
-                    proposed_value=candidate.value,
-                    source_fragment=candidate.source_fragment,
-                    observed_source_version=observed_version,
+                    field=item.field,
+                    proposed_value=item.proposed_value,
+                    source_fragment=item.source_fragment,
+                    observed_source_version=observed_versions.get(item.field),
                 )
             )
 
@@ -231,11 +259,44 @@ class A6KnowledgeCurator:
             fields=tuple(draft_fields),
         )
         proposal_tuple = tuple(proposals)
+        missing_kb_labels = await self._missing_kb_labels_for_evaluables(
+            subject_id=request.subject_id,
+            proposals=proposal_tuple,
+        )
         return ConfigUpdateDraftCreated(
             draft=draft,
             proposals=proposal_tuple,
-            body=draft_created_body(draft=draft, proposals=proposal_tuple),
+            body=draft_created_body(
+                draft=draft,
+                proposals=proposal_tuple,
+                missing_kb_labels=missing_kb_labels,
+            ),
         )
+
+    async def _missing_kb_labels_for_evaluables(
+        self,
+        *,
+        subject_id: SubjectId,
+        proposals: tuple[ConfigUpdateFieldProposal, ...],
+    ) -> tuple[str, ...]:
+        if self._kb_store is None:
+            return ()
+        evaluable_proposal = next(
+            (
+                proposal
+                for proposal in proposals
+                if proposal.field is ConfigStoreField.ACTIVE_EVALUABLES
+            ),
+            None,
+        )
+        if evaluable_proposal is None:
+            return ()
+        proposed = evaluable_proposal.proposed_value
+        if not isinstance(proposed, tuple) or not proposed:
+            return ()
+        labels = tuple(item.label for item in proposed)
+        materials = await self._kb_store.list_materials(subject_id=subject_id)
+        return labels_missing_from_kb(materials=materials, labels=labels)
 
 
 def authorize_teacher_ingest(
@@ -391,6 +452,15 @@ async def publish_confirmed_fields(
             body=writer_unavailable_body(published=published_tuple)
         )
     else:
+        pending_fields = remaining_pending_fields(updated.draft)
+        summaries = tuple(
+            published_field_summary(
+                field=item.field,
+                value=_checkpoint_field_value(by_field[item.field].proposed_value),
+            )
+            for item in published_tuple
+            if item.field in by_field
+        )
         outcome = ConfigUpdateConfirmed(
             published=published_tuple,
             stale=stale_tuple,
@@ -399,7 +469,10 @@ async def publish_confirmed_fields(
                 published=published_tuple,
                 stale=stale_tuple,
                 not_confirmable=not_confirmable_tuple,
+                pending=pending_fields,
+                published_summaries=summaries,
             ),
+            pending=pending_fields,
         )
     return {
         "draft": updated,
@@ -408,22 +481,57 @@ async def publish_confirmed_fields(
     }
 
 
-def _domain_candidate(proposal: ConfigFieldProposal) -> ConfigUpdateExtractionCandidate:
-    if isinstance(proposal, ActiveEvaluablesProposal):
-        value: ConfigStoreFieldValue = tuple(
-            ActiveEvaluable(
-                label=evaluable.label,
-                assistance_mode_floor=evaluable.assistance_mode_floor,
-            )
-            for evaluable in proposal.value
+def _validated_operations(
+    *,
+    extractions: tuple[ConfigOperationExtraction, ...],
+    source_text: str,
+) -> tuple[ConfigOperation, ...]:
+    operations: list[ConfigOperation] = []
+    for item in extractions:
+        resolved = resolve_source_fragment(
+            fragment=item.source_fragment,
+            source_text=source_text,
         )
-    else:
-        value = proposal.value
-    return ConfigUpdateExtractionCandidate(
-        field=proposal.field,
-        value=value,
-        source_fragment=proposal.source_fragment,
-    )
+        if resolved is None:
+            continue
+        operations.append(_to_domain_operation(item, source_fragment=resolved))
+    return tuple(operations)
+
+
+def _to_domain_operation(
+    item: ConfigOperationExtraction,
+    *,
+    source_fragment: str,
+) -> ConfigOperation:
+    if isinstance(item, ActivarEvaluableExtraction):
+        return ActivarEvaluableOp(
+            label=item.label,
+            assistance_mode_floor=item.assistance_mode_floor,
+            source_fragment=source_fragment,
+        )
+    if isinstance(item, DesactivarEvaluableExtraction):
+        return DesactivarEvaluableOp(
+            label=item.label,
+            source_fragment=source_fragment,
+        )
+    if isinstance(item, AgregarFechaExtraction):
+        return AgregarFechaOp(
+            line=item.line,
+            replace_all=item.replace_all,
+            source_fragment=source_fragment,
+        )
+    if isinstance(item, ActualizarReglasExtraction):
+        return ActualizarReglasOp(
+            text=item.text,
+            replace_all=item.replace_all,
+            source_fragment=source_fragment,
+        )
+    if isinstance(item, ActualizarModalidadExtraction):
+        return ActualizarModalidadOp(
+            text=item.text,
+            source_fragment=source_fragment,
+        )
+    raise AssertionError(f"unhandled extraction: {item!r}")
 
 
 def _looks_administrative(content: str) -> bool:

@@ -487,6 +487,7 @@ def _build_specialists(
                 PgVectorVectorStore(session_factory) if embedding_client is not None else None
             ),
             embedding_client=embedding_client,
+            config_store=config_store,
         ),
         ActiveSpecialist.ADMIN: A3AdminAgent(
             config_store=config_store,

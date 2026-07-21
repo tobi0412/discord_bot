@@ -475,7 +475,7 @@ One published Config Store category: `dates`, `rules`, `modality`, or `active_ev
 _Avoid_: config key, setting name, config_field
 
 **active_evaluable**:
-A member of the published Config Store `active_evaluables` list: a `label` plus `assistance_mode_floor` for `OutputPolicy`. The `active_evaluables` field is confirmed and versioned as a complete list, not as add/remove operations.
+A member of the published Config Store `active_evaluables` list: a `label` plus `assistance_mode_floor` for `OutputPolicy` and for A2 consigna-anchored KB preload (`source_label` match). Draft proposals build the published complete list via activate/deactivate operations; the store still publishes the resulting list wholesale.
 _Avoid_: assignment, homework item
 
 **source_version**:
@@ -495,16 +495,16 @@ Minimal locator for paused `config_update_draft` threads used by `retention_swee
 _Avoid_: Config Update Draft Store, draft rows in Config Store, reading checkpoint internals during retention
 
 **config_update_extraction**:
-Hybrid A6 interpretation step that proposes a `config_update_draft` from normalized text through the forced `propose_config_fields` typed union, followed by pure domain validation that every `source_fragment` resolves to a verbatim substring (exact match; recovery of LLM spans abbreviated with `...` / `…`; or recovery when real cronograma lines were stitched without the intervening rows — anchors must appear in order in the source). Invalid, unsupported, unavailable, or no-confirmable-field extraction produces no draft, no publishable Config Store truth, and must not bypass teacher confirmation.
-_Avoid_: free-form parsing, automatic config write, guessed course truth
+Hybrid A6 interpretation step that proposes typed Config operations through the forced `propose_config_operations` schema, applies deterministic merge/list resolution against published Config, then validates every `source_fragment` as a verbatim substring (exact match; recovery of LLM spans abbreviated with `...` / `…`; or recovery when real cronograma lines were stitched without the intervening rows — anchors must appear in order in the source). Invalid, unsupported, unavailable, or no-confirmable-field extraction produces no draft, no publishable Config Store truth, and must not bypass teacher confirmation.
+_Avoid_: free-form parsing, automatic config write, guessed course truth, blind full-field replace without an explicit replace signal
 
 **config_update_confirmation**:
-Authorized teacher or assistant decision, revalidated for the same `subject_id` and registered teacher material surface, that resumes the A6 confirmation graph and publishes selected fields from a `config_update_draft` into Config Store. Confirmation is field-by-field; each confirmed `config_store_field` receives its own `source_version`, replaces the prior published value for that field, cannot be confirmed again from the same draft, and leaves other pending fields available until the draft completes or expires.
-_Avoid_: approve document, publish draft, bulk confirmation
+Authorized teacher or assistant decision, revalidated for the same `subject_id` and registered teacher material surface, that resumes the A6 confirmation graph and publishes selected fields from a `config_update_draft` into Config Store. Confirmation is field-by-field via Discord buttons on the ephemeral preview (`/confirmar-catedra` is not registered); each confirmed `config_store_field` receives its own `source_version`, replaces the prior published value for that field (after domain merge for dates/rules), cannot be confirmed again from the same draft, and leaves other pending fields available until the draft completes or expires.
+_Avoid_: approve document, publish draft, slash-only confirmation
 
 **config_update_confirmation_request**:
-Normalized `teacher_ingest_request` variant that names a `config_update_draft` and the selected `config_store_field` values to confirm. The domain model does not assume whether Discord presents it as a button, subcommand, or slash command.
-_Avoid_: Discord button payload, approve all command, UI-specific confirmation
+Normalized `teacher_ingest_request` variant that names a `config_update_draft` and the selected `config_store_field` values to confirm. Discord presents it as ephemeral message buttons (`custom_id` carries draft/field identity).
+_Avoid_: Discord button payload as domain type, approve all command as the only path
 
 **config_update_conflict**:
 A `config_update_draft` field whose proposed value differs from the currently published Config Store value for the same `subject_id` and `config_store_field`. The teacher-facing review must show current versus proposed values with source information; no automatic merge or overwrite happens without `config_update_confirmation`.
