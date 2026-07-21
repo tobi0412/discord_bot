@@ -16,11 +16,9 @@ from discord.ext import tasks
 from discord_bot.adapters.discord.message_helpers import DiscordMessage
 from discord_bot.adapters.discord.public_mention_gateway import PublicMentionGateway
 from discord_bot.adapters.discord.slash_command_ingress import SlashCommandIngress
+from discord_bot.adapters.scheduler import DEFAULT_TICK_INTERVAL_SECONDS
 
 LOGGER = logging.getLogger(__name__)
-
-# Keep in sync with ``adapters.scheduler.DEFAULT_TICK_INTERVAL_SECONDS``.
-_DEFAULT_TICK_INTERVAL_SECONDS = 3600.0
 
 GuildIdsProvider = Callable[[], Awaitable[tuple[str, ...]]]
 SchedulerTick = Callable[[], Awaitable[None]]
@@ -39,7 +37,7 @@ class StudentClientDeps:
     scheduler_tick: SchedulerTick
     guild_join_handler: GuildJoinHandler
     guild_surface_sync_handler: GuildSurfaceSyncHandler | None = None
-    tick_interval_seconds: float = _DEFAULT_TICK_INTERVAL_SECONDS
+    tick_interval_seconds: float = DEFAULT_TICK_INTERVAL_SECONDS
 
 
 class StudentMentionDiscordClient(discord.Client):
@@ -53,7 +51,7 @@ class StudentMentionDiscordClient(discord.Client):
         slash_command_ingress: SlashCommandIngress | None = None,
         slash_guild_ids_provider: GuildIdsProvider | None = None,
         scheduler_tick: SchedulerTick | None = None,
-        tick_interval_seconds: float = _DEFAULT_TICK_INTERVAL_SECONDS,
+        tick_interval_seconds: float = DEFAULT_TICK_INTERVAL_SECONDS,
         guild_join_handler: GuildJoinHandler | None = None,
         guild_surface_sync_handler: GuildSurfaceSyncHandler | None = None,
         wire: StudentClientWire | None = None,

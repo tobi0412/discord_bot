@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from pydantic import BaseModel, ValidationError
+
+logger = logging.getLogger(__name__)
 
 
 async def invoke_tool_model(
@@ -21,6 +24,7 @@ async def invoke_tool_model(
     try:
         result = await model.bind_tools(tools, tool_choice=tool_choice).ainvoke(messages)
     except Exception:
+        logger.exception("invoke_tool_model failed")
         return None
     return result if isinstance(result, AIMessage) else None
 

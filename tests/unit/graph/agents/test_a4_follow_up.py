@@ -129,6 +129,52 @@ async def _opt_in(store: FakeFollowUpStore) -> None:
     )
 
 
+class _Clock:
+    """Mutable clock so a single agent can run cycles at advancing times."""
+
+    def __init__(self, start: datetime) -> None:
+        self.now = start
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+def _agent_with_store(
+    *,
+    opportunities: tuple[FollowUpOpportunity, ...],
+    clock: _Clock,
+    contact_interval: timedelta,
+) -> tuple[A4FollowUpAgent, FakeFollowUpStore, FakeOutboundDispatcher, InMemoryStore]:
+    """Like ``_agent`` but exposes the Store and drives an explicit clock/interval.
+
+    Kept regime-independent: an explicit ``contact_interval`` means these tests do
+    not depend on the module cooldown default (which the temp-testing edits shrink).
+    """
+    memory_store = InMemoryStore()
+    for index, opportunity in enumerate(opportunities):
+        memory_store.put(
+            ("ltm", str(opportunity.subject_id), str(opportunity.user_id)),
+            f"session-{index}",
+            {
+                "topic": opportunity.topic,
+                "session_closed_at": opportunity.session_closed_at.isoformat(),
+                "origin_visibility": "public",
+            },
+        )
+    follow_up_store = FakeFollowUpStore()
+    dispatcher = FakeOutboundDispatcher()
+    agent = A4FollowUpAgent(
+        store=memory_store,
+        follow_up_store=follow_up_store,
+        crisis_case_store=FakeCrisisCaseStore(),
+        outbound_dispatcher=dispatcher,
+        chat_model=None,
+        now=clock,
+        contact_interval=contact_interval,
+    )
+    return agent, follow_up_store, dispatcher, memory_store
+
+
 class OptOutAfterEligibilityStore(FakeFollowUpStore):
     """Simulate an opt-out after selection but before the dispatch node."""
 
@@ -383,3 +429,69 @@ async def test_overlong_chat_model_draft_falls_back_to_template() -> None:
     body = dispatcher.publishes[0].body
     assert "Hace unos días estuviste consultando" in body
     assert "/seguimiento-desactivar" in body
+
+
+async def test_delivered_follow_up_is_not_resent_on_a_later_cycle() -> None:
+    # In-window under both the clean (2-5 day) and temp (minute) window regimes,
+    # and past the explicit 1-min cooldown by the second cycle — so only the
+    # followed-up marker can explain the second cycle sending nothing.
+    clock = _Clock(NOW)
+    agent, store, dispatcher, _ = _agent_with_store(
+        opportunities=(_opportunity(days_ago=3),),
+        clock=clock,
+        contact_interval=timedelta(minutes=1),
+    )
+    await _opt_in(store)
+
+    first = await agent.run_cycle(registration=_registration())
+    clock.now = NOW + timedelta(minutes=5)
+    second = await agent.run_cycle(registration=_registration())
+
+    assert first == 1
+    assert second == 0
+    assert len(dispatcher.publishes) == 1
+
+
+async def test_completion_preserves_continuity_close_fact() -> None:
+    clock = _Clock(NOW)
+    agent, store, dispatcher, memory_store = _agent_with_store(
+        opportunities=(_opportunity(days_ago=3, topic="límites"),),
+        clock=clock,
+        contact_interval=timedelta(minutes=1),
+    )
+    await _opt_in(store)
+
+    await agent.run_cycle(registration=_registration())
+
+    items = memory_store.search(("ltm", str(SUBJECT), str(STUDENT)))
+    assert len(items) == 1
+    value = items[0].value
+    assert value["topic"] == "límites"
+    assert value["origin_visibility"] == "public"
+    assert value["followed_up_at"] is not None
+
+
+async def test_new_doubt_still_followed_up_after_prior_is_completed() -> None:
+    # Two distinct doubts (different session_closed_at); A4 sends one per cycle.
+    # After the first is retired, the second must still fire on the next cycle.
+    clock = _Clock(NOW)
+    agent, store, dispatcher, _ = _agent_with_store(
+        opportunities=(
+            _opportunity(days_ago=3, topic="series"),
+            _opportunity(days_ago=4, topic="límites"),
+        ),
+        clock=clock,
+        contact_interval=timedelta(minutes=1),
+    )
+    await _opt_in(store)
+
+    first = await agent.run_cycle(registration=_registration())
+    clock.now = NOW + timedelta(minutes=5)
+    second = await agent.run_cycle(registration=_registration())
+
+    assert first == 1
+    assert second == 1
+    topics_sent = {publish.body for publish in dispatcher.publishes}
+    assert len(topics_sent) == 2
+    assert any("series" in body for body in topics_sent)
+    assert any("límites" in body for body in topics_sent)

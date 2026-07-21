@@ -13,7 +13,10 @@ from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatchRequest,
     PublishTarget,
 )
-from discord_bot.graph.agents.a4_follow_up.opportunities import list_follow_up_opportunities
+from discord_bot.graph.agents.a4_follow_up.opportunities import (
+    list_follow_up_opportunities,
+    mark_followed_up,
+)
 from discord_bot.graph.agents.a4_follow_up.predicates import _in_quiet_hours, _select_relevant
 from discord_bot.graph.agents.a4_follow_up.prompts import (
     DRAFT_SYSTEM,
@@ -108,6 +111,15 @@ async def dispatch_node(
         await context.follow_up_store.record_contact(
             user_id=opportunity.user_id,
             subject_id=opportunity.subject_id,
+            at=context.now,
+        )
+        # Consume the doubt so it is never re-selected on a later tick (the
+        # cooldown only spaces out *distinct* doubts; this retires this one).
+        await mark_followed_up(
+            context.store,
+            subject_id=opportunity.subject_id,
+            user_id=opportunity.user_id,
+            session_closed_at=opportunity.session_closed_at,
             at=context.now,
         )
         contacted.add(opportunity.user_id)
