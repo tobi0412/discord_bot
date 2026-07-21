@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import sys
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -728,8 +729,24 @@ async def _run_live_bot(settings: AppSettings) -> None:
             await client.start(settings.discord_token.get_secret_value())
 
 
+def _configure_logging() -> None:
+    """Install a root log handler for the live bot process.
+
+    The async composition root drives discord.py via ``client.start()`` which —
+    unlike ``client.run()`` — does not set up logging, and nothing else does. Without
+    this the process runs silently (discord.py + application ``INFO`` logs, including
+    "logged in" and guild provisioning, are dropped). ``basicConfig`` is a no-op when
+    logging is already configured.
+    """
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+
 def main() -> None:
     """Run the live Discord bot."""
+    _configure_logging()
     settings = load_settings()
     asyncio.run(_run_live_bot(settings))
 
