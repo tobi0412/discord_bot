@@ -82,6 +82,13 @@ class StudentMentionDiscordClient(discord.Client):
         # dispatch fails closed with `interaction_not_found`.
         self._interaction_cache: dict[int, discord.Interaction] = {}
         self._startup_surface_sync_done = False
+        # Guild command set captured by setup_hook (before the ADR-0005 global
+        # clear) so on_guild_join can republish commands for re-invited or
+        # brand-new guilds — Discord drops guild commands on kick (#193).
+        self._guild_command_set: tuple[
+            app_commands.Command[Any, ..., Any] | app_commands.Group | app_commands.ContextMenu,
+            ...,
+        ] = ()
 
     def _build_scheduler_loop(self, tick_interval_seconds: float) -> tasks.Loop[Any]:
         loop = tasks.loop(seconds=tick_interval_seconds)(self._run_scheduler_tick)
@@ -119,7 +126,7 @@ class StudentMentionDiscordClient(discord.Client):
             self._scheduler_loop.start()
         registered = False
         if self.slash_command_ingress is not None:
-            self.slash_command_ingress.register_guild_commands(self.tree)
+            self._register_guild_command_set()
             registered = True
         if registered and self.slash_guild_ids_provider is not None:
             try:
@@ -148,6 +155,22 @@ class StudentMentionDiscordClient(discord.Client):
                 await self.tree.sync()
             except discord.HTTPException:
                 LOGGER.exception("global slash command sync failed")
+
+    def _register_guild_command_set(self) -> None:
+        """Register guild commands into the global scope and stash them for joins."""
+        if self.slash_command_ingress is None:
+            return
+        self.slash_command_ingress.register_guild_commands(self.tree)
+        self._guild_command_set = tuple(self.tree.get_commands())
+
+    async def _sync_guild_commands(self, guild_id: int) -> None:
+        """Replay the stashed guild command set into one guild and sync it."""
+        if not self._guild_command_set:
+            return
+        guild = discord.Object(id=guild_id)
+        for command in self._guild_command_set:
+            self.tree.add_command(command, guild=guild, override=True)
+        await self.tree.sync(guild=guild)
 
     async def close(self) -> None:
         """Cancel the scheduler loop, then close the Discord connection."""
@@ -201,14 +224,17 @@ class StudentMentionDiscordClient(discord.Client):
             LOGGER.exception("component interaction failed")
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
-        """Provision subject infrastructure when the bot joins a guild."""
-        if self.guild_join_handler is None:
-            return
-        owner_user_id = str(guild.owner_id) if guild.owner_id is not None else None
+        """Provision subject infrastructure and republish slash commands on join."""
+        if self.guild_join_handler is not None:
+            owner_user_id = str(guild.owner_id) if guild.owner_id is not None else None
+            try:
+                await self.guild_join_handler(str(guild.id), owner_user_id)
+            except Exception:
+                LOGGER.exception("guild join provisioning failed for guild %s", guild.id)
         try:
-            await self.guild_join_handler(str(guild.id), owner_user_id)
+            await self._sync_guild_commands(int(guild.id))
         except Exception:
-            LOGGER.exception("guild join provisioning failed for guild %s", guild.id)
+            LOGGER.exception("join-time slash command sync failed for guild %s", guild.id)
 
 
 def public_mention_intents() -> discord.Intents:
