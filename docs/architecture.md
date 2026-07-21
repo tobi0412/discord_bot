@@ -75,8 +75,8 @@ LTM lasts for the course plus a configurable retention window unless deleted. It
 Student controls:
 
 - `/mi-historial`
-- `/borrar-historial`
-- `/restablecer-perfil`
+- `/borrar-historial` (ephemeral confirm before wipe)
+- `/restablecer-perfil` (ephemeral confirm before reset)
 - `/seguimiento activar`
 - `/seguimiento desactivar`
 - `/activar-dm`

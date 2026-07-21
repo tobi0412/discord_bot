@@ -53,6 +53,7 @@ class OutboundEmbed:
     title: str | None = None
     description: str | None = None
     fields: tuple[OutboundEmbedField, ...] = ()
+    footer: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

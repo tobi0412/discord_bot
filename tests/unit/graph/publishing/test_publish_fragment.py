@@ -78,6 +78,29 @@ async def test_happy_path_delivers_and_records_publish() -> None:
     assert dispatcher.publishes[0].assistance_mode == AssistanceMode.NORMAL
 
 
+async def test_public_fragment_sets_reply_to_message_id() -> None:
+    policy, dispatcher = _setup()
+    fragment = SpecialistReply(body="Respuesta.", handoff_required=False)
+
+    result = await publish_fragment(
+        fragment=fragment,
+        inbound_message="¿Cuándo es el parcial?",
+        subject_id=SUBJECT,
+        user_id=USER,
+        content_origin_visibility=OriginVisibility.PUBLIC,
+        publish_target=PUBLIC_TARGET,
+        output_policy=policy,
+        outbound_dispatcher=dispatcher,
+        reply_to_message_id="9001",
+    )
+
+    assert result == PublishFragmentDelivered()
+    assert len(dispatcher.publishes) == 1
+    delivery = dispatcher.publishes[0].delivery_options
+    assert delivery is not None
+    assert delivery.reply_to_message_id == "9001"
+
+
 async def test_privacy_block_does_not_dispatch() -> None:
     policy, dispatcher = _setup()
     fragment = SpecialistReply(body="Contenido privado.", handoff_required=False)

@@ -245,8 +245,6 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
         forbidden_reason: str,
     ) -> tuple[OutboundDispatchResult, int]:
         send_kwargs = _build_send_kwargs(request.delivery_options, channel_id=channel_id)
-        if isinstance(send_kwargs, OutboundDispatchFailed):
-            return send_kwargs, 0
 
         chunks = split_discord_content(request.body)
         total_attempts = 0
@@ -257,8 +255,24 @@ class DiscordOutboundDispatcher(OutboundDispatcher):
                 forbidden_reason=forbidden_reason,
             )
             total_attempts += attempts
-            if not isinstance(result, OutboundDispatchDelivered):
-                return result, total_attempts
+            if isinstance(result, OutboundDispatchDelivered):
+                continue
+            if index == 0 and "reference" in chunk_kwargs:
+                # Soft-degrade: a bad/missing reply target must not block the publish.
+                send_kwargs = {
+                    key: value for key, value in send_kwargs.items() if key != "reference"
+                }
+                stripped_kwargs = {
+                    key: value for key, value in chunk_kwargs.items() if key != "reference"
+                }
+                result, retry_attempts = await self._attempt_with_retry(
+                    _make_send_callable(messageable, chunk, stripped_kwargs),
+                    forbidden_reason=forbidden_reason,
+                )
+                total_attempts += retry_attempts
+                if isinstance(result, OutboundDispatchDelivered):
+                    continue
+            return result, total_attempts
         return OutboundDispatchDelivered(), total_attempts
 
     async def _edit_with_retry(
@@ -370,7 +384,7 @@ def _build_send_kwargs(
     delivery_options: OutboundDeliveryOptions | None,
     *,
     channel_id: int | None,
-) -> dict[str, object] | OutboundDispatchFailed:
+) -> dict[str, object]:
     if delivery_options is None:
         return {}
 
@@ -378,14 +392,12 @@ def _build_send_kwargs(
 
     if delivery_options.reply_to_message_id is not None:
         reply_id = parse_snowflake(delivery_options.reply_to_message_id)
-        if reply_id is None:
-            return OutboundDispatchFailed(reason="invalid_reply_target")
-        if channel_id is None:
-            return OutboundDispatchFailed(reason="reply_channel_unavailable")
-        send_kwargs["reference"] = discord.MessageReference(
-            message_id=reply_id,
-            channel_id=channel_id,
-        )
+        # Soft-degrade invalid / unusable reply targets: publish without a reference.
+        if reply_id is not None and channel_id is not None:
+            send_kwargs["reference"] = discord.MessageReference(
+                message_id=reply_id,
+                channel_id=channel_id,
+            )
 
     embed = _map_embed(delivery_options.embed)
     if embed is not None:
@@ -408,6 +420,8 @@ def _map_embed(embed: OutboundEmbed | None) -> discord.Embed | None:
     )
     for field in embed.fields:
         discord_embed.add_field(name=field.name, value=field.value)
+    if embed.footer is not None:
+        discord_embed.set_footer(text=embed.footer)
     return discord_embed
 
 

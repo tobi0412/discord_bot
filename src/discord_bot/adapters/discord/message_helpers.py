@@ -82,6 +82,7 @@ class DiscordAttachment(Protocol):
 class DiscordMessage(Protocol):
     """Discord message shape used by the gateway."""
 
+    id: object
     content: str
     guild: DiscordGuild | None
     channel: DiscordTypingChannel

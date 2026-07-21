@@ -409,12 +409,23 @@ async def test_digest_aggregates_by_axis_and_excludes_hostile_entries() -> None:
 
     digest = await service.build(subject_id=SUBJECT)
 
-    assert "cursada" in digest and "N=2" in digest
-    assert "asistente" in digest and "N=1" in digest
-    assert "El ritmo es muy rápido." in digest
-    assert "insulto agresivo" not in digest
-    assert "1 mensaje" in digest  # moderation note
-    assert "material" in digest and "N=0" in digest
+    assert "cursada" in digest.body and "N=2" in digest.body
+    assert "asistente" in digest.body and "N=1" in digest.body
+    assert "El ritmo es muy rápido." in digest.body
+    assert "insulto agresivo" not in digest.body
+    assert "1 mensaje" in digest.body  # moderation note
+    assert "material" in digest.body and "N=0" in digest.body
+    assert digest.embed.title is not None
+    assert "<t:1782864000:D> a <t:1783468800:D>" in digest.embed.title
+    assert digest.embed.description is not None
+    assert "Anónimo" in digest.embed.description
+    assert {field.name for field in digest.embed.fields} == {
+        "cursada (N=2)",
+        "material (N=0)",
+        "asistente (N=1)",
+    }
+    assert digest.embed.footer is not None
+    assert "1 mensaje" in digest.embed.footer
 
 
 async def test_digest_with_no_entries_reports_empty_period() -> None:
@@ -422,8 +433,11 @@ async def test_digest_with_no_entries_reports_empty_period() -> None:
 
     digest = await service.build(subject_id=SUBJECT)
 
-    assert "Sin feedback" in digest
-    assert "<t:1782864000:D> a <t:1783468800:D>" in digest
+    assert "Sin feedback" in digest.body
+    assert "<t:1782864000:D> a <t:1783468800:D>" in digest.body
+    assert digest.embed.description is not None
+    assert "Sin feedback" in digest.embed.description
+    assert digest.embed.footer is None
 
 
 async def test_digest_window_excludes_older_entries() -> None:
@@ -438,5 +452,5 @@ async def test_digest_window_excludes_older_entries() -> None:
 
     digest = await service.build(subject_id=SUBJECT)
 
-    assert "feedback viejo" not in digest
-    assert "Sin feedback" in digest
+    assert "feedback viejo" not in digest.body
+    assert "Sin feedback" in digest.body

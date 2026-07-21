@@ -252,6 +252,7 @@ class Context:
     crisis_escalation: CrisisEscalation | None = None
     assistance_mode_resolver: AssistanceModeResolver | None = None
     input_rejection: InputExtractionRejected | None = None
+    reply_to_message_id: str | None = None
 
 
 # --- state ------------------------------------------------------------------
@@ -605,6 +606,7 @@ async def publish(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]
                 crisis_level=crisis_level,
                 output_policy=ctx.output_policy,
                 outbound_dispatcher=ctx.outbound_dispatcher,
+                reply_to_message_id=ctx.reply_to_message_id,
             )
         )
     if _should_dispatch_config_setup_notice(ctx=ctx, state=state, results=results):

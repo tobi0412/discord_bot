@@ -37,12 +37,20 @@ from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjec
 
 
 class FakeTextChannel:
-    def __init__(self, *, send_error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        send_error: Exception | None = None,
+        fail_when_reference: Exception | None = None,
+    ) -> None:
         self.sent: list[str] = []
         self.send_calls: list[dict[str, object]] = []
         self.send_error = send_error
+        self.fail_when_reference = fail_when_reference
 
     async def send(self, content: str = "", **kwargs: object) -> object:
+        if self.fail_when_reference is not None and kwargs.get("reference") is not None:
+            raise self.fail_when_reference
         if self.send_error is not None:
             raise self.send_error
         self.sent.append(content)
@@ -367,7 +375,7 @@ async def test_surface_send_with_reply_reference_passes_message_reference() -> N
     assert reference.channel_id == 1001
 
 
-async def test_surface_send_with_invalid_reply_id_returns_stable_failure() -> None:
+async def test_surface_send_with_invalid_reply_id_publishes_without_reference() -> None:
     channel = FakeTextChannel()
     client = FakeDiscordClient()
     client.channels[1001] = channel
@@ -375,12 +383,34 @@ async def test_surface_send_with_invalid_reply_id_returns_stable_failure() -> No
 
     result = await dispatcher.dispatch(
         _surface_request(
+            body="Sin referencia",
             delivery_options=OutboundDeliveryOptions(reply_to_message_id="not-a-snowflake"),
         )
     )
 
-    assert result == OutboundDispatchFailed(reason="invalid_reply_target")
-    assert channel.sent == []
+    assert result == OutboundDispatchDelivered()
+    assert channel.sent == ["Sin referencia"]
+    assert len(channel.send_calls) == 1
+    assert "reference" not in channel.send_calls[0]
+
+
+async def test_surface_send_retries_without_reference_when_reply_target_fails() -> None:
+    channel = FakeTextChannel(fail_when_reference=_discord_not_found())
+    client = FakeDiscordClient()
+    client.channels[1001] = channel
+    dispatcher = _dispatcher(client=client)
+
+    result = await dispatcher.dispatch(
+        _surface_request(
+            body="Fallback sin reply",
+            delivery_options=OutboundDeliveryOptions(reply_to_message_id="9001"),
+        )
+    )
+
+    assert result == OutboundDispatchDelivered()
+    assert channel.sent == ["Fallback sin reply"]
+    assert len(channel.send_calls) == 1
+    assert "reference" not in channel.send_calls[0]
 
 
 async def test_edit_target_non_editable_interaction_returns_stable_failure() -> None:
@@ -427,6 +457,26 @@ async def test_surface_send_with_embed_passes_discord_embed() -> None:
     assert len(sent_embed.fields) == 1
     assert sent_embed.fields[0].name == "Paso 1"
     assert sent_embed.fields[0].value == "Leer enunciado"
+
+
+async def test_surface_send_with_embed_footer_passes_discord_footer() -> None:
+    channel = FakeTextChannel()
+    client = FakeDiscordClient()
+    client.channels[1001] = channel
+    dispatcher = _dispatcher(client=client)
+    embed = OutboundEmbed(title="Resumen", footer="Moderación: 1 mensaje excluido")
+
+    result = await dispatcher.dispatch(
+        _surface_request(
+            body="",
+            delivery_options=OutboundDeliveryOptions(embed=embed),
+        )
+    )
+
+    assert result == OutboundDispatchDelivered()
+    sent_embed = channel.send_calls[0]["embed"]
+    assert sent_embed is not None
+    assert sent_embed.footer.text == "Moderación: 1 mensaje excluido"
 
 
 async def test_dm_send_with_select_menu_passes_discord_view() -> None:

@@ -80,7 +80,7 @@ If Config Store lacks a source, say that the information is not available and re
 
 When a **new conversation** reaches A1, or when a continuing specialist hands off with mixed intent, A1 decomposes the message into parallel specialist sub-tasks.
 
-Example: *"¿Cuándo es el examen? ¿Me ayudás con este ejercicio?"* → A1 routes admin sub-task to **A3** and pedagogical sub-task to **A2** in parallel. A3 publishes exam dates from Config when ready; `OutputPolicy` assigns code mode for A2; A2 explains the exercise in a separate Discord message when ready. A1 does not assemble a single merged reply.
+Example: *"¿Cuándo es el examen? ¿Me ayudás con este ejercicio?"* → A1 routes admin sub-task to **A3** and pedagogical sub-task to **A2** in parallel. A3 publishes exam dates from Config when ready; `OutputPolicy` assigns code mode for A2; A2 explains the exercise in a separate Discord message when ready. On the public student surface, each fragment is reply-referenced to the student's original message so the two publishes stay grouped under one question. A1 does not assemble a single merged reply.
 
 On a **continuing conversation** routed directly to one specialist, a single-intent follow-up stays with that specialist. If the student mixes intents in one message, the active specialist returns `handoff_required=true` and A1 decomposes as above.
 
@@ -113,7 +113,7 @@ Feedback starts only through `/feedback` or an accepted optional survey. A5 clas
 
 Default anonymity is anonymous. Pseudonymous or identified feedback requires explicit student consent and course configuration.
 
-Teacher digests contain period, sample size, anonymity mode, aggregate axes, and anonymized comments. Digests run on a weekly schedule per subject and on teacher trigger; publication is not gated on a minimum sample size. They do not include quiz results, inferred activity, raw private conversations, or crisis content.
+Teacher digests contain period, sample size, anonymity mode, aggregate axes, and anonymized comments. Digests run on a weekly schedule per subject and on teacher trigger; publication is not gated on a minimum sample size. They publish as a Discord embed (period title, per-axis fields, moderation footer when hostile entries were excluded) with a plain-text body fallback. They do not include quiz results, inferred activity, raw private conversations, or crisis content.
 
 Hate or personal attacks are flagged `hostile`, excluded from ordinary digest quotes, and escalated immediately to the configured authority: an anonymized moderation notice on the teacher digest surface (`bot-feedback-docente`) via `OutboundDispatcher`. The student identity is not included. Honest criticism is preserved and aggregated.
 

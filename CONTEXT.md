@@ -301,8 +301,20 @@ The only component that writes to Discord. All publishable output passes through
 _Avoid_: discord client, bot.send, direct channel writes from agents
 
 **discord_outbound_dispatcher**:
-Adapter in `adapters/discord/` that implements `OutboundDispatcher` with `discord.py` for plain-text messages only. It resolves registered surfaces through `subject_registry`, resolves DMs through Discord users, and returns typed dispatch results instead of raising SDK exceptions.
-_Avoid_: gateway lifecycle inside dispatcher, embeds/replies/threads in the text dispatcher, application imports of `discord.py`
+Adapter in `adapters/discord/` that implements `OutboundDispatcher` with `discord.py`. It maps domain `OutboundDeliveryOptions` (reply references, embeds including footer, select menus) to Discord send kwargs, resolves registered surfaces through `subject_registry`, resolves DMs through Discord users, and returns typed dispatch results instead of raising SDK exceptions. Invalid or rejected reply references soft-degrade: the fragment still publishes without a reference.
+_Avoid_: gateway lifecycle inside dispatcher, application imports of `discord.py`, failing closed solely because a reply reference is missing
+
+**reply_to_inbound_message**:
+Opaque Discord message id carried on public `TurnContext` / turn-graph `Context` so student-turn fragments on `STUDENT_PUBLIC` set `OutboundDeliveryOptions.reply_to_message_id` and thread under the original @mention. DM publishes omit it.
+_Avoid_: SDK types in `domain/`, reply refs on crisis/fail-closed/config notices, requiring a valid reference for delivery
+
+**memory_confirm_buttons**:
+Ephemeral Discord confirm/cancel for `/borrar-historial` and `/restablecer-perfil` before store mutation. Interaction-only (no `OutboundDispatcher` / `OutputPolicy`); mirrors the crisis close confirm idiom.
+_Avoid_: mutating on slash invoke, dispatcher for confirm UI
+
+**DigestPayload**:
+Structured teacher digest from `DigestBuilder` / `FeedbackDigestService`: plain-text `body` plus `OutboundEmbed` (period title, framing description, per-axis fields, optional moderation footer). Used by `/digest-feedback` and the weekly scheduler.
+_Avoid_: embed-only digests without text fallback, building embeds only on the slash path
 
 **discord_cache_then_fetch**:
 Lookup pattern used by `discord_outbound_dispatcher`: try Discord client cache first (`get_channel` / `get_user`), then fall back to API fetch (`fetch_channel` / `fetch_user`). A cache miss alone is not a delivery failure.

@@ -11,6 +11,7 @@ from discord_bot.domain.models import (
     UserId,
 )
 from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundDeliveryOptions,
     OutboundDispatcher,
     OutboundDispatchRequest,
     PublishTarget,
@@ -78,6 +79,7 @@ async def guarded_publish(
     outbound_dispatcher: OutboundDispatcher,
     crisis_level: CrisisLevel = CrisisLevel.NONE,
     traced_transfer: bool = False,
+    reply_to_message_id: str | None = None,
 ) -> GuardedPublishResult:
     """Run OutputPolicy then OutboundDispatcher for one publishable body."""
     if not body.strip():
@@ -101,6 +103,12 @@ async def guarded_publish(
     if assistance_mode is None:
         return GuardedPublishPolicyUnavailable()
 
+    delivery_options = (
+        None
+        if reply_to_message_id is None
+        else OutboundDeliveryOptions(reply_to_message_id=reply_to_message_id)
+    )
+
     dispatch_result = await outbound_dispatcher.dispatch(
         OutboundDispatchRequest(
             body=body,
@@ -108,6 +116,7 @@ async def guarded_publish(
             publish_target=publish_target,
             subject_id=subject_id,
             user_id=user_id,
+            delivery_options=delivery_options,
         )
     )
     if dispatch_result.is_unavailable():

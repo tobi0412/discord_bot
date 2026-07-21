@@ -13,6 +13,8 @@ from discord_bot.domain.models import (
     SubjectDisplayName,
     SubjectId,
 )
+from discord_bot.domain.ports.digest_builder import DigestPayload
+from discord_bot.domain.ports.outbound_dispatcher import OutboundEmbed
 from discord_bot.domain.subject import SubjectRegistration
 from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
 from tests.fakes.outbound_dispatcher import FakeOutboundDispatcher
@@ -52,8 +54,11 @@ class RecordingFollowUpRunner:
 
 
 class FixedDigestBuilder:
-    async def build(self, *, subject_id: SubjectId) -> str:
-        return f"digest de {subject_id}"
+    async def build(self, *, subject_id: SubjectId) -> DigestPayload:
+        return DigestPayload(
+            body=f"digest de {subject_id}",
+            embed=OutboundEmbed(title=f"Digest {subject_id}"),
+        )
 
 
 class RecordingSweepRunner:
@@ -83,9 +88,9 @@ class OrderedDigestBuilder:
     def __init__(self, events: list[str]) -> None:
         self._events = events
 
-    async def build(self, *, subject_id: SubjectId) -> str:
+    async def build(self, *, subject_id: SubjectId) -> DigestPayload:
         self._events.append(f"digest:{subject_id}")
-        return "digest"
+        return DigestPayload(body="digest", embed=OutboundEmbed(title="Digest"))
 
 
 def _scheduler(
@@ -152,6 +157,9 @@ async def test_weekly_digest_publishes_once_at_configured_day_and_hour() -> None
     publish = dispatcher.publishes[0]
     assert publish.body == f"digest de {SUBJECT}"
     assert publish.publish_target.discord_surface is DiscordSurface.TEACHER_DIGEST
+    assert publish.delivery_options is not None
+    assert publish.delivery_options.embed is not None
+    assert publish.delivery_options.embed.title == f"Digest {SUBJECT}"
 
 
 async def test_digest_does_not_publish_outside_configured_slot() -> None:

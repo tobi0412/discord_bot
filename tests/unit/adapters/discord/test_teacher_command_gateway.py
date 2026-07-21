@@ -14,8 +14,8 @@ from discord_bot.adapters.discord.teacher_command_gateway import (
     INVALID_FIELDS_REPLY,
     UNAUTHORIZED_DIGEST_REPLY,
     UNREGISTERED_GUILD_REPLY,
-    WRONG_CHANNEL_REPLY,
     TeacherCommandGateway,
+    wrong_channel_reply,
 )
 from discord_bot.domain.config_update import (
     ConfigStoreField,
@@ -34,6 +34,8 @@ from discord_bot.domain.models import (
     SubjectDisplayName,
     SubjectId,
 )
+from discord_bot.domain.ports.digest_builder import DigestPayload
+from discord_bot.domain.ports.outbound_dispatcher import OutboundEmbed
 from discord_bot.domain.subject import SubjectRegistration
 from discord_bot.infrastructure.in_memory_subject_registry import InMemorySubjectRegistry
 
@@ -123,7 +125,8 @@ async def test_wrong_channel_is_rejected_before_ingest() -> None:
         text="El parcial pasa al 20/08.",
     )
 
-    assert reply.body == WRONG_CHANNEL_REPLY
+    assert reply.body == wrong_channel_reply(teacher_material_channel_id="101")
+    assert "<#101>" in reply.body
     assert handler.requests == []
     assert dispatcher.publishes == []
 
@@ -252,9 +255,12 @@ class FixedDigestBuilder:
         self.body = body
         self.requested_subjects: list[SubjectId] = []
 
-    async def build(self, *, subject_id: SubjectId) -> str:
+    async def build(self, *, subject_id: SubjectId) -> DigestPayload:
         self.requested_subjects.append(subject_id)
-        return self.body
+        return DigestPayload(
+            body=self.body,
+            embed=OutboundEmbed(title="Resumen", description=self.body),
+        )
 
 
 def _digest_gateway() -> tuple[TeacherCommandGateway, FixedDigestBuilder, FakeOutboundDispatcher]:
@@ -286,6 +292,9 @@ async def test_digest_feedback_publishes_to_digest_surface() -> None:
     publish = dispatcher.publishes[0]
     assert publish.body == "resumen de feedback"
     assert publish.publish_target.discord_surface is DiscordSurface.TEACHER_DIGEST
+    assert publish.delivery_options is not None
+    assert publish.delivery_options.embed is not None
+    assert publish.delivery_options.embed.title == "Resumen"
 
 
 async def test_digest_feedback_rejects_students_without_building() -> None:

@@ -16,6 +16,7 @@ from discord_bot.domain.ports.digest_builder import DigestBuilder
 from discord_bot.domain.ports.digest_delivery_log import DigestDeliveryLog
 from discord_bot.domain.ports.follow_up_cycle_runner import FollowUpCycleRunner
 from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundDeliveryOptions,
     OutboundDispatcher,
     OutboundDispatchRequest,
     PublishTarget,
@@ -93,14 +94,15 @@ class PeriodicAgentScheduler:
         if await self._digest_already_sent(registration.subject_id, now.date()):
             return
         try:
-            body = await self._digest_builder.build(subject_id=registration.subject_id)
+            payload = await self._digest_builder.build(subject_id=registration.subject_id)
             await self._outbound_dispatcher.dispatch(
                 OutboundDispatchRequest(
-                    body=body,
+                    body=payload.body,
                     assistance_mode=AssistanceMode.NORMAL,
                     publish_target=PublishTarget.surface(DiscordSurface.TEACHER_DIGEST),
                     subject_id=registration.subject_id,
                     user_id=SCHEDULER_USER,
+                    delivery_options=OutboundDeliveryOptions(embed=payload.embed),
                 )
             )
             await self._record_digest_sent(registration.subject_id, now.date())

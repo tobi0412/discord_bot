@@ -104,6 +104,7 @@ class TurnContext:
     validated_code: ValidatedCode | None
     stm: StmSnapshot | None
     input_rejection: InputExtractionRejected | None = None
+    inbound_message_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

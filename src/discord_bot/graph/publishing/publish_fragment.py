@@ -115,6 +115,7 @@ async def publish_fragment(
     output_policy: OutputPolicy,
     outbound_dispatcher: OutboundDispatcher,
     crisis_level: CrisisLevel = CrisisLevel.NONE,
+    reply_to_message_id: str | None = None,
 ) -> PublishFragmentResult:
     """Run guarded_publish for one specialist fragment."""
     result = await guarded_publish(
@@ -127,5 +128,6 @@ async def publish_fragment(
         output_policy=output_policy,
         outbound_dispatcher=outbound_dispatcher,
         crisis_level=crisis_level,
+        reply_to_message_id=reply_to_message_id,
     )
     return _to_publish_fragment_result(result)

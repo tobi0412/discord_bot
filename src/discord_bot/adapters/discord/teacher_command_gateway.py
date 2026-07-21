@@ -33,6 +33,7 @@ from discord_bot.domain.models import (
 )
 from discord_bot.domain.ports.digest_builder import DigestBuilder
 from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundDeliveryOptions,
     OutboundDispatchDelivered,
     OutboundDispatcher,
     OutboundDispatchRequest,
@@ -48,9 +49,17 @@ _RequestBuilder = Callable[
 UNREGISTERED_GUILD_REPLY = (
     "Este servidor no está registrado para ninguna materia; no puedo procesar el comando."
 )
-WRONG_CHANNEL_REPLY = (
-    "Este comando solo funciona en el canal de material registrado para la cátedra."
-)
+
+
+def wrong_channel_reply(*, teacher_material_channel_id: str) -> str:
+    """Controlled reply when a teacher command is used outside the material channel."""
+
+    return (
+        "Este comando solo funciona en el canal de material registrado para la "
+        f"cátedra. Usá <#{teacher_material_channel_id}>."
+    )
+
+
 INVALID_FIELDS_REPLY = (
     "No reconozco esos campos. Usá una lista separada por comas entre: "
     "dates, rules, modality, active_evaluables."
@@ -118,19 +127,22 @@ class TeacherCommandGateway:
 
         surface = surface_for_channel(channel_id=channel_id, registration=registration)
         if surface not in (DiscordSurface.TEACHER_MATERIAL, DiscordSurface.TEACHER_DIGEST):
-            return WRONG_CHANNEL_REPLY
+            return wrong_channel_reply(
+                teacher_material_channel_id=str(registration.teacher_material_channel_id),
+            )
         role = participant_role(role_ids=role_ids, registration=registration)
         if role not in (ParticipantRole.TEACHER, ParticipantRole.ASSISTANT):
             return UNAUTHORIZED_DIGEST_REPLY
 
-        body = await self._feedback_digest_builder.build(subject_id=subject_id)
+        payload = await self._feedback_digest_builder.build(subject_id=subject_id)
         dispatch = await self._outbound_dispatcher.dispatch(
             OutboundDispatchRequest(
-                body=body,
+                body=payload.body,
                 assistance_mode=AssistanceMode.NORMAL,
                 publish_target=PublishTarget.surface(DiscordSurface.TEACHER_DIGEST),
                 subject_id=subject_id,
                 user_id=UserId(user_id),
+                delivery_options=OutboundDeliveryOptions(embed=payload.embed),
             )
         )
         if isinstance(dispatch, OutboundDispatchDelivered):
@@ -294,7 +306,9 @@ class TeacherCommandGateway:
 
         surface = surface_for_channel(channel_id=channel_id, registration=registration)
         if surface is not DiscordSurface.TEACHER_MATERIAL:
-            return WRONG_CHANNEL_REPLY
+            return wrong_channel_reply(
+                teacher_material_channel_id=str(registration.teacher_material_channel_id),
+            )
 
         role = participant_role(role_ids=role_ids, registration=registration)
         return _ResolvedTeacherContext(subject_id=subject_id, role=role, surface=surface)

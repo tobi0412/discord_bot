@@ -15,8 +15,8 @@ from tests.fakes.subject_registry import make_subject_registration
 from discord_bot.adapters.discord._membership import participant_role
 from discord_bot.adapters.discord.dm_message_path import CODE_SUBJECT_REQUIRED_BODY, DmMessagePath
 from discord_bot.adapters.discord.public_mention_gateway import (
-    WRONG_SURFACE_REPLY,
     PublicMentionGateway,
+    wrong_surface_reply,
 )
 from discord_bot.application.subject_provisioning import SubjectProvisioningService
 from discord_bot.domain.models import (
@@ -80,6 +80,7 @@ async def test_valid_public_mention_builds_context_and_invokes_turn_handler() ->
         channel=call.turn_context.channel,
         validated_code=None,
         stm=None,
+        inbound_message_id="msg-1",
     )
     assert str(call.turn_context.user_id) == "42"
     assert call.turn_context.channel.guild_id == GuildId("guild-1")
@@ -87,6 +88,7 @@ async def test_valid_public_mention_builds_context_and_invokes_turn_handler() ->
     assert call.turn_context.channel.discord_surface == DiscordSurface.STUDENT_PUBLIC
     assert call.publish_target == PublishTarget.surface(DiscordSurface.STUDENT_PUBLIC)
     assert call.content_origin_visibility == OriginVisibility.PUBLIC
+    assert call.turn_context.inbound_message_id == "msg-1"
 
 
 async def test_public_mention_extracts_fenced_code_into_turn_context() -> None:
@@ -1106,7 +1108,8 @@ async def test_wrong_channel_mention_gets_controlled_reply_without_student_turn(
     assert handler.calls == []
     assert len(dispatcher.publishes) == 1
     publish = dispatcher.publishes[0]
-    assert publish.body == WRONG_SURFACE_REPLY
+    assert publish.body == wrong_surface_reply(student_public_channel_id="100")
+    assert "<#100>" in publish.body
     assert publish.publish_target.channel_id == "999"
     assert publish.publish_target.discord_surface is None
 
@@ -1273,7 +1276,9 @@ class FakeMessage:
         role_ids: tuple[str, ...],
         author_bot: bool = False,
         channel_parent_id: str | None = None,
+        message_id: str = "msg-1",
     ) -> None:
+        self.id = message_id
         self.content = content
         self.guild = FakeGuild(guild_id) if guild_id is not None else None
         self.channel = FakeChannel(channel_id, parent_id=channel_parent_id)

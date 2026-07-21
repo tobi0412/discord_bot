@@ -19,6 +19,14 @@ from discord_bot.adapters.discord.config_draft_buttons import (
     view_for_config_reply,
 )
 from discord_bot.adapters.discord.crisis_thread_buttons import handle_crisis_thread_component
+from discord_bot.adapters.discord.memory_confirm_buttons import (
+    ACTION_BORRAR,
+    ACTION_PERFIL,
+    BORRAR_CONFIRM_PROMPT,
+    PERFIL_CONFIRM_PROMPT,
+    build_memory_confirm_view,
+    handle_memory_confirm_component,
+)
 from discord_bot.adapters.discord.subject_switch_command_gateway import (
     SUBJECT_SWITCH_NO_ELIGIBLE_REPLY,
     SubjectSwitchCommandGateway,
@@ -271,6 +279,18 @@ class SlashCommandIngress:
 
     async def handle_component_interaction(self, interaction: discord.Interaction) -> bool:
         """Route component interactions owned by this ingress. True if handled."""
+        if await handle_memory_confirm_component(
+            interaction,
+            on_borrar=lambda guild_id, user_id: self.handle_borrar_historial(
+                guild_id=guild_id,
+                user_id=user_id,
+            ),
+            on_perfil=lambda guild_id, user_id: self.handle_restablecer_perfil(
+                guild_id=guild_id,
+                user_id=user_id,
+            ),
+        ):
+            return True
         if await handle_config_draft_component(
             interaction,
             gateway=self._teacher_gateway,
@@ -478,10 +498,20 @@ class SlashCommandIngress:
         )
         @app_commands.default_permissions(STUDENT_SLASH_COMMAND_PERMISSIONS)
         async def borrar_historial(interaction: discord.Interaction) -> None:
-            await _run_ephemeral(
-                interaction,
-                lambda: ingress.handle_borrar_historial(
-                    guild_id=_guild_id(interaction),
+            guild_id = _guild_id(interaction)
+            subject_id = await subject_for_guild_or_none(ingress._subject_registry, guild_id)
+            if subject_id is None:
+                await interaction.response.send_message(
+                    MEMORY_UNREGISTERED_REPLY,
+                    ephemeral=True,
+                )
+                return
+            await interaction.response.send_message(
+                BORRAR_CONFIRM_PROMPT,
+                ephemeral=True,
+                view=build_memory_confirm_view(
+                    action=ACTION_BORRAR,
+                    guild_id=guild_id or "",
                     user_id=str(interaction.user.id),
                 ),
             )
@@ -492,10 +522,20 @@ class SlashCommandIngress:
         )
         @app_commands.default_permissions(STUDENT_SLASH_COMMAND_PERMISSIONS)
         async def restablecer_perfil(interaction: discord.Interaction) -> None:
-            await _run_ephemeral(
-                interaction,
-                lambda: ingress.handle_restablecer_perfil(
-                    guild_id=_guild_id(interaction),
+            guild_id = _guild_id(interaction)
+            subject_id = await subject_for_guild_or_none(ingress._subject_registry, guild_id)
+            if subject_id is None:
+                await interaction.response.send_message(
+                    MEMORY_UNREGISTERED_REPLY,
+                    ephemeral=True,
+                )
+                return
+            await interaction.response.send_message(
+                PERFIL_CONFIRM_PROMPT,
+                ephemeral=True,
+                view=build_memory_confirm_view(
+                    action=ACTION_PERFIL,
+                    guild_id=guild_id or "",
                     user_id=str(interaction.user.id),
                 ),
             )

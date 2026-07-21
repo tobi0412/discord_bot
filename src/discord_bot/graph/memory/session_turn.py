@@ -20,6 +20,7 @@ from discord_bot.domain.crisis import CrisisEscalationResult
 from discord_bot.domain.memory_visibility import memory_origin_is_visible
 from discord_bot.domain.models import (
     CrisisLevel,
+    DiscordSurface,
     OriginVisibility,
     SubjectId,
     TerminalKind,
@@ -229,6 +230,10 @@ class SessionTurnRunner:
             turn_started_at=now,
             crisis_escalation=self._crisis_escalation,
             assistance_mode_resolver=self._assistance_mode_resolver,
+            reply_to_message_id=_public_reply_to_message_id(
+                turn_context=turn_context,
+                publish_target=publish_target,
+            ),
         )
         initial: TurnState = {"message": turn_context.message, "seed_stm": seed_stm}
         final = cast(
@@ -318,3 +323,15 @@ def _checkpoint_visibility(
         or checkpoint_stm.active_intent_origin_visibility
         or OriginVisibility.DM
     )
+
+
+def _public_reply_to_message_id(
+    *,
+    turn_context: TurnContext,
+    publish_target: PublishTarget,
+) -> str | None:
+    """Reply-reference student fragments only on the public student surface."""
+
+    if publish_target.discord_surface is not DiscordSurface.STUDENT_PUBLIC:
+        return None
+    return turn_context.inbound_message_id

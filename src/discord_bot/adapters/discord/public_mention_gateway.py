@@ -50,9 +50,14 @@ from discord_bot.domain.ports.subject_router import SubjectRouter, SubjectRouter
 from discord_bot.domain.subject import Resolved, SubjectRegistration
 from discord_bot.domain.turn import ChannelMetadata, TurnContext
 
-WRONG_SURFACE_REPLY = (
-    "Este bot atiende consultas de la materia solo en el canal configurado por la cátedra."
-)
+
+def wrong_surface_reply(*, student_public_channel_id: str) -> str:
+    """Controlled reply when a student mentions the bot outside the public channel."""
+
+    return (
+        "Este bot atiende consultas de la materia solo en el canal configurado "
+        f"por la cátedra. Usá <#{student_public_channel_id}>."
+    )
 
 
 class CrisisThreadCommandHandler(Protocol):
@@ -206,6 +211,7 @@ class StudentMessageGateway:
                 validated_code=validated_code,
                 stm=None,
                 input_rejection=input_rejection,
+                inbound_message_id=str(message.id),
             )
             await self._student_turn(
                 turn_context=turn_context,
@@ -259,7 +265,9 @@ class StudentMessageGateway:
             return False
         await self._outbound_dispatcher.dispatch(
             OutboundDispatchRequest(
-                body=WRONG_SURFACE_REPLY,
+                body=wrong_surface_reply(
+                    student_public_channel_id=str(registration.student_public_channel_id),
+                ),
                 assistance_mode=AssistanceMode.NORMAL,
                 publish_target=PublishTarget.channel(channel_id),
                 subject_id=registration.subject_id,
