@@ -28,6 +28,8 @@ from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundEditTarget,
     OutboundEmbed,
     OutboundEmbedField,
+    OutboundSelectMenu,
+    OutboundSelectOption,
     PublishTarget,
 )
 from discord_bot.domain.subject import SubjectRegistration
@@ -425,6 +427,42 @@ async def test_surface_send_with_embed_passes_discord_embed() -> None:
     assert len(sent_embed.fields) == 1
     assert sent_embed.fields[0].name == "Paso 1"
     assert sent_embed.fields[0].value == "Leer enunciado"
+
+
+async def test_dm_send_with_select_menu_passes_discord_view() -> None:
+    channel = FakeTextChannel()
+    user = FakeUser(channel)
+    client = FakeDiscordClient()
+    client.users[42] = user
+    dispatcher = _dispatcher(client=client)
+    menu = OutboundSelectMenu(
+        custom_id="dmsub:v1",
+        placeholder="Elegí la materia",
+        options=(
+            OutboundSelectOption(label="Algebra", value="algebra"),
+            OutboundSelectOption(label="Estructuras", value="structures"),
+        ),
+    )
+
+    result = await dispatcher.dispatch(
+        OutboundDispatchRequest(
+            body="¿Para qué materia?",
+            assistance_mode=AssistanceMode.NORMAL,
+            publish_target=PublishTarget.dm(),
+            subject_id=None,
+            user_id=UserId("42"),
+            delivery_options=OutboundDeliveryOptions(components=menu),
+        )
+    )
+
+    assert result == OutboundDispatchDelivered()
+    assert len(channel.send_calls) == 1
+    view = channel.send_calls[0]["view"]
+    assert view is not None
+    assert len(view.children) == 1
+    select = view.children[0]
+    assert select.custom_id == "dmsub:v1"
+    assert [option.value for option in select.options] == ["algebra", "structures"]
 
 
 async def test_surface_send_with_attachment_spec_returns_stable_rejection() -> None:

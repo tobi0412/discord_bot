@@ -39,15 +39,19 @@ Minimal DM-only routing help sent when a student DMs the bot but has zero eligib
 _Avoid_: silent drop, guessing a subject, storing pre-subject memory, running A1 without a subject
 
 **dm_disambiguation_pending**:
-Volatile pre-subject DM routing buffer keyed by `user_id` while the bot waits for the student to choose among multiple `dm_subject_candidates`. It stores the original DM message, the stable candidate list, and a short expiry across clarification retries; once a valid choice arrives, the gateway binds that `subject_id` for the session and runs `student_turn` with the original message.
+Volatile pre-subject DM routing buffer keyed by `user_id` while the bot waits for the student to choose among multiple `dm_subject_candidates`. It stores the original DM message, the stable candidate list, and a short expiry across clarification retries; once a valid choice arrives (select menu or typed reply), the gateway binds that `subject_id` for the session and runs `student_turn` with the original message.
 _Avoid_: requiring the student to repeat the question, storing pending DM content as LTM, running agents before the subject choice, accepting choices outside the candidate list
+
+**dm_subject_picker**:
+Discord select menu on the pre-subject DM prompt. Select `value` is the candidate `subject_id`; pending state is looked up by `user_id` (+ candidate/TTL checks). Happy path binds and replays without an LLM call; typed replies keep `dm_subject_choice_interpretation` as fallback. Dispatched via `OutboundDeliveryOptions.components` (`OutboundSelectMenu`).
+_Avoid_: encoding the full candidate set in `custom_id`, importing `discord` in `domain/`, dropping the typed fallback, copying code into the pending buffer
 
 **DmDisambiguationStore**:
 Port for the pre-subject DM routing buffer keyed by `user_id`, separate from `MemoryStore` because no `subject_id` exists yet. It may store only `dm_disambiguation_pending` state and must expire or clear it before normal STM/LTM handling begins.
 _Avoid_: putting pending DM routing state in `MemoryStore`, user-only learning memory, durable conversation storage
 
 **dm_subject_choice_interpretation**:
-A1-assisted pre-subject interpretation of a student's natural-language reply to a DM disambiguation prompt, constrained to the pending `dm_subject_candidates`. The interpreted choice is only a proposal; deterministic routing validates that it names exactly one eligible `subject_id` before binding.
+A1-assisted pre-subject interpretation of a student's natural-language reply to a DM disambiguation prompt, constrained to the pending `dm_subject_candidates`. Kept as fallback beside `dm_subject_picker`. The interpreted choice is only a proposal; deterministic routing validates that it names exactly one eligible `subject_id` before binding.
 _Avoid_: A1 inventing subjects, free-form course guessing, binding without candidate validation, routing a normal student turn before subject resolution
 
 **subject_switch**:
@@ -513,6 +517,10 @@ _Avoid_: Discord button payload as domain type, approve all command as the only 
 **config_update_conflict**:
 A `config_update_draft` field whose proposed value differs from the currently published Config Store value for the same `subject_id` and `config_store_field`. The teacher-facing review must show current versus proposed values with source information; no automatic merge or overwrite happens without `config_update_confirmation`.
 _Avoid_: silent overwrite, auto-merge, stale config
+
+**config_preview_embed**:
+Ephemeral Discord embed for `/actualizar-catedra` built from `ConfigUpdateDraftCreated.proposals` (one field per touched `config_store_field`, current → proposed). Plain-text `body` remains the embed description / fallback. Stale confirmation outcomes add a "Revisión requerida" warning field.
+_Avoid_: parsing preview from prose, public channel publish of unconfirmed values, inventing a third set of field labels
 
 **stale_config_update_confirmation**:
 Confirmation attempt for a `config_update_draft` field after the published Config Store value has changed from the value shown when the draft was created. The field must not publish; the teacher should regenerate or re-review against the current value.

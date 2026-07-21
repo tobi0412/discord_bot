@@ -6,8 +6,11 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Protocol
 
+import discord
+
 from discord_bot.adapters.discord._membership import participant_role
 from discord_bot.adapters.discord.dm_message_path import DmMessagePath
+from discord_bot.adapters.discord.dm_subject_picker import handle_dm_subject_component
 from discord_bot.adapters.discord.message_helpers import (
     DiscordMessage,
     StudentTurnHandler,
@@ -103,6 +106,16 @@ class StudentMessageGateway:
         self._dm_message_path = dm_message_path
         self._input_extractor = input_extractor
         self._now = now or (lambda: datetime.now(UTC))
+
+    async def handle_component_interaction(self, interaction: discord.Interaction) -> bool:
+        """Route DM subject-picker selects. True if handled."""
+
+        if self._dm_message_path is None:
+            return False
+        return await handle_dm_subject_component(
+            interaction,
+            completer=self._dm_message_path,
+        )
 
     async def handle_message(self, *, message: DiscordMessage, bot_user_id: str) -> bool:
         """Run a student turn for one accepted message, returning whether it was handled."""

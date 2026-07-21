@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 from discord_bot.adapters.discord.config_draft_buttons import (
+    TeacherConfigEphemeralReply,
     build_config_draft_view,
+    embed_for_config_reply,
     encode_config_draft_custom_id,
     parse_config_draft_custom_id,
+    preview_fields_from_proposals,
 )
-from discord_bot.domain.config_update import ConfigStoreField
+from discord_bot.domain.config_update import (
+    ActiveEvaluable,
+    ConfigStoreField,
+    ConfigUpdateFieldProposal,
+)
+from discord_bot.domain.models import AssistanceMode
 
 
 def test_parse_single_field_custom_id() -> None:
@@ -92,3 +100,64 @@ def test_view_four_pending_has_individual_all_and_cancel() -> None:
         "a6cfg:v1:algebra:draft-1:all:dates,rules,modality,active_evaluables",
         "a6cfg:v1:algebra:draft-1:cancel",
     ]
+
+
+def test_preview_fields_from_proposals_show_current_and_proposed() -> None:
+    proposals = (
+        ConfigUpdateFieldProposal(
+            field=ConfigStoreField.DATES,
+            proposed_value="Parcial 1: 20/08",
+            source_fragment="Parcial 1: 20/08",
+            current_value="Parcial 1: 10/08",
+            conflicts_with_current=True,
+        ),
+        ConfigUpdateFieldProposal(
+            field=ConfigStoreField.ACTIVE_EVALUABLES,
+            proposed_value=(
+                ActiveEvaluable(
+                    label="TP1",
+                    assistance_mode_floor=AssistanceMode.GUIDED_ONLY,
+                ),
+            ),
+            source_fragment="TP1 ayuda guiada",
+            current_value=(),
+            conflicts_with_current=False,
+        ),
+    )
+
+    fields = preview_fields_from_proposals(proposals)
+
+    assert [field.name for field in fields] == ["Fecha nueva", "Evaluable activo"]
+    assert "Actual: Parcial 1: 10/08" in fields[0].value
+    assert "Propuesto: Parcial 1: 20/08" in fields[0].value
+    assert "ya difiere" in fields[0].value
+    assert "Actual: ninguno" in fields[1].value
+    assert "TP1" in fields[1].value
+
+
+def test_embed_for_config_reply_includes_preview_and_stale_warning() -> None:
+    reply = TeacherConfigEphemeralReply(
+        body="Cambios propuestos (expiran en 24 h)",
+        preview_fields=preview_fields_from_proposals(
+            (
+                ConfigUpdateFieldProposal(
+                    field=ConfigStoreField.RULES,
+                    proposed_value="Asistencia obligatoria",
+                    source_fragment="Asistencia obligatoria",
+                    current_value=None,
+                    conflicts_with_current=False,
+                ),
+            )
+        ),
+        stale_fields=(ConfigStoreField.DATES,),
+    )
+
+    embed = embed_for_config_reply(reply)
+
+    assert embed is not None
+    assert embed.description == "Cambios propuestos (expiran en 24 h)"
+    assert len(embed.fields) == 2
+    assert embed.fields[0].name == "Reglas"
+    assert "Propuesto: Asistencia obligatoria" in embed.fields[0].value
+    assert embed.fields[1].name == "Revisión requerida"
+    assert "fecha" in embed.fields[1].value

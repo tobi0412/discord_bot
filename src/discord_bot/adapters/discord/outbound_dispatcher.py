@@ -28,6 +28,7 @@ from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatchResult,
     OutboundDispatchUnavailable,
     OutboundEmbed,
+    OutboundSelectMenu,
 )
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
 from discord_bot.domain.subject import SubjectRegistration
@@ -390,6 +391,10 @@ def _build_send_kwargs(
     if embed is not None:
         send_kwargs["embed"] = embed
 
+    view = _map_select_menu(delivery_options.components)
+    if view is not None:
+        send_kwargs["view"] = view
+
     return send_kwargs
 
 
@@ -404,6 +409,34 @@ def _map_embed(embed: OutboundEmbed | None) -> discord.Embed | None:
     for field in embed.fields:
         discord_embed.add_field(name=field.name, value=field.value)
     return discord_embed
+
+
+_SELECT_LABEL_MAX = 100
+_SELECT_VALUE_MAX = 100
+_SELECT_OPTIONS_MAX = 25
+
+
+def _map_select_menu(menu: OutboundSelectMenu | None) -> discord.ui.View | None:
+    if menu is None or not menu.options:
+        return None
+
+    view = discord.ui.View(timeout=None)
+    view.add_item(
+        discord.ui.Select(
+            custom_id=menu.custom_id,
+            placeholder=menu.placeholder,
+            min_values=1,
+            max_values=1,
+            options=[
+                discord.SelectOption(
+                    label=option.label[:_SELECT_LABEL_MAX],
+                    value=option.value[:_SELECT_VALUE_MAX],
+                )
+                for option in menu.options[:_SELECT_OPTIONS_MAX]
+            ],
+        )
+    )
+    return view
 
 
 def _failure_from_send_exception(

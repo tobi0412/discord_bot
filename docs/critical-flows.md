@@ -63,7 +63,10 @@ deterministic non-substantive notice. It still enters `student_turn`: `safety_mo
 runs, specialist routing is skipped, and the notice must pass `OutputPolicy` before
 `OutboundDispatcher`.
 When a DM still needs subject disambiguation, code is not copied into the pre-subject
-buffer: the student is asked to bind a subject and resend it.
+buffer: the student is asked to bind a subject and resend it. Ambiguous DMs present a
+Discord select menu of eligible subjects (typed replies still fall back to A1
+interpretation for in-flight prompts); picking one binds the subject and replays the
+buffered original message.
 
 ## Administrative Questions
 

@@ -14,6 +14,7 @@ from discord_bot.adapters.discord._course_roles import (
 )
 from discord_bot.adapters.discord._subject_lookup import subject_for_guild_or_none
 from discord_bot.adapters.discord.config_draft_buttons import (
+    embed_for_config_reply,
     handle_config_draft_component,
     view_for_config_reply,
 )
@@ -317,14 +318,23 @@ class SlashCommandIngress:
                 text=resolved.text,
             )
             config_view = view_for_config_reply(reply)
-            if config_view is None:
-                await interaction.followup.send(reply.body, ephemeral=True)
-            else:
+            config_embed = embed_for_config_reply(reply)
+            if config_embed is not None and config_view is not None:
+                await interaction.followup.send(
+                    ephemeral=True,
+                    embed=config_embed,
+                    view=config_view,
+                )
+            elif config_embed is not None:
+                await interaction.followup.send(ephemeral=True, embed=config_embed)
+            elif config_view is not None:
                 await interaction.followup.send(
                     reply.body,
                     ephemeral=True,
                     view=config_view,
                 )
+            else:
+                await interaction.followup.send(reply.body, ephemeral=True)
 
         @app_commands.command(
             name="incorporar-material",

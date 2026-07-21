@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import Protocol, cast
 
+from discord_bot.adapters.discord.dm_subject_picker import (
+    SubjectPickClaim,
+    build_dm_subject_select_menu,
+)
 from discord_bot.adapters.discord.message_helpers import (
+    DiscordAuthor,
     DiscordMessage,
+    DiscordTypingChannel,
     StudentTurnHandler,
     student_code_attachments,
     turn_input_fields,
@@ -24,8 +31,10 @@ from discord_bot.domain.ports.dm_disambiguation_store import DmDisambiguationSto
 from discord_bot.domain.ports.dm_subject_binding import DmSubjectBinding
 from discord_bot.domain.ports.input_extractor import InputExtractor
 from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundDeliveryOptions,
     OutboundDispatcher,
     OutboundDispatchRequest,
+    OutboundSelectMenu,
     PublishTarget,
 )
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
@@ -64,6 +73,41 @@ class SubjectChoiceInterpreter(Protocol):
         candidates: tuple[SubjectRegistration, ...],
     ) -> SubjectId | None:
         """Return the chosen subject from a closed candidate list, or None."""
+
+
+class _NullTyping:
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+
+class _PickerChannel:
+    def __init__(self, channel_id: str) -> None:
+        self.id: object = channel_id
+
+    def typing(self) -> AbstractAsyncContextManager[None]:
+        return _NullTyping()
+
+
+class _PickerAuthor:
+    def __init__(self, user_id: str) -> None:
+        self.id: object = user_id
+        self.bot = False
+        self.roles: Sequence[object] = ()
+
+
+class _PickerMessage:
+    """Minimal DiscordMessage stand-in for select-driven replays (no attachments)."""
+
+    def __init__(self, *, user_id: str, channel_id: str) -> None:
+        self.content = ""
+        self.guild = None
+        self.channel: DiscordTypingChannel = cast(DiscordTypingChannel, _PickerChannel(channel_id))
+        self.author: DiscordAuthor = cast(DiscordAuthor, _PickerAuthor(user_id))
+        self.mentions: Sequence[object] = ()
+        self.attachments: tuple[object, ...] = ()
 
 
 class DmMessagePath:
@@ -154,6 +198,54 @@ class DmMessagePath:
                 )
         return False
 
+    async def claim_subject_pick(
+        self,
+        *,
+        user_id: str,
+        subject_id: str,
+    ) -> SubjectPickClaim | None:
+        """Validate and clear a pending DM choice; caller edits then replays."""
+
+        uid = UserId(user_id)
+        pending = await self._dm_disambiguation_store.load_pending(user_id=uid)
+        if pending is None:
+            return None
+
+        chosen = SubjectId(subject_id)
+        if chosen not in pending.candidate_subject_ids:
+            return None
+
+        registration = await self._subject_registry.registration_for_subject(chosen)
+        if registration is None:
+            return None
+
+        await self._dm_disambiguation_store.clear_pending(user_id=uid)
+        return SubjectPickClaim(
+            user_id=uid,
+            subject_id=chosen,
+            original_message=pending.original_message,
+            display_name=str(registration.display_name),
+        )
+
+    async def replay_subject_pick(
+        self,
+        claim: SubjectPickClaim,
+        *,
+        channel_id: str,
+    ) -> None:
+        """Bind the claimed subject and replay the buffered original message."""
+
+        message = cast(
+            DiscordMessage,
+            _PickerMessage(user_id=str(claim.user_id), channel_id=channel_id or "dm"),
+        )
+        await self._run_dm_turn(
+            message=message,
+            user_id=claim.user_id,
+            subject_id=claim.subject_id,
+            sanitized_message=claim.original_message,
+        )
+
     async def _handle_pending_dm_choice(
         self,
         *,
@@ -177,6 +269,7 @@ class DmMessagePath:
             await self._dispatch_pre_subject_dm(
                 user_id=user_id,
                 body=_subject_prompt(candidates, retry=True),
+                select_menu=build_dm_subject_select_menu(candidates),
             )
             return True
 
@@ -213,6 +306,7 @@ class DmMessagePath:
         await self._dispatch_pre_subject_dm(
             user_id=user_id,
             body=_subject_prompt(candidates, retry=retry),
+            select_menu=build_dm_subject_select_menu(candidates),
         )
         return True
 
@@ -227,7 +321,16 @@ class DmMessagePath:
                 registrations.append(registration)
         return tuple(registrations)
 
-    async def _dispatch_pre_subject_dm(self, *, user_id: UserId, body: str) -> None:
+    async def _dispatch_pre_subject_dm(
+        self,
+        *,
+        user_id: UserId,
+        body: str,
+        select_menu: OutboundSelectMenu | None = None,
+    ) -> None:
+        delivery_options = (
+            None if select_menu is None else OutboundDeliveryOptions(components=select_menu)
+        )
         await self._outbound_dispatcher.dispatch(
             OutboundDispatchRequest(
                 body=body,
@@ -235,6 +338,7 @@ class DmMessagePath:
                 publish_target=PublishTarget.dm(),
                 subject_id=None,
                 user_id=user_id,
+                delivery_options=delivery_options,
             )
         )
 
@@ -311,14 +415,10 @@ def _no_subject_prompt() -> str:
     )
 
 
-def _subject_prompt(candidates: tuple[SubjectRegistration, ...], *, retry: bool) -> str:
+def _subject_prompt(_candidates: tuple[SubjectRegistration, ...], *, retry: bool) -> str:
     lead = (
-        "No pude identificar una sola materia. Elegí una de estas:"
+        "No pude identificar una sola materia. Elegí una en el menú."
         if retry
-        else "¿Para qué materia querés usar esta conversación?"
+        else "¿Para qué materia querés usar esta conversación? Elegí en el menú."
     )
-    options = "\n".join(
-        f"{index}. {registration.display_name}"
-        for index, registration in enumerate(candidates, start=1)
-    )
-    return f"{lead}\n{options}\nRespondé con el nombre o número de la materia."
+    return f"{lead}\nTambién podés escribir el nombre o número de la materia."

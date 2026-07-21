@@ -436,8 +436,19 @@ async def test_dm_with_multiple_subjects_prompts_and_stores_original_message() -
     assert pending is not None
     assert pending.original_message == "¿Me ayudás con este ejercicio?"
     assert pending.candidate_subject_ids == (SubjectId("algebra"), SubjectId("structures"))
-    assert "Algebra" in dispatcher.publishes[0].body
-    assert "Estructuras de Datos" in dispatcher.publishes[0].body
+    assert "Elegí en el menú" in dispatcher.publishes[0].body
+    assert "También podés escribir" in dispatcher.publishes[0].body
+    delivery = dispatcher.publishes[0].delivery_options
+    assert delivery is not None
+    assert delivery.components is not None
+    assert {option.value for option in delivery.components.options} == {
+        "algebra",
+        "structures",
+    }
+    assert {option.label for option in delivery.components.options} == {
+        "Algebra",
+        "Estructuras de Datos",
+    }
 
 
 async def test_ambiguous_dm_code_is_not_persisted_before_subject_selection() -> None:
@@ -531,6 +542,62 @@ async def test_dm_pending_ambiguous_choice_reprompts_and_keeps_original_question
     assert pending is not None
     assert pending.original_message == "¿Me ayudás con este ejercicio?"
     assert "No pude identificar" in dispatcher.publishes[0].body
+    delivery = dispatcher.publishes[0].delivery_options
+    assert delivery is not None
+    assert delivery.components is not None
+    assert len(delivery.components.options) == 2
+
+
+async def test_dm_subject_select_binds_and_replays_original_question() -> None:
+    handler = RecordingTurnHandler()
+    gateway, _, pending_store, dm_binding = _dm_gateway(
+        handler=handler,
+        subjects=(SubjectId("algebra"), SubjectId("structures")),
+    )
+    user_id = UserId("42")
+    await pending_store.save_pending(
+        DmDisambiguationPending(
+            user_id=user_id,
+            original_message="¿Me ayudás con este ejercicio?",
+            candidate_subject_ids=(SubjectId("algebra"), SubjectId("structures")),
+            expires_at=FUTURE,
+        )
+    )
+
+    class _Response:
+        def __init__(self) -> None:
+            self.done = False
+            self.edits: list[dict[str, object]] = []
+
+        def is_done(self) -> bool:
+            return self.done
+
+        async def edit_message(self, **kwargs: object) -> None:
+            self.done = True
+            self.edits.append(kwargs)
+
+    class _User:
+        id = 42
+
+    class _Interaction:
+        def __init__(self) -> None:
+            self.data = {"custom_id": "dmsub:v1", "values": ["structures"]}
+            self.user = _User()
+            self.channel_id = 99
+            self.response = _Response()
+
+    interaction = _Interaction()
+    handled = await gateway.handle_component_interaction(interaction)  # type: ignore[arg-type]
+
+    assert handled is True
+    assert await pending_store.load_pending(user_id=user_id) is None
+    assert await dm_binding.bound_subject(user_id=user_id) == SubjectId("structures")
+    assert len(handler.calls) == 1
+    assert handler.calls[0].turn_context.subject_id == SubjectId("structures")
+    assert handler.calls[0].turn_context.message == "¿Me ayudás con este ejercicio?"
+    assert interaction.response.edits == [
+        {"content": "Listo: seguimos con **Estructuras de Datos**.", "view": None}
+    ]
 
 
 async def _role_for(

@@ -7,16 +7,37 @@ from typing import Protocol
 
 import discord
 
-from discord_bot.domain.config_update import ConfigStoreField
+from discord_bot.domain.config_operations import assistance_mode_ui_label
+from discord_bot.domain.config_update import (
+    ActiveEvaluable,
+    ConfigStoreField,
+    ConfigStoreFieldValue,
+    ConfigUpdateFieldProposal,
+)
 
 CUSTOM_ID_PREFIX = "a6cfg:v1:"
 _ACTION_CANCEL = "cancel"
+_EMBED_FIELD_VALUE_MAX = 1024
 
 _BUTTON_LABEL = {
     ConfigStoreField.DATES: "Confirmar fecha",
     ConfigStoreField.RULES: "Confirmar reglas",
     ConfigStoreField.MODALITY: "Confirmar modalidad",
     ConfigStoreField.ACTIVE_EVALUABLES: "Confirmar evaluable",
+}
+
+_FIELD_EMBED_LABEL = {
+    ConfigStoreField.DATES: "Fecha nueva",
+    ConfigStoreField.RULES: "Reglas",
+    ConfigStoreField.MODALITY: "Modalidad",
+    ConfigStoreField.ACTIVE_EVALUABLES: "Evaluable activo",
+}
+
+_FIELD_UI_SHORT = {
+    ConfigStoreField.DATES: "fecha",
+    ConfigStoreField.RULES: "reglas",
+    ConfigStoreField.MODALITY: "modalidad",
+    ConfigStoreField.ACTIVE_EVALUABLES: "evaluable activo",
 }
 
 
@@ -42,6 +63,14 @@ class ConfigDraftConfirmHandler(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class ConfigPreviewField:
+    """One touched Config Store field for the ephemeral preview embed."""
+
+    name: str
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
 class TeacherConfigEphemeralReply:
     """Ephemeral teacher Config reply (no channel publish)."""
 
@@ -49,6 +78,43 @@ class TeacherConfigEphemeralReply:
     draft_id: str | None = None
     subject_id: str | None = None
     pending_fields: tuple[ConfigStoreField, ...] = ()
+    preview_fields: tuple[ConfigPreviewField, ...] = ()
+    stale_fields: tuple[ConfigStoreField, ...] = ()
+
+
+def preview_fields_from_proposals(
+    proposals: tuple[ConfigUpdateFieldProposal, ...],
+) -> tuple[ConfigPreviewField, ...]:
+    """Map A6 proposals into embed field rows (current → proposed)."""
+
+    return tuple(
+        ConfigPreviewField(
+            name=_FIELD_EMBED_LABEL[proposal.field],
+            value=_clip_embed_value(_proposal_field_value(proposal)),
+        )
+        for proposal in proposals
+    )
+
+
+def embed_for_config_reply(reply: TeacherConfigEphemeralReply) -> discord.Embed | None:
+    """Build the preview embed when structured fields or stale warnings exist."""
+
+    if not reply.preview_fields and not reply.stale_fields:
+        return None
+    embed = discord.Embed(description=reply.body)
+    for field in reply.preview_fields:
+        embed.add_field(name=field.name, value=field.value, inline=False)
+    if reply.stale_fields:
+        names = ", ".join(_FIELD_UI_SHORT[field] for field in reply.stale_fields)
+        embed.add_field(
+            name="Revisión requerida",
+            value=(
+                f"La configuración oficial cambió después del borrador ({names}). "
+                "Generá un preview nuevo con /actualizar-catedra."
+            ),
+            inline=False,
+        )
+    return embed
 
 
 def encode_config_draft_custom_id(
@@ -79,10 +145,10 @@ def parse_config_draft_custom_id(custom_id: str) -> ParsedConfigDraftCustomId | 
     if not custom_id.startswith(CUSTOM_ID_PREFIX):
         return None
     rest = custom_id[len(CUSTOM_ID_PREFIX) :]
-    parts = rest.split(":")
-    if len(parts) < 3:
+    parts = rest.split(":", 2)
+    if len(parts) != 3:
         return None
-    subject_id, draft_id, action = parts[0], parts[1], ":".join(parts[2:])
+    subject_id, draft_id, action = parts
     if not subject_id or not draft_id or not action:
         return None
     if action == _ACTION_CANCEL:
@@ -93,7 +159,7 @@ def parse_config_draft_custom_id(custom_id: str) -> ParsedConfigDraftCustomId | 
             fields=(),
         )
     if action.startswith("all:"):
-        fields = parse_config_field_csv(action.removeprefix("all:"))
+        fields = parse_config_field_csv(action[len("all:") :])
         if fields is None:
             return None
         return ParsedConfigDraftCustomId(
@@ -210,6 +276,7 @@ async def handle_config_draft_component(
     if parsed.action == _ACTION_CANCEL:
         await interaction.edit_original_response(
             content="Borrador cancelado. No se publicó ningún cambio.",
+            embed=None,
             view=None,
         )
         return True
@@ -222,10 +289,20 @@ async def handle_config_draft_component(
         draft_id=parsed.draft_id,
         fields=parsed.fields,
     )
-    await interaction.edit_original_response(
-        content=reply.body,
-        view=view_for_config_reply(reply),
-    )
+    config_embed = embed_for_config_reply(reply)
+    config_view = view_for_config_reply(reply)
+    if config_embed is not None:
+        await interaction.edit_original_response(
+            content="",
+            embed=config_embed,
+            view=config_view,
+        )
+    else:
+        await interaction.edit_original_response(
+            content=reply.body,
+            embed=None,
+            view=config_view,
+        )
     return True
 
 
@@ -251,3 +328,35 @@ def _draft_button(
 def _role_ids(interaction: discord.Interaction) -> tuple[str, ...]:
     roles = getattr(interaction.user, "roles", ())
     return tuple(str(role.id) for role in roles if getattr(role, "id", None) is not None)
+
+
+def _proposal_field_value(proposal: ConfigUpdateFieldProposal) -> str:
+    lines = [
+        f"Actual: {_format_value(proposal.current_value)}",
+        f"Propuesto: {_format_value(proposal.proposed_value)}",
+    ]
+    if proposal.conflicts_with_current:
+        lines.append("Nota: ya difiere de lo publicado.")
+    return "\n".join(lines)
+
+
+def _format_value(value: ConfigStoreFieldValue | None) -> str:
+    if value is None:
+        return "ninguno"
+    if isinstance(value, tuple):
+        return _format_evaluables(value)
+    return value
+
+
+def _format_evaluables(items: tuple[ActiveEvaluable, ...]) -> str:
+    if not items:
+        return "ninguno"
+    return ", ".join(
+        f"{item.label} ({assistance_mode_ui_label(item.assistance_mode_floor)})" for item in items
+    )
+
+
+def _clip_embed_value(value: str) -> str:
+    if len(value) <= _EMBED_FIELD_VALUE_MAX:
+        return value
+    return value[: _EMBED_FIELD_VALUE_MAX - 1] + "…"

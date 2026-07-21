@@ -56,6 +56,27 @@ class OutboundEmbed:
 
 
 @dataclass(frozen=True, slots=True)
+class OutboundSelectOption:
+    """One option in an outbound select menu (label + opaque value)."""
+
+    label: str
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
+class OutboundSelectMenu:
+    """Select-menu components payload without SDK types.
+
+    Mapped to a ``discord.ui.View`` in the adapter. Select-only for now; button
+    rows stay on interaction-local views (config draft / crisis) until needed.
+    """
+
+    custom_id: str
+    options: tuple[OutboundSelectOption, ...]
+    placeholder: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class OutboundAttachmentSpec:
     """Attachment metadata for outbound delivery."""
 
@@ -85,6 +106,7 @@ class OutboundDeliveryOptions:
     embed: OutboundEmbed | None = None
     attachments: tuple[OutboundAttachmentSpec, ...] = ()
     edit_target: OutboundEditTarget | None = None
+    components: OutboundSelectMenu | None = None
 
 
 @dataclass(frozen=True, slots=True)

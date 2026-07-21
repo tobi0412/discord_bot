@@ -10,6 +10,7 @@ from discord_bot.adapters.discord._membership import participant_role, surface_f
 from discord_bot.adapters.discord.config_draft_buttons import (
     TeacherConfigEphemeralReply,
     parse_config_field_csv,
+    preview_fields_from_proposals,
 )
 from discord_bot.domain.config_update import (
     ConfigStoreField,
@@ -223,6 +224,8 @@ class TeacherCommandGateway:
                 draft_id=draft_id.strip(),
                 subject_id=str(resolved.subject_id),
                 pending_fields=reply.pending_fields,
+                preview_fields=reply.preview_fields,
+                stale_fields=reply.stale_fields,
             )
         return reply
 
@@ -329,6 +332,7 @@ def _ephemeral_from_ingest(result: TeacherIngestResult) -> TeacherConfigEphemera
             draft_id=str(result.draft.draft_id),
             subject_id=str(result.draft.subject_id),
             pending_fields=pending,
+            preview_fields=preview_fields_from_proposals(result.proposals),
         )
     if isinstance(result, ConfigUpdateConfirmed):
         return TeacherConfigEphemeralReply(
@@ -336,5 +340,6 @@ def _ephemeral_from_ingest(result: TeacherIngestResult) -> TeacherConfigEphemera
             draft_id=None,
             subject_id=None,
             pending_fields=result.pending,
+            stale_fields=result.stale,
         )
     return TeacherConfigEphemeralReply(body=result.body)

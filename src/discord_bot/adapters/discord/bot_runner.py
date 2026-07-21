@@ -187,13 +187,16 @@ class StudentMentionDiscordClient(discord.Client):
             LOGGER.exception("public mention gateway failed")
 
     async def on_interaction(self, interaction: discord.Interaction) -> None:
-        """Route component interactions (Config draft / crisis buttons) before slash handling."""
+        """Route component interactions (DM picker / config / crisis) before slash handling."""
         if interaction.type is not discord.InteractionType.component:
             return
-        if self.slash_command_ingress is None:
-            return
         try:
-            await self.slash_command_ingress.handle_component_interaction(interaction)
+            if self.gateway is not None and await self.gateway.handle_component_interaction(
+                interaction
+            ):
+                return
+            if self.slash_command_ingress is not None:
+                await self.slash_command_ingress.handle_component_interaction(interaction)
         except Exception:
             LOGGER.exception("component interaction failed")
 
