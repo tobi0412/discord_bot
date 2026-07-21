@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import Protocol
+from dataclasses import dataclass
+from typing import Protocol, cast
 
 import discord
 
@@ -26,13 +27,66 @@ from discord_bot.domain.subject import (
 
 LOGGER = logging.getLogger(__name__)
 
+
+@dataclass(frozen=True, slots=True)
+class ChannelGuidance:
+    """Topic plus pinned instruction shown in a provisioned course channel."""
+
+    topic: str
+    instruction: str
+
+
 WELCOME_CHANNEL_NAME = "bienvenida"
 VERIFICATION_CHANNEL_NAME = "verificaciones"
+VERIFICATION_CHANNEL_ALIASES = ("verificacion",)
 STUDENT_PUBLIC_CHANNEL_NAME = "bot-estudiantes"
 TEACHER_MATERIAL_CHANNEL_NAME = "bot-material-docente"
 TEACHER_DIGEST_CHANNEL_NAME = "bot-feedback-docente"
 TEACHER_CRISIS_CHANNEL_NAME = "bot-crisis-docente"
 GENERAL_CHANNEL_NAME = "general"
+
+WELCOME_CHANNEL_GUIDANCE = ChannelGuidance(
+    topic="Canal de bienvenida: leé las reglas del curso antes de verificar tu acceso.",
+    instruction=(
+        "**Bienvenida.** Acá la cátedra publica reglas del curso y cómo usar el servidor. "
+        "Leé estos mensajes antes de ir a `#verificaciones`."
+    ),
+)
+VERIFICATION_CHANNEL_GUIDANCE = ChannelGuidance(
+    topic="Enviá tu mail institucional acá para verificar tu acceso al curso.",
+    instruction=(
+        "Enviá tu **mail institucional** acá para verificar tu acceso al curso. "
+        "Un docente o ayudante te asignará el rol **Estudiante**."
+    ),
+)
+STUDENT_PUBLIC_CHANNEL_GUIDANCE = ChannelGuidance(
+    topic="Mencioná al bot con @ para consultas de la materia.",
+    instruction=(
+        "**Consultas de la materia.** Mencioná al bot acá para preguntas de "
+        "contenido o administrativas. Las respuestas son públicas para el curso."
+    ),
+)
+TEACHER_MATERIAL_CHANNEL_GUIDANCE = ChannelGuidance(
+    topic="Docentes: /incorporar-material, /actualizar-catedra o menciona al bot para incorporar.",
+    instruction=(
+        "**Material docente.** Subí PDFs o documentos y usá `/incorporar-material`, "
+        "`/actualizar-catedra` o `@bot incorporar` para indexar contenido en la base del curso."
+    ),
+)
+TEACHER_DIGEST_CHANNEL_GUIDANCE = ChannelGuidance(
+    topic="Resúmenes semanales de feedback voluntario de estudiantes.",
+    instruction=(
+        "**Feedback docente.** El bot publica acá resúmenes agregados del feedback voluntario."
+    ),
+)
+TEACHER_CRISIS_CHANNEL_GUIDANCE = ChannelGuidance(
+    topic="Escalaciones de crisis: un hilo por caso activo.",
+    instruction="**Crisis docente.** El bot crea o actualiza un hilo por caso activo.",
+)
+
+# Backward-compatible aliases for tests and callers.
+VERIFICATION_CHANNEL_TOPIC = VERIFICATION_CHANNEL_GUIDANCE.topic
+VERIFICATION_CHANNEL_INSTRUCTION = VERIFICATION_CHANNEL_GUIDANCE.instruction
 
 STUDENT_ROLE_NAME = "Estudiante"
 TEACHER_ROLE_NAME = "Docente"
@@ -93,35 +147,42 @@ class DiscordGuildProvisioningGateway(GuildProvisioningGateway):
                 teacher_role=teacher_role,
                 assistant_role=assistant_role,
             )
-            await _ensure_text_channel(
+            await _ensure_guided_channel(
                 guild,
                 WELCOME_CHANNEL_NAME,
                 overwrites=welcome_overwrites,
+                guidance=WELCOME_CHANNEL_GUIDANCE,
             )
-            await _ensure_text_channel(
+            await _ensure_guided_channel(
                 guild,
                 VERIFICATION_CHANNEL_NAME,
                 overwrites=verification_overwrites,
+                guidance=VERIFICATION_CHANNEL_GUIDANCE,
+                aliases=VERIFICATION_CHANNEL_ALIASES,
             )
-            student_public = await _ensure_text_channel(
+            student_public = await _ensure_guided_channel(
                 guild,
                 STUDENT_PUBLIC_CHANNEL_NAME,
                 overwrites=student_public_overwrites,
+                guidance=STUDENT_PUBLIC_CHANNEL_GUIDANCE,
             )
-            teacher_material = await _ensure_text_channel(
+            teacher_material = await _ensure_guided_channel(
                 guild,
                 TEACHER_MATERIAL_CHANNEL_NAME,
                 overwrites=teacher_overwrites,
+                guidance=TEACHER_MATERIAL_CHANNEL_GUIDANCE,
             )
-            teacher_digest = await _ensure_text_channel(
+            teacher_digest = await _ensure_guided_channel(
                 guild,
                 TEACHER_DIGEST_CHANNEL_NAME,
                 overwrites=teacher_overwrites,
+                guidance=TEACHER_DIGEST_CHANNEL_GUIDANCE,
             )
-            teacher_crisis = await _ensure_text_channel(
+            teacher_crisis = await _ensure_guided_channel(
                 guild,
                 TEACHER_CRISIS_CHANNEL_NAME,
                 overwrites=teacher_overwrites,
+                guidance=TEACHER_CRISIS_CHANNEL_GUIDANCE,
             )
             await _delete_general_channel(guild)
         except _ProvisioningPreconditionBlocked as exc:
@@ -320,22 +381,130 @@ async def _ensure_text_channel(
     *,
     overwrites: list[tuple[discord.Role | discord.Member, discord.PermissionOverwrite]]
     | None = None,
+    topic: str | None = None,
+    aliases: tuple[str, ...] = (),
 ) -> discord.TextChannel:
-    existing = _find_by_name(guild.text_channels, name)
+    existing = await _resolve_text_channel(guild, name, aliases=aliases)
     if existing is not None:
         if overwrites:
             await _apply_overwrites(existing, overwrites)
+        if topic is not None and (existing.topic or "") != topic:
+            await _try_set_channel_topic(existing, topic, guild_id=guild.id)
         return existing
     if overwrites is None:
+        if topic is None:
+            return await guild.create_text_channel(
+                name=name,
+                reason="Discord bot subject onboarding",
+            )
         return await guild.create_text_channel(
             name=name,
             reason="Discord bot subject onboarding",
+            topic=topic,
+        )
+    if topic is None:
+        return await guild.create_text_channel(
+            name=name,
+            reason="Discord bot subject onboarding",
+            overwrites=dict(overwrites),
         )
     return await guild.create_text_channel(
         name=name,
         reason="Discord bot subject onboarding",
         overwrites=dict(overwrites),
+        topic=topic,
     )
+
+
+async def _resolve_text_channel(
+    guild: discord.Guild,
+    name: str,
+    *,
+    aliases: tuple[str, ...] = (),
+) -> discord.TextChannel | None:
+    """Find a text channel by name in cache, then via API before creating a duplicate."""
+    names = (name, *aliases)
+    cached = _find_text_channels_by_names(guild.text_channels, names)
+    if cached:
+        return _pick_text_channel(guild, name, cached)
+
+    try:
+        fetched = await guild.fetch_channels()
+    except discord.Forbidden:
+        LOGGER.warning("could not fetch channels for guild %s", guild.id)
+        return None
+    except discord.HTTPException as exc:
+        LOGGER.warning("could not fetch channels for guild %s: %s", guild.id, exc)
+        return None
+
+    remote = _find_text_channels_by_names(fetched, names)
+    if not remote:
+        return None
+    return _pick_text_channel(guild, name, remote)
+
+
+def _find_text_channels_by_names(
+    channels: Sequence[object],
+    names: Sequence[str],
+) -> list[discord.TextChannel]:
+    normalized = {candidate.casefold() for candidate in names}
+    matches: list[discord.TextChannel] = []
+    for channel in channels:
+        channel_name = str(getattr(channel, "name", ""))
+        if channel_name.casefold() in normalized:
+            matches.append(cast(discord.TextChannel, channel))
+    return matches
+
+
+def _pick_text_channel(
+    guild: discord.Guild,
+    canonical_name: str,
+    matches: Sequence[discord.TextChannel],
+) -> discord.TextChannel:
+    if len(matches) == 1:
+        return matches[0]
+    preferred = _find_by_name(matches, canonical_name)
+    chosen = preferred or matches[0]
+    LOGGER.warning(
+        "multiple #%s channels in guild %s (ids=%s); using #%s (%s)",
+        canonical_name,
+        guild.id,
+        [channel.id for channel in matches],
+        chosen.name,
+        chosen.id,
+    )
+    return chosen
+
+
+async def _try_set_channel_topic(
+    channel: discord.TextChannel,
+    topic: str,
+    *,
+    guild_id: int,
+) -> None:
+    try:
+        await channel.edit(topic=topic, reason="Discord bot subject onboarding")
+        LOGGER.info(
+            "set topic on #%s (%s) in guild %s",
+            channel.name,
+            channel.id,
+            guild_id,
+        )
+    except discord.Forbidden:
+        LOGGER.warning(
+            "could not set topic on #%s (%s) in guild %s (missing Manage Channels?)",
+            channel.name,
+            channel.id,
+            guild_id,
+        )
+    except discord.HTTPException as exc:
+        LOGGER.warning(
+            "could not set topic on #%s (%s) in guild %s: %s",
+            channel.name,
+            channel.id,
+            guild_id,
+            exc,
+        )
 
 
 async def _apply_overwrites(
@@ -348,6 +517,164 @@ async def _apply_overwrites(
             target,
             overwrite=overwrite,
             reason="Discord bot subject onboarding",
+        )
+
+
+async def _ensure_guided_channel(
+    guild: discord.Guild,
+    name: str,
+    *,
+    overwrites: list[tuple[discord.Role | discord.Member, discord.PermissionOverwrite]]
+    | None = None,
+    guidance: ChannelGuidance,
+    aliases: tuple[str, ...] = (),
+) -> discord.TextChannel:
+    channel = await _ensure_text_channel(
+        guild,
+        name,
+        overwrites=overwrites,
+        topic=guidance.topic,
+        aliases=aliases,
+    )
+    await _ensure_channel_guidance(channel, guild, guidance)
+    return channel
+
+
+async def _ensure_channel_guidance(
+    channel: discord.TextChannel,
+    guild: discord.Guild,
+    guidance: ChannelGuidance,
+) -> None:
+    """Ensure topic guidance is pinned; re-pin existing bot message before posting anew."""
+    bot_member = guild.me
+    if bot_member is None:
+        return
+    try:
+        pins = await channel.pins()
+    except discord.Forbidden:
+        LOGGER.warning(
+            "could not read pins in #%s for guild %s",
+            channel.name,
+            guild.id,
+        )
+        return
+    except discord.HTTPException as exc:
+        LOGGER.warning(
+            "could not read pins in #%s for guild %s: %s",
+            channel.name,
+            guild.id,
+            exc,
+        )
+        return
+
+    for pin in pins:
+        if _is_channel_guidance_message(
+            pin,
+            bot_member_id=bot_member.id,
+            instruction=guidance.instruction,
+        ):
+            return
+
+    existing = await _find_channel_guidance_message(
+        channel,
+        bot_member_id=bot_member.id,
+        instruction=guidance.instruction,
+    )
+    if existing is not None:
+        await _try_pin_message(
+            existing,
+            channel=channel,
+            guild_id=guild.id,
+        )
+        return
+
+    try:
+        message = await channel.send(guidance.instruction)
+    except discord.Forbidden:
+        LOGGER.warning(
+            "could not post channel guidance in #%s for guild %s",
+            channel.name,
+            guild.id,
+        )
+        return
+    except discord.HTTPException as exc:
+        LOGGER.warning(
+            "could not post channel guidance in #%s for guild %s: %s",
+            channel.name,
+            guild.id,
+            exc,
+        )
+        return
+
+    await _try_pin_message(message, channel=channel, guild_id=guild.id)
+
+
+def _is_channel_guidance_message(
+    message: discord.Message,
+    *,
+    bot_member_id: int,
+    instruction: str,
+) -> bool:
+    return message.author.id == bot_member_id and message.content == instruction
+
+
+async def _find_channel_guidance_message(
+    channel: discord.TextChannel,
+    *,
+    bot_member_id: int,
+    instruction: str,
+    limit: int = 100,
+) -> discord.Message | None:
+    try:
+        async for message in channel.history(limit=limit):
+            if _is_channel_guidance_message(
+                message,
+                bot_member_id=bot_member_id,
+                instruction=instruction,
+            ):
+                return message
+    except discord.Forbidden:
+        LOGGER.warning(
+            "could not read history in #%s for guild %s",
+            channel.name,
+            getattr(channel.guild, "id", "unknown"),
+        )
+    except discord.HTTPException as exc:
+        LOGGER.warning(
+            "could not read history in #%s for guild %s: %s",
+            channel.name,
+            getattr(channel.guild, "id", "unknown"),
+            exc,
+        )
+    return None
+
+
+async def _try_pin_message(
+    message: discord.Message,
+    *,
+    channel: discord.TextChannel,
+    guild_id: int,
+) -> None:
+    try:
+        await message.pin(reason="Discord bot subject onboarding")
+        LOGGER.info(
+            "pinned channel guidance in #%s (%s) for guild %s",
+            channel.name,
+            channel.id,
+            guild_id,
+        )
+    except discord.Forbidden:
+        LOGGER.warning(
+            "could not pin channel guidance in #%s for guild %s",
+            channel.name,
+            guild_id,
+        )
+    except discord.HTTPException as exc:
+        LOGGER.warning(
+            "could not pin channel guidance in #%s for guild %s: %s",
+            channel.name,
+            guild_id,
+            exc,
         )
 
 

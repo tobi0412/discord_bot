@@ -9,13 +9,21 @@ import discord
 from discord_bot.adapters.discord.guild_provisioning import (
     ASSISTANT_ROLE_NAME,
     GENERAL_CHANNEL_NAME,
+    STUDENT_PUBLIC_CHANNEL_GUIDANCE,
     STUDENT_PUBLIC_CHANNEL_NAME,
     STUDENT_ROLE_NAME,
+    TEACHER_CRISIS_CHANNEL_GUIDANCE,
     TEACHER_CRISIS_CHANNEL_NAME,
+    TEACHER_DIGEST_CHANNEL_GUIDANCE,
     TEACHER_DIGEST_CHANNEL_NAME,
+    TEACHER_MATERIAL_CHANNEL_GUIDANCE,
     TEACHER_MATERIAL_CHANNEL_NAME,
     TEACHER_ROLE_NAME,
+    VERIFICATION_CHANNEL_GUIDANCE,
+    VERIFICATION_CHANNEL_INSTRUCTION,
     VERIFICATION_CHANNEL_NAME,
+    VERIFICATION_CHANNEL_TOPIC,
+    WELCOME_CHANNEL_GUIDANCE,
     WELCOME_CHANNEL_NAME,
     DiscordGuildProvisioningGateway,
 )
@@ -101,6 +109,29 @@ async def test_missing_channels_and_roles_are_created() -> None:
         TEACHER_DIGEST_CHANNEL_NAME,
         TEACHER_CRISIS_CHANNEL_NAME,
     ]
+
+
+async def test_all_course_channels_receive_guidance_on_creation() -> None:
+    guild = FakeGuild(guild_id=123, name="Sistemas Multiagente")
+    gateway = DiscordGuildProvisioningGateway(FakeGuildClient(guild))
+
+    result = await gateway.provision_guild(GuildId("123"))
+
+    assert isinstance(result, GuildSubjectInfrastructure)
+    expected = {
+        WELCOME_CHANNEL_NAME: WELCOME_CHANNEL_GUIDANCE,
+        VERIFICATION_CHANNEL_NAME: VERIFICATION_CHANNEL_GUIDANCE,
+        STUDENT_PUBLIC_CHANNEL_NAME: STUDENT_PUBLIC_CHANNEL_GUIDANCE,
+        TEACHER_MATERIAL_CHANNEL_NAME: TEACHER_MATERIAL_CHANNEL_GUIDANCE,
+        TEACHER_DIGEST_CHANNEL_NAME: TEACHER_DIGEST_CHANNEL_GUIDANCE,
+        TEACHER_CRISIS_CHANNEL_NAME: TEACHER_CRISIS_CHANNEL_GUIDANCE,
+    }
+    for channel in guild.created_channels:
+        guidance = expected[channel.name]
+        assert channel.topic == guidance.topic
+        assert len(channel.sent_messages) == 1
+        assert channel.sent_messages[0].content == guidance.instruction
+        assert channel.sent_messages[0].pinned is True
 
 
 async def test_existing_staff_roles_gain_manage_messages_for_slash_visibility() -> None:
@@ -198,6 +229,145 @@ async def test_welcome_and_verification_overwrites_for_unverified_members() -> N
     assert verification.overwrites[guild.default_role].view_channel is True
     assert verification.overwrites[guild.default_role].send_messages is True
     assert verification.overwrites[guild.me].view_channel is True
+    assert verification.topic == VERIFICATION_CHANNEL_TOPIC
+    assert len(verification.sent_messages) == 1
+    assert verification.sent_messages[0].content == VERIFICATION_CHANNEL_INSTRUCTION
+    assert verification.sent_messages[0].pinned is True
+
+
+async def test_verification_channel_alias_verificacion_is_used() -> None:
+    verification = FakeTextChannel(9, "verificacion", topic=None)
+    guild = FakeGuild(
+        guild_id=123,
+        name="Sistemas Multiagente",
+        roles=_course_roles(),
+        channels=[
+            FakeTextChannel(8, WELCOME_CHANNEL_NAME),
+            verification,
+            *_course_channels()[2:],
+        ],
+    )
+    verification.guild = guild
+    gateway = DiscordGuildProvisioningGateway(FakeGuildClient(guild))
+
+    result = await gateway.provision_guild(GuildId("123"))
+
+    assert isinstance(result, GuildSubjectInfrastructure)
+    assert verification.topic == VERIFICATION_CHANNEL_TOPIC
+    created_verificacion = [
+        channel for channel in guild.created_channels if channel.name.startswith("verific")
+    ]
+    assert created_verificacion == []
+
+
+async def test_verification_channel_is_fetched_when_missing_from_cache() -> None:
+    verification = FakeTextChannel(9, VERIFICATION_CHANNEL_NAME, topic=None)
+    guild = FakeGuild(
+        guild_id=123,
+        name="Sistemas Multiagente",
+        roles=_course_roles(),
+        channels=[],
+        fetched_channels=[verification],
+    )
+    verification.guild = guild
+    gateway = DiscordGuildProvisioningGateway(FakeGuildClient(guild))
+
+    result = await gateway.provision_guild(GuildId("123"))
+
+    assert isinstance(result, GuildSubjectInfrastructure)
+    assert verification.topic == VERIFICATION_CHANNEL_TOPIC
+    assert all(channel.name != VERIFICATION_CHANNEL_NAME for channel in guild.created_channels)
+
+
+async def test_existing_verification_channel_instruction_is_not_duplicated() -> None:
+    verification = FakeTextChannel(
+        9,
+        VERIFICATION_CHANNEL_NAME,
+        topic=VERIFICATION_CHANNEL_TOPIC,
+        guild=None,
+    )
+    guild = FakeGuild(
+        guild_id=123,
+        name="Sistemas Multiagente",
+        roles=_course_roles(),
+        channels=[
+            FakeTextChannel(8, WELCOME_CHANNEL_NAME),
+            verification,
+            *_course_channels()[2:],
+        ],
+    )
+    verification.guild = guild
+    verification.pinned_messages.append(
+        FakeMessage(
+            author=guild.me,
+            content=VERIFICATION_CHANNEL_INSTRUCTION,
+            pinned=True,
+        )
+    )
+    gateway = DiscordGuildProvisioningGateway(FakeGuildClient(guild))
+
+    result = await gateway.provision_guild(GuildId("123"))
+
+    assert isinstance(result, GuildSubjectInfrastructure)
+    assert verification.sent_messages == []
+
+
+async def test_unpinned_verification_instruction_is_repinned_not_duplicated() -> None:
+    verification = FakeTextChannel(
+        9,
+        VERIFICATION_CHANNEL_NAME,
+        topic=VERIFICATION_CHANNEL_TOPIC,
+        guild=None,
+    )
+    guild = FakeGuild(
+        guild_id=123,
+        name="Sistemas Multiagente",
+        roles=_course_roles(),
+        channels=[
+            FakeTextChannel(8, WELCOME_CHANNEL_NAME),
+            verification,
+            *_course_channels()[2:],
+        ],
+    )
+    verification.guild = guild
+    existing = FakeMessage(
+        author=guild.me,
+        content=VERIFICATION_CHANNEL_INSTRUCTION,
+        channel=verification,
+        pinned=False,
+    )
+    verification.history_messages = [existing]
+    gateway = DiscordGuildProvisioningGateway(FakeGuildClient(guild))
+
+    result = await gateway.provision_guild(GuildId("123"))
+
+    assert isinstance(result, GuildSubjectInfrastructure)
+    assert verification.sent_messages == []
+    assert existing.pinned is True
+    assert existing in verification.pinned_messages
+
+
+async def test_existing_verification_channel_topic_is_synced() -> None:
+    verification = FakeTextChannel(9, VERIFICATION_CHANNEL_NAME, topic="instrucciones viejas")
+    guild = FakeGuild(
+        guild_id=123,
+        name="Sistemas Multiagente",
+        roles=_course_roles(),
+        channels=[
+            FakeTextChannel(8, WELCOME_CHANNEL_NAME),
+            verification,
+            *_course_channels()[2:],
+        ],
+    )
+    verification.guild = guild
+    gateway = DiscordGuildProvisioningGateway(FakeGuildClient(guild))
+
+    result = await gateway.provision_guild(GuildId("123"))
+
+    assert isinstance(result, GuildSubjectInfrastructure)
+    assert verification.topic == VERIFICATION_CHANNEL_TOPIC
+    assert len(verification.sent_messages) == 1
+    assert verification.sent_messages[0].pinned is True
 
 
 async def test_student_public_channel_locked_to_estudiante_role() -> None:
@@ -379,6 +549,7 @@ class FakeGuild:
         name: str,
         roles: list[FakeRole] | None = None,
         channels: list[FakeTextChannel] | None = None,
+        fetched_channels: list[FakeTextChannel] | None = None,
         create_role_error: Exception | None = None,
         create_channel_error: Exception | None = None,
         bot_top_position: int = 100,
@@ -405,6 +576,7 @@ class FakeGuild:
         self.text_channels = channels or []
         for channel in self.text_channels:
             channel.guild = self
+        self.fetched_channels = fetched_channels
         self.system_channel: FakeTextChannel | None = None
         self.created_roles: list[FakeRole] = []
         self.created_channels: list[FakeTextChannel] = []
@@ -438,6 +610,7 @@ class FakeGuild:
         name: str,
         reason: str,
         overwrites: dict[object, discord.PermissionOverwrite] | None = None,
+        topic: str | None = None,
     ) -> FakeTextChannel:
         del reason
         if self._create_channel_error is not None:
@@ -447,10 +620,18 @@ class FakeGuild:
             name,
             overwrites=overwrites or {},
             guild=self,
+            topic=topic,
         )
         self.text_channels.append(channel)
         self.created_channels.append(channel)
         return channel
+
+    async def fetch_channels(self) -> list[FakeTextChannel]:
+        if self.fetched_channels is not None:
+            for channel in self.fetched_channels:
+                channel.guild = self
+            return list(self.fetched_channels)
+        return list(self.text_channels)
 
 
 class FakeRole:
@@ -514,6 +695,7 @@ class FakeTextChannel:
         *,
         overwrites: dict[object, discord.PermissionOverwrite] | None = None,
         guild: FakeGuild | None = None,
+        topic: str | None = None,
     ) -> None:
         self.id = channel_id
         self.name = name
@@ -521,6 +703,31 @@ class FakeTextChannel:
         self.permission_targets: list[object] = []
         self.guild = guild
         self.deleted = False
+        self.topic = topic
+        self.sent_messages: list[FakeMessage] = []
+        self.pinned_messages: list[FakeMessage] = []
+        self.history_messages: list[FakeMessage] = []
+
+    async def edit(self, *, topic: str, reason: str) -> FakeTextChannel:
+        del reason
+        self.topic = topic
+        return self
+
+    async def send(self, content: str) -> FakeMessage:
+        author = self.guild.me if self.guild is not None else None
+        message = FakeMessage(content=content, channel=self, author=author)
+        self.sent_messages.append(message)
+        return message
+
+    async def pins(self) -> list[FakeMessage]:
+        return list(self.pinned_messages)
+
+    def history(self, *, limit: int = 100):
+        async def _iterate():
+            for message in self.history_messages[:limit]:
+                yield message
+
+        return _iterate()
 
     async def set_permissions(
         self,
@@ -538,6 +745,27 @@ class FakeTextChannel:
         self.deleted = True
         if self.guild is not None and self in self.guild.text_channels:
             self.guild.text_channels.remove(self)
+
+
+class FakeMessage:
+    def __init__(
+        self,
+        *,
+        content: str,
+        author: FakeMember | None = None,
+        channel: FakeTextChannel | None = None,
+        pinned: bool = False,
+    ) -> None:
+        self.content = content
+        self.author = author or FakeMember(999, top_role=FakeRole(1, "Bot"))
+        self.channel = channel
+        self.pinned = pinned
+
+    async def pin(self, *, reason: str) -> None:
+        del reason
+        self.pinned = True
+        if self.channel is not None:
+            self.channel.pinned_messages.append(self)
 
 
 def _discord_forbidden() -> discord.Forbidden:
