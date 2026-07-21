@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 
 import discord
 
 from discord_bot.adapters.discord.crisis_thread_gateway import DiscordCrisisThreadGateway
 from discord_bot.domain.crisis import (
+    CRISIS_THREAD_COMMANDS_FOOTER,
     CrisisDmHistoryFetched,
     CrisisPackage,
     CrisisThreadCreated,
@@ -52,13 +53,50 @@ class FakeThread:
 
 
 class FakeParentChannel:
-    def __init__(self, thread: FakeThread | None = None) -> None:
+    def __init__(
+        self,
+        thread: FakeThread | None = None,
+        *,
+        guild: FakeGuild | None = None,
+    ) -> None:
         self.thread = thread or FakeThread()
+        self.guild = guild
         self.create_thread_calls: list[dict[str, object]] = []
 
     async def create_thread(self, **kwargs: object) -> FakeThread:
         self.create_thread_calls.append(kwargs)
         return self.thread
+
+
+class FakeGuildMember:
+    def __init__(
+        self,
+        *,
+        member_id: int,
+        name: str = "student_user",
+        nick: str | None = "Lucas QA",
+        global_name: str | None = None,
+    ) -> None:
+        self.id = member_id
+        self.name = name
+        self.nick = nick
+        self.global_name = global_name
+
+
+class FakeGuild:
+    def __init__(self, members: dict[int, FakeGuildMember] | None = None) -> None:
+        self._members = members or {}
+        self.fetch_member_calls: list[int] = []
+
+    def get_member(self, user_id: int) -> FakeGuildMember | None:
+        return self._members.get(user_id)
+
+    async def fetch_member(self, user_id: int) -> FakeGuildMember:
+        self.fetch_member_calls.append(user_id)
+        member = self._members.get(user_id)
+        if member is None:
+            raise _discord_not_found()
+        return member
 
 
 class FakeUser:
@@ -143,7 +181,8 @@ class FakeDiscordClient:
 
 
 async def test_create_thread_uses_registered_teacher_crisis_channel() -> None:
-    parent = FakeParentChannel(thread=FakeThread(thread_id=9001))
+    guild = FakeGuild(members={42: FakeGuildMember(member_id=42, nick="Lucas QA")})
+    parent = FakeParentChannel(thread=FakeThread(thread_id=9001), guild=guild)
     client = FakeDiscordClient()
     client.channels[1004] = parent
     gateway = _gateway(client=client)
@@ -152,8 +191,47 @@ async def test_create_thread_uses_registered_teacher_crisis_channel() -> None:
 
     assert result == CrisisThreadCreated(thread_ref=CrisisThreadRef("9001"))
     assert parent.create_thread_calls == [{"name": "crisis-case-1"}]
-    assert parent.thread.sent[0]["content"].startswith("Crisis case: case-1")
-    assert "student: No puedo seguir" in str(parent.thread.sent[0]["content"])
+    content = str(parent.thread.sent[0]["content"])
+    assert content.startswith("<@&2002> <@&2003> — **Nuevo caso de crisis**")
+    assert "Crisis case: case-1" in content
+    assert "Estudiante: <@42> (Lucas QA) — ID: 42" in content
+    assert CRISIS_THREAD_COMMANDS_FOOTER in content
+    assert "@bot ampliar-historial-dm" in content
+    assert "@bot cerrar-caso" in content
+    assert parent.thread.sent[0]["allowed_mentions"].users is True
+    assert parent.thread.sent[0]["allowed_mentions"].roles is True
+    assert "student: No puedo seguir" in content
+
+
+async def test_create_thread_falls_back_when_member_not_in_guild() -> None:
+    parent = FakeParentChannel(thread=FakeThread(thread_id=9001), guild=FakeGuild())
+    client = FakeDiscordClient()
+    client.channels[1004] = parent
+    gateway = _gateway(client=client)
+
+    await gateway.create_thread(_package())
+
+    content = str(parent.thread.sent[0]["content"])
+    assert "Estudiante: <@42> — ID: 42 (no encontrado en el servidor)" in content
+
+
+async def test_update_thread_does_not_ping_staff_or_repeat_command_footer() -> None:
+    thread = FakeThread(thread_id=9001)
+    client = FakeDiscordClient()
+    client.channels[9001] = thread
+    gateway = _gateway(client=client)
+
+    result = await gateway.update_thread(
+        thread_ref=CrisisThreadRef("9001"),
+        package=_package(trigger_message="Actualización"),
+    )
+
+    assert result == CrisisThreadUpdated(thread_ref=CrisisThreadRef("9001"))
+    content = str(thread.sent[0]["content"])
+    assert content.startswith("Crisis case update: case-1")
+    assert "Nuevo caso de crisis" not in content
+    assert CRISIS_THREAD_COMMANDS_FOOTER not in content
+    assert "Actualización" in content
 
 
 async def test_create_thread_missing_teacher_crisis_channel_returns_stable_failure() -> None:
@@ -168,9 +246,11 @@ async def test_create_thread_missing_teacher_crisis_channel_returns_stable_failu
 
 
 async def test_update_thread_sends_to_existing_thread() -> None:
+    guild = FakeGuild(members={42: FakeGuildMember(member_id=42, nick="Lucas QA")})
     thread = FakeThread(thread_id=9001)
     client = FakeDiscordClient()
     client.channels[9001] = thread
+    client.channels[1004] = FakeParentChannel(guild=guild)
     gateway = _gateway(client=client)
 
     result = await gateway.update_thread(
@@ -179,8 +259,10 @@ async def test_update_thread_sends_to_existing_thread() -> None:
     )
 
     assert result == CrisisThreadUpdated(thread_ref=CrisisThreadRef("9001"))
-    assert thread.sent[0]["content"].startswith("Crisis case update: case-1")
-    assert "Actualización" in str(thread.sent[0]["content"])
+    content = str(thread.sent[0]["content"])
+    assert content.startswith("Crisis case update: case-1")
+    assert "Estudiante: <@42> (Lucas QA) — ID: 42" in content
+    assert "Actualización" in content
 
 
 async def test_update_thread_not_found_does_not_recreate() -> None:
@@ -195,6 +277,29 @@ async def test_update_thread_not_found_does_not_recreate() -> None:
 
     assert result == CrisisThreadNotFound(thread_ref=CrisisThreadRef("9001"))
     assert client.fetch_channel_calls == [9001]
+
+
+async def test_publish_case_closed_notice_posts_confirmation() -> None:
+    thread = FakeThread(thread_id=9001)
+    client = FakeDiscordClient()
+    client.channels[9001] = thread
+    gateway = _gateway(client=client)
+    hold_until = NOW + timedelta(days=7)
+
+    result = await gateway.publish_case_closed_notice(
+        thread_ref=CrisisThreadRef("9001"),
+        case_id=CASE_ID,
+        closed_by_user_id=UserId("teacher-1"),
+        safety_hold_until=hold_until,
+    )
+
+    assert result == CrisisThreadUpdated(thread_ref=CrisisThreadRef("9001"))
+    content = str(thread.sent[0]["content"])
+    assert "cerrado correctamente" in content
+    assert "case-1" in content
+    assert "<@teacher-1>" in content
+    assert hold_until.isoformat() in content
+    assert thread.sent[0]["allowed_mentions"].users is True
 
 
 async def test_fetch_dm_history_returns_student_and_bot_messages() -> None:

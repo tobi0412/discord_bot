@@ -29,6 +29,30 @@ CRISIS_SUPPORT_BODY = (
     "emergencias de tu zona o con el área de bienestar estudiantil de la facultad."
 )
 
+CRISIS_THREAD_EXPAND_DM_COMMAND = "@bot ampliar-historial-dm"
+CRISIS_THREAD_CLOSE_COMMAND = "@bot cerrar-caso"
+
+CRISIS_THREAD_COMMANDS_FOOTER = (
+    "Comandos en este hilo:\n"
+    f"• {CRISIS_THREAD_EXPAND_DM_COMMAND} — historial DM del estudiante\n"
+    f"• {CRISIS_THREAD_CLOSE_COMMAND} — cerrar el caso activo"
+)
+
+
+def format_crisis_case_closed_notice(
+    *,
+    case_id: CrisisCaseId,
+    closed_by_user_id: UserId,
+    safety_hold_until: datetime,
+) -> str:
+    """Teacher-facing confirmation posted after a successful case closure."""
+    return (
+        f"Caso **{case_id}** cerrado correctamente.\n"
+        f"Cerrado por: <@{closed_by_user_id}>\n"
+        f"Hold de seguridad activo hasta: {safety_hold_until.isoformat()}\n"
+        "El seguimiento proactivo permanece en pausa hasta esa fecha."
+    )
+
 
 @dataclass(frozen=True, slots=True)
 class CrisisCase:

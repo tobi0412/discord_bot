@@ -11,6 +11,7 @@ from langgraph.graph.state import CompiledStateGraph
 
 from discord_bot.domain.models import AssistanceMode, SubjectId
 from discord_bot.domain.ports.feedback_store import FeedbackStore
+from discord_bot.domain.ports.hostile_feedback_escalation import HostileFeedbackEscalation
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.turn import SpecialistReply, ValidatedCode
 from discord_bot.graph.agents.a5_feedback.nodes import (
@@ -48,10 +49,12 @@ class A5FeedbackAgent:
         feedback_store: FeedbackStore,
         chat_model: BaseChatModel,
         safety_classifier: SafetyClassifier,
+        hostile_escalation: HostileFeedbackEscalation | None = None,
     ) -> None:
         self._feedback_store = feedback_store
         self._chat_model = chat_model
         self._safety_classifier = safety_classifier
+        self._hostile_escalation = hostile_escalation
         self._graph = build_a5_graph()
 
     async def handle(
@@ -72,6 +75,7 @@ class A5FeedbackAgent:
                     feedback_store=self._feedback_store,
                     chat_model=self._chat_model,
                     safety_classifier=self._safety_classifier,
+                    hostile_escalation=self._hostile_escalation,
                 ),
             ),
         )

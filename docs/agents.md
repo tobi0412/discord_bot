@@ -106,7 +106,7 @@ Responsibilities:
 - aggregate by period, axis, topic, and `N`;
 - produce weekly digest by default or on teacher trigger;
 - preserve honest criticism;
-- escalate hate or personal attacks to the configured authority;
+- escalate hate or personal attacks to the configured authority (immediate anonymized notice on the teacher digest surface);
 - trigger crisis escalation if feedback contains self-harm or urgent human-risk signals.
 
 Guardrails: never infer feedback from quizzes/activity, never identify students without explicit consent, never treat digest as official evaluation, never mix crisis content into feedback.

@@ -9,7 +9,12 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 
 from discord_bot.domain.crisis import CRISIS_ESCALATION_LEVELS
-from discord_bot.domain.feedback import FEEDBACK_STORAGE_AXES, FeedbackAxis, feedback_excerpt
+from discord_bot.domain.feedback import (
+    FEEDBACK_STORAGE_AXES,
+    FeedbackAxis,
+    HostileFeedbackNotice,
+    feedback_excerpt,
+)
 from discord_bot.domain.ports.feedback_store import FeedbackEntryStored
 from discord_bot.domain.turn import SpecialistReply
 from discord_bot.graph.agents.a5_feedback.prompts import (
@@ -154,6 +159,14 @@ async def store_or_reject_node(
                 )
             }
     if classification.hostile:
+        escalation = runtime.context.hostile_escalation
+        if escalation is not None:
+            await escalation.notify(
+                HostileFeedbackNotice(
+                    subject_id=runtime.context.subject_id,
+                    excerpts=segments,
+                )
+            )
         return {
             "reply": SpecialistReply(
                 body=HOSTILE_FEEDBACK_BODY,

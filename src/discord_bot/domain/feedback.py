@@ -35,6 +35,36 @@ class FeedbackEntry:
     created_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class HostileFeedbackNotice:
+    """Anonymized moderation package for hate or personal attacks in feedback."""
+
+    subject_id: SubjectId
+    excerpts: tuple[tuple[FeedbackAxis, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class HostileFeedbackNotified:
+    """Teacher moderation surface received the hostile-feedback notice."""
+
+
+@dataclass(frozen=True, slots=True)
+class HostileFeedbackNotifyFailed:
+    """Outbound delivery failed after the entry was already flagged hostile."""
+
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class HostileFeedbackNotifyUnavailable:
+    """Dispatcher or escalation path cannot run; notice was not published."""
+
+
+HostileFeedbackEscalationResult = (
+    HostileFeedbackNotified | HostileFeedbackNotifyFailed | HostileFeedbackNotifyUnavailable
+)
+
+
 def feedback_excerpt(*, message: str, excerpt: str) -> str | None:
     """Return a stripped excerpt only if it is a contiguous substring of ``message``.
 
@@ -44,3 +74,18 @@ def feedback_excerpt(*, message: str, excerpt: str) -> str | None:
     if not body or body not in message:
         return None
     return body
+
+
+def format_hostile_moderation_notice(
+    *,
+    excerpts: tuple[tuple[FeedbackAxis, str], ...],
+) -> str:
+    """Teacher-facing anonymized notice for hostile voluntary feedback."""
+    lines = [
+        "Moderación: feedback con ataque personal recibido.",
+        "Anónimo; no es una evaluación oficial. No se incluye en el resumen ordinario.",
+        "",
+    ]
+    for axis, excerpt in excerpts:
+        lines.append(f'{axis.value}: "{excerpt}"')
+    return "\n".join(lines)

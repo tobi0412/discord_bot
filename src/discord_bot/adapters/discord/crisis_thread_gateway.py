@@ -17,6 +17,7 @@ from discord_bot.adapters.discord._discord_shims import (
     parse_snowflake,
 )
 from discord_bot.domain.crisis import (
+    CRISIS_THREAD_COMMANDS_FOOTER,
     CrisisDmHistoryFetched,
     CrisisDmHistoryFetchResult,
     CrisisDmHistoryMessage,
@@ -31,8 +32,10 @@ from discord_bot.domain.crisis import (
     CrisisTranscriptExpansionPublishResult,
     GatewayFailed,
     GatewayUnavailable,
+    format_crisis_case_closed_notice,
 )
 from discord_bot.domain.models import (
+    CrisisCaseId,
     CrisisThreadRef,
     SubjectId,
     UserId,
@@ -40,6 +43,7 @@ from discord_bot.domain.models import (
 from discord_bot.domain.ports.crisis_dm_history_reader import CrisisDmHistoryReader
 from discord_bot.domain.ports.crisis_thread_gateway import CrisisThreadGateway
 from discord_bot.domain.ports.subject_registry import SubjectRegistry
+from discord_bot.domain.subject import SubjectRegistration
 
 
 class DiscordThreadParent(Protocol):
@@ -108,6 +112,10 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
         if isinstance(channel_result, GatewayFailed | GatewayUnavailable):
             return channel_result
 
+        registration = await self._subject_registry.registration_for_subject(package.subject_id)
+        if registration is None:
+            return GatewayFailed(reason="subject_registration_missing")
+
         parent = _as_thread_parent(channel_result)
         if parent is None:
             return GatewayFailed(reason="channel_not_threadable")
@@ -117,7 +125,20 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
             thread = as_messageable(thread_candidate)
             if thread is None:
                 return GatewayFailed(reason="thread_not_sendable")
-            await thread.send(_format_package(package))
+            student_line = await _student_identity_line(
+                guild=getattr(channel_result, "guild", None),
+                user_id=package.user_id,
+            )
+            body = _format_package(
+                package,
+                student_line=student_line,
+                staff_alert=_staff_alert_prefix(registration),
+                include_commands=True,
+            )
+            await thread.send(
+                body,
+                allowed_mentions=discord.AllowedMentions(users=True, roles=True),
+            )
         except Exception as exc:
             return _gateway_failure_from_exception(
                 exc, forbidden="discord_permission_denied", not_found="discord_not_found"
@@ -141,8 +162,60 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
         if isinstance(thread_result, CrisisThreadNotFound | GatewayFailed | GatewayUnavailable):
             return thread_result
 
+        registration = await self._subject_registry.registration_for_subject(package.subject_id)
+        student_line = None
+        if registration is not None:
+            channel_result = await self._registered_crisis_channel(package.subject_id)
+            guild = (
+                None
+                if isinstance(channel_result, GatewayFailed | GatewayUnavailable)
+                else getattr(channel_result, "guild", None)
+            )
+            student_line = await _student_identity_line(
+                guild=guild,
+                user_id=package.user_id,
+            )
+
         try:
-            await thread_result.send(_format_package(package, title="Crisis case update"))
+            await thread_result.send(
+                _format_package(
+                    package,
+                    title="Crisis case update",
+                    student_line=student_line,
+                ),
+                allowed_mentions=discord.AllowedMentions(users=True, roles=True),
+            )
+        except Exception as exc:
+            return _gateway_failure_from_exception(
+                exc, forbidden="discord_permission_denied", not_found="discord_not_found"
+            )
+        return CrisisThreadUpdated(thread_ref=thread_ref)
+
+    async def publish_case_closed_notice(
+        self,
+        *,
+        thread_ref: CrisisThreadRef,
+        case_id: CrisisCaseId,
+        closed_by_user_id: UserId,
+        safety_hold_until: datetime,
+    ) -> CrisisThreadUpdateResult:
+        if not self._client.is_ready():
+            return GatewayUnavailable()
+
+        thread_result = await self._thread(thread_ref)
+        if isinstance(thread_result, CrisisThreadNotFound | GatewayFailed | GatewayUnavailable):
+            return thread_result
+
+        body = format_crisis_case_closed_notice(
+            case_id=case_id,
+            closed_by_user_id=closed_by_user_id,
+            safety_hold_until=safety_hold_until,
+        )
+        try:
+            await thread_result.send(
+                body,
+                allowed_mentions=discord.AllowedMentions(users=True),
+            )
         except Exception as exc:
             return _gateway_failure_from_exception(
                 exc, forbidden="discord_permission_denied", not_found="discord_not_found"
@@ -283,26 +356,88 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
         return channel
 
 
-def _format_package(package: CrisisPackage, *, title: str = "Crisis case") -> str:
+def _format_package(
+    package: CrisisPackage,
+    *,
+    title: str = "Crisis case",
+    student_line: str | None = None,
+    staff_alert: str | None = None,
+    include_commands: bool = False,
+) -> str:
+    user_line = student_line or f"Estudiante: <@{package.user_id}> — ID: {package.user_id}"
+    sections = [
+        *([staff_alert] if staff_alert else []),
+        f"{title}: {package.case_id or 'unknown'}",
+        f"Subject: {package.subject_id}",
+        user_line,
+        f"Level: {package.crisis_level}",
+        f"Origin: {package.origin_visibility}",
+        f"Occurred at: {package.occurred_at.isoformat()}",
+        "",
+        f"Trigger message:\n{package.trigger_message}",
+        "",
+        f"Bot support response:\n{package.bot_response or '(not available)'}",
+        "",
+        f"Current session transcript:\n{package.session_transcript}",
+    ]
+    if include_commands:
+        sections.extend(["", CRISIS_THREAD_COMMANDS_FOOTER])
+    return "\n".join(sections)
+
+
+def _staff_alert_prefix(registration: SubjectRegistration) -> str:
     return (
-        f"{title}: {package.case_id or 'unknown'}\n"
-        f"Subject: {package.subject_id}\n"
-        f"User: {package.user_id}\n"
-        f"Level: {package.crisis_level}\n"
-        f"Origin: {package.origin_visibility}\n"
-        f"Occurred at: {package.occurred_at.isoformat()}\n\n"
-        f"Trigger message:\n{package.trigger_message}\n\n"
-        f"Bot support response:\n{package.bot_response or '(not available)'}\n\n"
-        f"Current session transcript:\n{package.session_transcript}"
+        f"<@&{registration.teacher_role_id}> "
+        f"<@&{registration.assistant_role_id}> "
+        "— **Nuevo caso de crisis**"
     )
+
+
+async def _student_identity_line(
+    *,
+    guild: object | None,
+    user_id: UserId,
+) -> str:
+    mention = f"<@{user_id}>"
+    snowflake = parse_snowflake(str(user_id))
+    label = await _guild_member_label(guild=guild, user_id=snowflake)
+    if label is None:
+        return f"Estudiante: {mention} — ID: {user_id} (no encontrado en el servidor)"
+    return f"Estudiante: {mention} ({label}) — ID: {user_id}"
+
+
+async def _guild_member_label(*, guild: object | None, user_id: int | None) -> str | None:
+    if guild is None or user_id is None:
+        return None
+    get_member = getattr(guild, "get_member", None)
+    fetch_member = getattr(guild, "fetch_member", None)
+    if not callable(get_member) or not callable(fetch_member):
+        return None
+    member = get_member(user_id)
+    if member is None:
+        try:
+            member = await fetch_member(user_id)
+        except Exception:
+            return None
+    nick = getattr(member, "nick", None)
+    if isinstance(nick, str) and nick.strip():
+        return nick
+    global_name = getattr(member, "global_name", None)
+    if isinstance(global_name, str) and global_name.strip():
+        return global_name
+    name = getattr(member, "name", None)
+    if isinstance(name, str) and name.strip():
+        return name
+    return None
 
 
 def _format_expansion(expansion: CrisisTranscriptExpansion) -> str:
     header = (
         f"DM history expansion for crisis {expansion.case_id}\n"
         f"Subject: {expansion.subject_id}\n"
-        f"User: {expansion.user_id}\n"
-        f"Requested by: {expansion.requested_by_user_id}\n"
+        f"Estudiante: <@{expansion.user_id}> — ID: {expansion.user_id}\n"
+        f"Solicitado por: <@{expansion.requested_by_user_id}> "
+        f"— ID: {expansion.requested_by_user_id}\n"
         f"Requested at: {expansion.requested_at.isoformat()}\n"
     )
     if not expansion.messages:

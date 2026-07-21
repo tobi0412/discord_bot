@@ -131,6 +131,9 @@ class FakeCrisisThreadGateway:
         self.created_packages: list[CrisisPackage] = []
         self.updated_packages: list[tuple[CrisisThreadRef, CrisisPackage]] = []
         self.published_expansions: list[tuple[CrisisThreadRef, CrisisTranscriptExpansion]] = []
+        self.published_closed_notices: list[
+            tuple[CrisisThreadRef, CrisisCaseId, UserId, datetime]
+        ] = []
         self.create_result: CrisisThreadCreated | GatewayFailed | GatewayUnavailable = (
             CrisisThreadCreated(thread_ref=THREAD_REF)
         )
@@ -140,6 +143,9 @@ class FakeCrisisThreadGateway:
         self.publish_result: (
             CrisisTranscriptExpansionPublished | GatewayFailed | GatewayUnavailable
         ) = CrisisTranscriptExpansionPublished(message_count=0)
+        self.publish_closed_result: CrisisThreadUpdated | GatewayFailed | GatewayUnavailable = (
+            CrisisThreadUpdated(thread_ref=THREAD_REF)
+        )
 
     async def create_thread(
         self,
@@ -156,6 +162,19 @@ class FakeCrisisThreadGateway:
     ) -> CrisisThreadUpdated | CrisisThreadNotFound | GatewayFailed | GatewayUnavailable:
         self.updated_packages.append((thread_ref, package))
         return self.update_result
+
+    async def publish_case_closed_notice(
+        self,
+        *,
+        thread_ref: CrisisThreadRef,
+        case_id: CrisisCaseId,
+        closed_by_user_id: UserId,
+        safety_hold_until: datetime,
+    ) -> CrisisThreadUpdated | GatewayFailed | GatewayUnavailable:
+        self.published_closed_notices.append(
+            (thread_ref, case_id, closed_by_user_id, safety_hold_until),
+        )
+        return self.publish_closed_result
 
     async def publish_transcript_expansion(
         self,
@@ -378,6 +397,9 @@ async def test_thread_command_closes_active_case_and_records_hold_audit() -> Non
             closed_at=NOW,
             safety_hold_until=NOW + timedelta(days=7),
         ),
+    ]
+    assert gateway.published_closed_notices == [
+        (THREAD_REF, CASE_ID, UserId("teacher-1"), NOW + timedelta(days=7)),
     ]
 
 

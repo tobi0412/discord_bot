@@ -444,7 +444,7 @@ flowchart TB
   Store --> Agg
   Agg --> Dig["digest channel<br/>OutboundDispatcher"]
 
-  A5 -->|hate / attack| Auth["escalate to authority<br/>not stored as ordinary feedback"]
+  A5 -->|hate / attack| Auth["anonymized notice → teacher digest<br/>flagged hostile; excluded from ordinary quotes"]
   A5 -->|self-harm signal| Crisis["crisis path<br/>safety_monitor / escalation"]
 ```
 

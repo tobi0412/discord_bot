@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from discord_bot.domain.feedback import FeedbackAxis
 from discord_bot.domain.models import SubjectId
 from discord_bot.domain.ports.feedback_store import FeedbackStore
+from discord_bot.domain.ports.hostile_feedback_escalation import HostileFeedbackEscalation
 from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.turn import SpecialistReply
 
@@ -43,6 +44,7 @@ class A5Context:
     feedback_store: FeedbackStore
     chat_model: BaseChatModel
     safety_classifier: SafetyClassifier
+    hostile_escalation: HostileFeedbackEscalation | None = None
 
 
 class A5State(TypedDict, total=False):

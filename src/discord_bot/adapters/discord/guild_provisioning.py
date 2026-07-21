@@ -81,7 +81,10 @@ TEACHER_DIGEST_CHANNEL_GUIDANCE = ChannelGuidance(
 )
 TEACHER_CRISIS_CHANNEL_GUIDANCE = ChannelGuidance(
     topic="Escalaciones de crisis: un hilo por caso activo.",
-    instruction="**Crisis docente.** El bot crea o actualiza un hilo por caso activo.",
+    instruction=(
+        "**Crisis docente.** El bot crea o actualiza un hilo por caso activo. "
+        "Dentro del hilo: `@bot ampliar-historial-dm` y `@bot cerrar-caso`."
+    ),
 )
 
 # Backward-compatible aliases for tests and callers.

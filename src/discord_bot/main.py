@@ -68,6 +68,7 @@ from discord_bot.adapters.persistence.sqlalchemy_subject_registry import (
 )
 from discord_bot.adapters.scheduler import PeriodicAgentScheduler
 from discord_bot.application.feedback_digest import FeedbackDigestService
+from discord_bot.application.hostile_feedback_escalation import HostileFeedbackEscalationService
 from discord_bot.application.kb_indexing import KbIndexRebuilt, KbVectorIndexRebuild
 from discord_bot.application.subject_provisioning import SubjectProvisioningService
 from discord_bot.domain.config_update import (
@@ -367,6 +368,18 @@ def build_live_discord_client(
             discord_client=client,
             subject_registry=subject_registry,
         )
+        hostile_escalation = HostileFeedbackEscalationService(
+            outbound_dispatcher=outbound_dispatcher,
+        )
+        wired_specialists = {
+            **specialists,
+            ActiveSpecialist.FEEDBACK: A5FeedbackAgent(
+                feedback_store=feedback_store,
+                chat_model=chat_model,
+                safety_classifier=safety_classifier,
+                hostile_escalation=hostile_escalation,
+            ),
+        }
         dm_candidate_resolver = RegistryBackedDmSubjectCandidateResolver(
             subject_registry=subject_registry,
             membership_reader=DiscordMembershipReaderAdapter(client),
@@ -385,7 +398,7 @@ def build_live_discord_client(
             follow_up_store=follow_up_store,
             safety_classifier=safety_classifier,
             crisis_escalation=crisis_escalation,
-            specialists=specialists,
+            specialists=wired_specialists,
             memory_admin=memory_admin,
             dm_candidate_resolver=dm_candidate_resolver,
             dm_binding=dm_binding,
@@ -421,7 +434,7 @@ def build_live_discord_client(
             a1=a1,
             output_policy=output_policy,
             outbound_dispatcher=outbound_dispatcher,
-            specialists=specialists,
+            specialists=wired_specialists,
             crisis_escalation=crisis_escalation,
             assistance_mode_resolver=ConfigStoreOutputPolicy(config_store),
         )

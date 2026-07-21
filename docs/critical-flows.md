@@ -112,7 +112,7 @@ Default anonymity is anonymous. Pseudonymous or identified feedback requires exp
 
 Teacher digests contain period, sample size, anonymity mode, aggregate axes, and anonymized comments. Digests run on a weekly schedule per subject and on teacher trigger; publication is not gated on a minimum sample size. They do not include quiz results, inferred activity, raw private conversations, or crisis content.
 
-Hate or personal attacks are escalated to the configured authority and are not stored as ordinary feedback. Honest criticism is preserved and aggregated.
+Hate or personal attacks are flagged `hostile`, excluded from ordinary digest quotes, and escalated immediately to the configured authority: an anonymized moderation notice on the teacher digest surface (`bot-feedback-docente`) via `OutboundDispatcher`. The student identity is not included. Honest criticism is preserved and aggregated.
 
 ## Teacher Updates
 

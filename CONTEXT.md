@@ -252,6 +252,10 @@ _Avoid_: direct Discord reply, A6 send, policy-approved student reply
 Pipeline for `/feedback` → A5 store and digest scheduling.
 _Avoid_: survey_handler
 
+**hostile_feedback_escalation**:
+Immediate anonymized teacher notice when A5 classifies voluntary feedback as hate or personal attack. Publishes to the registered `teacher_digest` surface via `OutboundDispatcher`; does not use the crisis case/thread path and does not include `user_id`.
+_Avoid_: crisis_escalation for ordinary hate, digest-only deferred moderation, identifying the student by default
+
 **digest_schedule**:
 Weekly automatic A5 digest per `subject_id` via `Scheduler`, plus on-demand teacher trigger. No minimum-sample gate in v1.
 _Avoid_: feedback cron, digest_queue as public name

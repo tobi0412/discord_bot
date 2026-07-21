@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Protocol
 
 from discord_bot.domain.crisis import (
@@ -11,7 +12,7 @@ from discord_bot.domain.crisis import (
     CrisisTranscriptExpansion,
     CrisisTranscriptExpansionPublishResult,
 )
-from discord_bot.domain.models import CrisisThreadRef
+from discord_bot.domain.models import CrisisCaseId, CrisisThreadRef, UserId
 
 
 class CrisisThreadGateway(Protocol):
@@ -35,3 +36,13 @@ class CrisisThreadGateway(Protocol):
         expansion: CrisisTranscriptExpansion,
     ) -> CrisisTranscriptExpansionPublishResult:
         """Publish a DM history expansion in the same teacher crisis thread."""
+
+    async def publish_case_closed_notice(
+        self,
+        *,
+        thread_ref: CrisisThreadRef,
+        case_id: CrisisCaseId,
+        closed_by_user_id: UserId,
+        safety_hold_until: datetime,
+    ) -> CrisisThreadUpdateResult:
+        """Publish a closure confirmation in the same teacher crisis thread."""

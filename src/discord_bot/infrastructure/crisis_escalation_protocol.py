@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import timedelta
 
 from discord_bot.domain.crisis import (
+    CRISIS_THREAD_CLOSE_COMMAND,
+    CRISIS_THREAD_EXPAND_DM_COMMAND,
     CrisisCaseClosed,
     CrisisEscalationCompleted,
     CrisisEscalationResult,
@@ -26,8 +28,8 @@ from discord_bot.domain.ports.crisis_case_store import CrisisCaseStore
 from discord_bot.domain.ports.crisis_dm_history_reader import CrisisDmHistoryReader
 from discord_bot.domain.ports.crisis_thread_gateway import CrisisThreadGateway
 
-EXPAND_DM_HISTORY_COMMAND = "@bot ampliar-historial-dm"
-CLOSE_CASE_COMMAND = "@bot cerrar-caso"
+EXPAND_DM_HISTORY_COMMAND = CRISIS_THREAD_EXPAND_DM_COMMAND
+CLOSE_CASE_COMMAND = CRISIS_THREAD_CLOSE_COMMAND
 DEFAULT_SAFETY_HOLD_AFTER_CLOSE = timedelta(days=7)
 
 __all__ = [
@@ -107,6 +109,12 @@ class CrisisEscalationProtocol:
             )
             if closed is None:
                 return CrisisThreadCommandIgnored(reason="inactive_crisis_thread")
+            await self._thread_gateway.publish_case_closed_notice(
+                thread_ref=request.thread_ref,
+                case_id=closed.case_id,
+                closed_by_user_id=request.requester_user_id,
+                safety_hold_until=closed.safety_hold_until,
+            )
             return CrisisCaseClosed(
                 case_id=closed.case_id,
                 safety_hold_until=closed.safety_hold_until,

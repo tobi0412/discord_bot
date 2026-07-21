@@ -22,6 +22,7 @@ from discord_bot.graph.agents.a5_feedback import (
 from discord_bot.graph.agents.a5_feedback.state import A5Context
 from tests.fakes.chat_model import FakeToolCallingChatModel, tool_call, tool_calls
 from tests.fakes.feedback_store import FakeFeedbackStore
+from tests.fakes.hostile_feedback_escalation import FakeHostileFeedbackEscalation
 from tests.fakes.safety_classifier import FakeSafetyClassifier
 
 SUBJECT = SubjectId("algebra")
@@ -47,12 +48,14 @@ def _agent(
     store: FakeFeedbackStore | None = None,
     chat_model: FakeToolCallingChatModel | None = None,
     safety: FakeSafetyClassifier | None = None,
+    hostile_escalation: FakeHostileFeedbackEscalation | None = None,
 ) -> A5FeedbackAgent:
     return A5FeedbackAgent(
         feedback_store=store or FakeFeedbackStore(),
         chat_model=chat_model
         or FakeToolCallingChatModel([classification(("cursada", "muy buena cursada"))]),
         safety_classifier=safety or FakeSafetyClassifier(),
+        hostile_escalation=hostile_escalation,
     )
 
 
@@ -265,10 +268,12 @@ async def test_feedback_uses_first_of_multiple_forced_tool_calls() -> None:
 
 async def test_hostile_feedback_is_flagged_and_gets_boundary_reply() -> None:
     store = FakeFeedbackStore()
+    escalation = FakeHostileFeedbackEscalation()
     body = "el profesor es un inútil"
     agent = _agent(
         store=store,
         chat_model=FakeToolCallingChatModel([classification(("cursada", body), hostile=True)]),
+        hostile_escalation=escalation,
     )
 
     reply = await agent.handle(subject_id=SUBJECT, message=f"/feedback {body}")
@@ -276,6 +281,42 @@ async def test_hostile_feedback_is_flagged_and_gets_boundary_reply() -> None:
     assert reply.body == HOSTILE_FEEDBACK_BODY
     assert len(store.entries) == 1
     assert store.entries[0].hostile is True
+    assert len(escalation.notices) == 1
+    assert escalation.notices[0].subject_id == SUBJECT
+    assert escalation.notices[0].excerpts == ((FeedbackAxis.CURSADA, body),)
+
+
+async def test_hostile_escalation_failure_still_returns_boundary_reply() -> None:
+    store = FakeFeedbackStore()
+    escalation = FakeHostileFeedbackEscalation(unavailable=True)
+    body = "ataque personal extremo"
+    agent = _agent(
+        store=store,
+        chat_model=FakeToolCallingChatModel([classification(("asistente", body), hostile=True)]),
+        hostile_escalation=escalation,
+    )
+
+    reply = await agent.handle(subject_id=SUBJECT, message=f"/feedback {body}")
+
+    assert reply.body == HOSTILE_FEEDBACK_BODY
+    assert store.entries[0].hostile is True
+    assert len(escalation.notices) == 1
+
+
+async def test_non_hostile_feedback_does_not_notify_authority() -> None:
+    store = FakeFeedbackStore()
+    escalation = FakeHostileFeedbackEscalation()
+    body = "muy buena cursada"
+    agent = _agent(
+        store=store,
+        chat_model=FakeToolCallingChatModel([classification(("cursada", body))]),
+        hostile_escalation=escalation,
+    )
+
+    reply = await agent.handle(subject_id=SUBJECT, message=f"/feedback {body}")
+
+    assert reply.body == FEEDBACK_STORED_BODY
+    assert escalation.notices == []
 
 
 async def test_store_outage_fails_closed_with_retry_reply() -> None:
