@@ -241,7 +241,7 @@ async function main() {
   pres.title = "Asistente multiagente para cursos en Discord";
   pres.subject = "Defensa final — Sistemas Multiagente";
 
-  const TOTAL = 29;
+  const TOTAL = 32;
 
   // ─── 1. Portada ───
   {
@@ -323,7 +323,7 @@ async function main() {
       ["02", "Discord como ambiente", "Superficies, roles y multi-materia"],
       ["03", "Agentes, grafos e infra", "A1–A6, stores y publicación"],
       ["04", "Turno, privacidad y crisis", "Routing, código y fail closed"],
-      ["05", "Demo en vivo", "Recorrido extremo a extremo"],
+      ["05", "Observabilidad y demo", "Trace, costo y recorrido en vivo"],
       ["06", "Cierre", "Preguntas"],
     ];
     blocks.forEach((b, i) => {
@@ -1827,7 +1827,213 @@ async function main() {
     addFooter(s, 27, TOTAL);
   }
 
-  // ─── 22. Demo agenda ───
+  // ─── 28. Observabilidad — qué miramos ───
+  {
+    const s = pres.addSlide();
+    softBg(s);
+    sectionBar(s, "Observabilidad — qué miramos");
+    card(s, 0.4, 1.0, 9.2, 1.15);
+    s.addText(
+      "Cada turno deja un trace en LangSmith: el camino real del mensaje,\nno solo la respuesta que se ve en Discord.",
+      {
+        x: 0.6,
+        y: 1.2,
+        w: 8.8,
+        h: 0.8,
+        fontSize: 16,
+        fontFace: FONT,
+        color: C.ink,
+        margin: 0,
+      }
+    );
+    const lenses = [
+      {
+        t: "Camino",
+        d: "Classify safety → routing → specialist → gate output → publish",
+      },
+      {
+        t: "Latencia",
+        d: "Cuánto tarda el turno y dónde se va el tiempo",
+      },
+      {
+        t: "Tokens / costo",
+        d: "Cuánto consume el modelo por paso (safety vs tutor)",
+      },
+    ];
+    lenses.forEach((L, i) => {
+      const x = 0.4 + i * 3.15;
+      card(s, x, 2.4, 3.0, 2.15);
+      s.addShape("rect", {
+        x,
+        y: 2.4,
+        w: 3.0,
+        h: 0.5,
+        fill: { color: C.navy },
+      });
+      s.addText(L.t, {
+        x: x + 0.15,
+        y: 2.5,
+        w: 2.7,
+        h: 0.3,
+        fontSize: 15,
+        bold: true,
+        color: C.white,
+        fontFace: FONT,
+        margin: 0,
+      });
+      s.addText(L.d, {
+        x: x + 0.2,
+        y: 3.15,
+        w: 2.6,
+        h: 1.15,
+        fontSize: 13,
+        fontFace: FONT,
+        color: C.ink,
+        margin: 0,
+      });
+    });
+    addFooter(s, 28, TOTAL);
+  }
+
+  // ─── 29. Observabilidad — ejemplo real ───
+  {
+    const s = pres.addSlide();
+    softBg(s);
+    sectionBar(s, "Ejemplo real — LangSmith");
+    s.addText(
+      "“explicame los fundamentos de los LLMs”  ·  canal público  ·  specialist A2",
+      {
+        x: 0.4,
+        y: 0.82,
+        w: 9.2,
+        h: 0.28,
+        fontSize: 13,
+        fontFace: FONT,
+        color: C.muted,
+        margin: 0,
+      }
+    );
+    const imgPath =
+      "/Users/lucasrouco/workspace/ITBA/multiagentes/discord_bot/docs/defense/assets/langsmith-trace.png";
+    // Aspect ~1.45 (993×686): fit left column without stretching
+    card(s, 0.3, 1.15, 5.55, 3.85);
+    s.addImage({
+      path: imgPath,
+      x: 0.42,
+      y: 1.27,
+      w: 5.3,
+      h: 3.6,
+    });
+    const metrics = [
+      ["~19 s", "Latencia"],
+      ["~3.8K", "Tokens"],
+      ["~$0.016", "Costo"],
+    ];
+    metrics.forEach((m, i) => {
+      const y = 1.15 + i * 0.85;
+      card(s, 6.1, y, 3.55, 0.75);
+      s.addText(m[0], {
+        x: 6.25,
+        y: y + 0.1,
+        w: 3.25,
+        h: 0.32,
+        fontSize: 18,
+        bold: true,
+        fontFace: FONT_TITLE,
+        color: C.accent,
+        margin: 0,
+      });
+      s.addText(m[1], {
+        x: 6.25,
+        y: y + 0.4,
+        w: 3.25,
+        h: 0.25,
+        fontSize: 12,
+        fontFace: FONT,
+        color: C.muted,
+        margin: 0,
+      });
+    });
+    card(s, 6.1, 3.7, 3.55, 1.3);
+    s.addText(
+      "Waterfall: safety corto;\nA2 ~16 s concentra\nlatencia y tokens;\npublish al final.",
+      {
+        x: 6.25,
+        y: 3.85,
+        w: 3.25,
+        h: 1.05,
+        fontSize: 12,
+        fontFace: FONT,
+        color: C.ink,
+        margin: 0,
+      }
+    );
+    addFooter(s, 29, TOTAL);
+  }
+
+  // ─── 30. Observabilidad — checklist en vivo ───
+  {
+    const s = pres.addSlide();
+    softBg(s);
+    sectionBar(s, "Qué mirar en 30 segundos");
+    const checks = [
+      ["1", "¿A qué specialist fue?", "Teoría → A2 · admin → A3 · crisis separada"],
+      ["2", "¿Safety en sin riesgo?", "Si no: el camino de crisis manda"],
+      ["3", "¿Dónde está el tiempo?", "Safety corto · draft del tutor suele dominar"],
+      ["4", "¿Tokens / costo razonables?", "Un turno típico de teoría: segundos y centavos"],
+      ["5", "¿Llegó a publish?", "Sin publish no hay respuesta en Discord"],
+    ];
+    checks.forEach((c, i) => {
+      const y = 0.95 + i * 0.72;
+      card(s, 0.4, y, 9.2, 0.64);
+      s.addShape("roundRect", {
+        x: 0.55,
+        y: y + 0.12,
+        w: 0.42,
+        h: 0.4,
+        fill: { color: C.accent },
+        rectRadius: 0.06,
+      });
+      s.addText(c[0], {
+        x: 0.55,
+        y: y + 0.18,
+        w: 0.42,
+        h: 0.28,
+        fontSize: 14,
+        bold: true,
+        color: C.white,
+        align: "center",
+        fontFace: FONT,
+        margin: 0,
+      });
+      s.addText(c[1], {
+        x: 1.15,
+        y: y + 0.1,
+        w: 3.6,
+        h: 0.45,
+        fontSize: 14,
+        bold: true,
+        fontFace: FONT,
+        color: C.navy,
+        valign: "middle",
+        margin: 0,
+      });
+      s.addText(c[2], {
+        x: 4.85,
+        y: y + 0.1,
+        w: 4.5,
+        h: 0.45,
+        fontSize: 13,
+        fontFace: FONT,
+        color: C.ink,
+        valign: "middle",
+        margin: 0,
+      });
+    });
+    addFooter(s, 30, TOTAL);
+  }
+
+  // ─── 31. Demo agenda ───
   {
     const s = pres.addSlide();
     s.addShape('rect', {
@@ -1897,10 +2103,10 @@ async function main() {
         margin: 0,
       });
     });
-    addFooter(s, 28, TOTAL);
+    addFooter(s, 31, TOTAL);
   }
 
-  // ─── 29. Gracias ───
+  // ─── 32. Gracias ───
   {
     const s = pres.addSlide();
     s.addShape("rect", {

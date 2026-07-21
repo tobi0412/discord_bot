@@ -1,6 +1,8 @@
-node_modules/
-package-lock.json
 *.png
+!assets/
+!assets/*.png
 *.jpg
 cheat-sheet.md
 guion.md
+node_modules/
+package-lock.json
