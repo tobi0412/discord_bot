@@ -16,6 +16,14 @@ _ADMIN_LEAK_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         r"\basistencia\b",
         r"\bevaluables?\s+activos?\b",
         r"\bconfig\s+store\b",
+        # Mixed-turn leakage: A2 still sees the full student message and may
+        # answer deadlines / "where to look" instead of leaving that to A3.
+        r"\bcronograma\b",
+        r"\baula\s+virtual\b",
+        r"\bcu[aá]ndo\s+es\b",
+        r"\banuncio(?:s)?\s+de\s+(?:la\s+)?c[aá]tedra\b",
+        r"\b(?:dos|varias)\s+partes\b",
+        r"\bplazo(?:s)?\b",
     )
 )
 

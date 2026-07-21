@@ -30,3 +30,21 @@ def test_strip_administrative_leakage_keeps_only_pedagogy() -> None:
 def test_strip_administrative_leakage_leaves_clean_pedagogy_untouched() -> None:
     body = "La economía estudia cómo se administran tierra, trabajo y capital."
     assert strip_administrative_leakage(body) == body
+
+
+def test_strip_mixed_turn_admin_hint_keeps_only_pedagogy() -> None:
+    """A2 sees the full mixed message and must not publish deadline/where-to-look hints."""
+    body = (
+        "Tu pregunta tiene dos partes: (1) “¿cuándo es el TP?” y (2) patrones.\n\n"
+        "1) Sobre “¿cuándo es el TP?”\n"
+        "Pista: buscá en el aula virtual o en el cronograma.\n\n"
+        "2) Patrones para diseñar un agente\n"
+        "En el apunte se listan piezas típicas de sistemas agentic."
+    )
+    stripped = strip_administrative_leakage(body)
+    assert "dos partes" not in stripped.casefold()
+    assert "cuándo es" not in stripped.casefold()
+    assert "aula virtual" not in stripped.casefold()
+    assert "cronograma" not in stripped.casefold()
+    assert "Patrones para diseñar un agente" in stripped
+    assert "sistemas agentic" in stripped

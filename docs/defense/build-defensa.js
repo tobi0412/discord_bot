@@ -1261,63 +1261,81 @@ async function main() {
         margin: 0,
       }
     );
+
+    // Compact pipeline sized to labels — not stretched across the slide
+    const seam = 0.08;
     const flow = [
-      [0.35, C.discord, "Discord"],
-      [1.85, C.navyMid, "Resolve\nsubject"],
-      [3.35, C.accent, "A1"],
-      [4.85, C.navy, "A2 / A3 / A5"],
-      [6.7, C.ink, "Gate\noutput"],
-      [8.35, C.navyMid, "Publish"],
+      [C.discord, "Discord", 1.1],
+      [C.navyMid, "Resolve subject", 1.42],
+      [C.accent, "A1", 0.68],
+      [C.navy, "A2 / A3 / A5", 1.38],
+      [C.ink, "Gate output", 1.22],
+      [C.navyMid, "Publish", 1.05],
     ];
+    const chainW =
+      flow.reduce((acc, f) => acc + f[2], 0) + (flow.length - 1) * seam;
+    const startX = (10 - chainW) / 2;
+    const flowY = 1.32;
+    const boxH = 0.7;
+    let x = startX;
     flow.forEach((f, i) => {
+      const w = f[2];
       s.addShape("roundRect", {
-        x: f[0],
-        y: 1.35,
-        w: 1.35,
-        h: 0.95,
-        fill: { color: f[1] },
-        rectRadius: 0.08,
+        x,
+        y: flowY,
+        w,
+        h: boxH,
+        fill: { color: f[0] },
+        rectRadius: 0.06,
       });
-      s.addText(f[2], {
-        x: f[0],
-        y: 1.55,
-        w: 1.35,
-        h: 0.6,
+      s.addText(f[1], {
+        x,
+        y: flowY,
+        w,
+        h: boxH,
         fontSize: 12,
         bold: true,
         color: C.white,
         align: "center",
+        valign: "middle",
         fontFace: FONT,
         margin: 0,
       });
       if (i < flow.length - 1) {
         s.addText("→", {
-          x: f[0] + 1.3,
-          y: 1.6,
-          w: 0.3,
-          h: 0.4,
-          fontSize: 18,
+          x: x + w,
+          y: flowY,
+          w: seam,
+          h: boxH,
+          fontSize: 13,
           color: C.navy,
+          align: "center",
+          valign: "middle",
           margin: 0,
         });
       }
+      x += w + seam;
     });
     s.addText("← publica de vuelta al ambiente", {
-      x: 6.5,
-      y: 2.4,
+      x: startX + chainW - 3.1,
+      y: flowY + boxH + 0.08,
       w: 3.1,
-      h: 0.3,
+      h: 0.24,
       fontSize: 11,
       italic: true,
       fontFace: FONT,
       color: C.muted,
+      align: "right",
       margin: 0,
     });
-    // side paths
-    card(s, 0.4, 2.9, 4.5, 1.85);
+
+    // side paths — immediately under the pipeline
+    const cardsY = 2.35;
+    const cardH = 2.25;
+    card(s, 0.4, cardsY, 4.5, cardH);
     s.addText("A4 — Seguimiento (scheduler)", {
       x: 0.6,
-      y: 3.05,
+      y: cardsY + 0.18,
       w: 4.1,
       h: 0.3,
       fontSize: 13,
@@ -1330,19 +1348,19 @@ async function main() {
       "No entra por A1. Mira LTM/preferencias → draft de DM → gate output → publish. Solo DM; pausa si hay crisis.",
       {
         x: 0.6,
-        y: 3.45,
+        y: cardsY + 0.55,
         w: 4.1,
-        h: 1.1,
-        fontSize: 12,
+        h: 1.4,
+        fontSize: 13,
         fontFace: FONT,
         color: C.ink,
         margin: 0,
       }
     );
-    card(s, 5.1, 2.9, 4.5, 1.85);
+    card(s, 5.1, cardsY, 4.5, cardH);
     s.addText("A6 — Curador (comandos docente)", {
       x: 5.3,
-      y: 3.05,
+      y: cardsY + 0.18,
       w: 4.1,
       h: 0.3,
       fontSize: 13,
@@ -1355,10 +1373,10 @@ async function main() {
       "Canal bot-material-docente + check roles. Escribe KB o propone Config; Config solo tras botones humanos. Respuestas efímeras vía publish.",
       {
         x: 5.3,
-        y: 3.45,
+        y: cardsY + 0.55,
         w: 4.1,
-        h: 1.1,
-        fontSize: 12,
+        h: 1.4,
+        fontSize: 13,
         fontFace: FONT,
         color: C.ink,
         margin: 0,
