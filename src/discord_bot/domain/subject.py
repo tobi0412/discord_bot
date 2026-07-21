@@ -76,9 +76,15 @@ class SubjectProvisioningCreated:
 
 @dataclass(frozen=True, slots=True)
 class SubjectProvisioningAlreadyExists:
-    """The guild already had a persisted subject registration."""
+    """The guild already had a persisted subject registration.
+
+    ``resync_blocked_reason`` carries the gateway's blocked reason when the
+    Discord surface re-sync could not complete (e.g. after a kick +
+    re-invite orphaned the channel overwrites); ``None`` when healthy.
+    """
 
     registration: SubjectRegistration
+    resync_blocked_reason: str | None = None
 
 
 SubjectProvisioningResult = (

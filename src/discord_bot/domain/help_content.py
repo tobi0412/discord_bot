@@ -10,6 +10,8 @@ from __future__ import annotations
 
 _STUDENT_CHANNEL_FALLBACK_NAME = "bot-estudiantes"
 _TEACHER_MATERIAL_CHANNEL_FALLBACK_NAME = "bot-material-docente"
+_TEACHER_DIGEST_CHANNEL_FALLBACK_NAME = "bot-feedback-docente"
+_TEACHER_CRISIS_CHANNEL_FALLBACK_NAME = "bot-crisis-docente"
 
 _LIMITS_SECTION = (
     "**Lo que no hago**\n"
@@ -108,4 +110,45 @@ def welcome_dm_body(
         "listas para entregar. Los estudiantes también cuentan con comandos de "
         "memoria, seguimiento por DM y feedback anónimo.\n\n"
         "Para ver la guía completa dentro del servidor, usá /ayuda."
+    )
+
+
+def resync_blocked_section(
+    reason: str,
+    *,
+    teacher_material_channel_id: str | None,
+    teacher_digest_channel_id: str | None,
+    teacher_crisis_channel_id: str | None,
+) -> str:
+    """Compose the welcome-DM warning shown when the surface re-sync was blocked."""
+    if reason == "role_hierarchy":
+        problem = (
+            "mi rol quedó por debajo de los roles del curso. Subí mi rol por "
+            "encima de **Estudiante**, **Docente** y **Ayudante** en Ajustes "
+            "del servidor → Roles."
+        )
+    else:
+        material = _channel_ref(
+            teacher_material_channel_id,
+            fallback_name=_TEACHER_MATERIAL_CHANNEL_FALLBACK_NAME,
+        )
+        digest = _channel_ref(
+            teacher_digest_channel_id,
+            fallback_name=_TEACHER_DIGEST_CHANNEL_FALLBACK_NAME,
+        )
+        crisis = _channel_ref(
+            teacher_crisis_channel_id,
+            fallback_name=_TEACHER_CRISIS_CHANNEL_FALLBACK_NAME,
+        )
+        # Spanish list convention: "X, Y y Z" (matches the rest of the module).
+        channels = f"{material}, {digest} y {crisis}"
+        problem = (
+            "no puedo ver algunos canales del curso (suele pasar después de "
+            "expulsarme y reinvitarme: los permisos quedan apuntando a mi rol "
+            f"anterior). Dale **Ver canal** a mi rol en {channels}."
+        )
+    return (
+        "**Atención: quedó un paso pendiente.** Al reconfigurar el servidor "
+        f"encontré un problema: {problem} Lo vuelvo a intentar en cada "
+        "reinicio o reinvitación."
     )

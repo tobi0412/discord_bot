@@ -63,6 +63,8 @@ Your course server
 
 **Automatic provisioning (recommended):** start the bot, then invite it to your server. It creates any missing channels/roles (including `bienvenida` / `verificaciones`), locks `bot-estudiantes` to `Estudiante` (+ staff/bot), locks teacher channels to `Docente` / `Ayudante`, deletes Discord’s default `general` when present, and writes a `subject_registry` row. On every bot restart it re-syncs those overwrites for guilds already in the cache (no re-invite needed). `subject_id` is a slug of the server name (e.g. `Sistemas Multiagente` → `sistemas-multiagente`; a guild-id suffix is added on collision). After provisioning, the bot DMs the **server owner** a welcome message with next steps, and `/ayuda` shows the usage guide inside the server (staff see the teacher commands too).
 
+**Recovering after kick + re-invite:** kicking the bot deletes its managed role and its guild slash commands. After re-inviting: (1) drag the bot’s new role above `Estudiante` / `Docente` / `Ayudante` again, and (2) grant that role **View Channel** on the locked teacher channels (`bot-material-docente`, `bot-feedback-docente`, `bot-crisis-docente`) — their permission overwrites still point at the deleted role. The bot republishes its guild slash commands automatically on the re-invite, retries the surface re-sync on every restart or re-invite, and flags any pending step in the owner welcome DM.
+
 Check registration:
 
 ```bash

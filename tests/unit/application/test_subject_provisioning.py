@@ -281,6 +281,139 @@ async def test_sync_guild_surfaces_never_dispatches() -> None:
     assert dispatcher.publishes == []
 
 
+async def test_blocked_resync_reason_is_recorded_on_already_exists() -> None:
+    registration = make_subject_registration(
+        subject_id=SubjectId("math"),
+        guild_id=GuildId("guild-1"),
+    )
+    registry = InMemorySubjectRegistry(registrations={registration.subject_id: registration})
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(
+            GuildProvisioningBlocked(guild_id=GuildId("guild-1"), reason="channel_inaccessible")
+        ),
+        outbound_dispatcher=FakeOutboundDispatcher(),
+    )
+
+    result = await service.provision_guild(guild_id=GuildId("guild-1"))
+
+    assert result == SubjectProvisioningAlreadyExists(
+        registration=registration,
+        resync_blocked_reason="channel_inaccessible",
+    )
+
+
+async def test_on_guild_joined_appends_resync_warning_to_welcome_dm() -> None:
+    registration = make_subject_registration(
+        subject_id=SubjectId("math"),
+        guild_id=GuildId("guild-1"),
+    )
+    registry = InMemorySubjectRegistry(registrations={registration.subject_id: registration})
+    dispatcher = FakeOutboundDispatcher()
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(
+            GuildProvisioningBlocked(guild_id=GuildId("guild-1"), reason="channel_inaccessible")
+        ),
+        outbound_dispatcher=dispatcher,
+    )
+
+    await service.on_guild_joined("guild-1", "owner-9")
+
+    assert len(dispatcher.publishes) == 1
+    body = dispatcher.publishes[0].body
+    assert "Gracias por invitarme" in body
+    assert "Atención" in body
+    assert "<#math-teacher-material>" in body
+    assert "<#math-teacher-digest>" in body
+    assert "<#math-teacher-crisis>" in body
+
+
+async def test_on_guild_joined_role_hierarchy_warning_reaches_the_dm() -> None:
+    registration = make_subject_registration(
+        subject_id=SubjectId("math"),
+        guild_id=GuildId("guild-1"),
+    )
+    registry = InMemorySubjectRegistry(registrations={registration.subject_id: registration})
+    dispatcher = FakeOutboundDispatcher()
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(
+            GuildProvisioningBlocked(guild_id=GuildId("guild-1"), reason="role_hierarchy")
+        ),
+        outbound_dispatcher=dispatcher,
+    )
+
+    await service.on_guild_joined("guild-1", "owner-9")
+
+    assert len(dispatcher.publishes) == 1
+    body = dispatcher.publishes[0].body
+    assert "Atención" in body
+    assert "Estudiante" in body
+    assert "Docente" in body
+    assert "Ayudante" in body
+
+
+async def test_sync_guild_surfaces_blocked_resync_stays_silent() -> None:
+    registration = make_subject_registration(
+        subject_id=SubjectId("math"),
+        guild_id=GuildId("guild-1"),
+    )
+    registry = InMemorySubjectRegistry(registrations={registration.subject_id: registration})
+    dispatcher = FakeOutboundDispatcher()
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(
+            GuildProvisioningBlocked(guild_id=GuildId("guild-1"), reason="channel_inaccessible")
+        ),
+        outbound_dispatcher=dispatcher,
+    )
+
+    await service.sync_guild_surfaces("guild-1")
+
+    assert dispatcher.publishes == []
+
+
+async def test_on_guild_joined_healthy_resync_omits_warning() -> None:
+    registration = make_subject_registration(
+        subject_id=SubjectId("math"),
+        guild_id=GuildId("guild-1"),
+    )
+    registry = InMemorySubjectRegistry(registrations={registration.subject_id: registration})
+    dispatcher = FakeOutboundDispatcher()
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(_infrastructure()),
+        outbound_dispatcher=dispatcher,
+    )
+
+    await service.on_guild_joined("guild-1", "owner-9")
+
+    assert len(dispatcher.publishes) == 1
+    assert "Atención" not in dispatcher.publishes[0].body
+
+
+async def test_fresh_provisioning_welcome_dm_has_no_warning() -> None:
+    dispatcher = FakeOutboundDispatcher()
+    registry = InMemorySubjectRegistry()
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(_infrastructure()),
+        outbound_dispatcher=dispatcher,
+    )
+
+    await service.on_guild_joined("guild-1", "owner-9")
+
+    assert len(dispatcher.publishes) == 1
+    assert "Atención" not in dispatcher.publishes[0].body
+
+
 def _infrastructure(
     *,
     guild_id: GuildId = DEFAULT_GUILD,

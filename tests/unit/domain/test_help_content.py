@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from discord_bot.domain.help_content import ayuda_reply, welcome_dm_body
+from discord_bot.domain.help_content import (
+    ayuda_reply,
+    resync_blocked_section,
+    welcome_dm_body,
+)
 
 DISCORD_MESSAGE_LIMIT = 2000
 
@@ -65,3 +69,45 @@ def test_welcome_dm_falls_back_to_plain_channel_names() -> None:
     assert "#bot-estudiantes" in body
     assert "#bot-material-docente" in body
     assert "<#" not in body
+
+
+def test_resync_section_role_hierarchy_asks_to_raise_the_bot_role() -> None:
+    section = resync_blocked_section(
+        "role_hierarchy",
+        teacher_material_channel_id="1",
+        teacher_digest_channel_id="2",
+        teacher_crisis_channel_id="3",
+    )
+
+    assert "Atención" in section
+    assert "Estudiante" in section
+    assert "Docente" in section
+    assert "Ayudante" in section
+    assert "<#" not in section
+
+
+def test_resync_section_channel_access_names_the_teacher_channels() -> None:
+    section = resync_blocked_section(
+        "channel_inaccessible",
+        teacher_material_channel_id="1",
+        teacher_digest_channel_id="2",
+        teacher_crisis_channel_id="3",
+    )
+
+    assert "Atención" in section
+    assert "Ver canal" in section
+    assert "<#1>, <#2> y <#3>" in section
+
+
+def test_resync_section_falls_back_to_plain_channel_names() -> None:
+    section = resync_blocked_section(
+        "missing_permissions",
+        teacher_material_channel_id=None,
+        teacher_digest_channel_id=None,
+        teacher_crisis_channel_id=None,
+    )
+
+    assert "#bot-material-docente" in section
+    assert "#bot-feedback-docente" in section
+    assert "#bot-crisis-docente" in section
+    assert "<#" not in section

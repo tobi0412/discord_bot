@@ -8,7 +8,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import time
 
-from discord_bot.domain.help_content import welcome_dm_body
+from discord_bot.domain.help_content import resync_blocked_section, welcome_dm_body
 from discord_bot.domain.models import (
     AssistanceMode,
     GuildId,
@@ -59,13 +59,18 @@ class SubjectProvisioningService:
             if registration is not None:
                 # Re-sync Discord roles/channel overwrites without rewriting subject_id.
                 synced = await self.guild_provisioning_gateway.provision_guild(guild_id)
+                resync_blocked_reason: str | None = None
                 if isinstance(synced, GuildProvisioningBlocked):
+                    resync_blocked_reason = synced.reason
                     LOGGER.warning(
                         "discord surface sync blocked for guild %s: %s",
                         guild_id,
                         synced.reason,
                     )
-                return SubjectProvisioningAlreadyExists(registration=registration)
+                return SubjectProvisioningAlreadyExists(
+                    registration=registration,
+                    resync_blocked_reason=resync_blocked_reason,
+                )
 
         provisioned = await self.guild_provisioning_gateway.provision_guild(guild_id)
         if isinstance(provisioned, GuildProvisioningBlocked):
@@ -94,6 +99,11 @@ class SubjectProvisioningService:
         await self._dispatch_owner_welcome(
             registration=result.registration,
             owner_user_id=owner_user_id,
+            resync_blocked_reason=(
+                result.resync_blocked_reason
+                if isinstance(result, SubjectProvisioningAlreadyExists)
+                else None
+            ),
         )
 
     async def _dispatch_owner_welcome(
@@ -101,6 +111,7 @@ class SubjectProvisioningService:
         *,
         registration: SubjectRegistration,
         owner_user_id: str | None,
+        resync_blocked_reason: str | None = None,
     ) -> None:
         if owner_user_id is None:
             LOGGER.warning(
@@ -108,13 +119,22 @@ class SubjectProvisioningService:
                 registration.guild_id,
             )
             return
+        body = welcome_dm_body(
+            guild_name=str(registration.display_name),
+            student_channel_id=str(registration.student_public_channel_id),
+            teacher_material_channel_id=str(registration.teacher_material_channel_id),
+        )
+        if resync_blocked_reason is not None:
+            warning = resync_blocked_section(
+                resync_blocked_reason,
+                teacher_material_channel_id=str(registration.teacher_material_channel_id),
+                teacher_digest_channel_id=str(registration.teacher_digest_channel_id),
+                teacher_crisis_channel_id=str(registration.teacher_crisis_channel_id),
+            )
+            body = f"{body}\n\n{warning}"
         result = await self.outbound_dispatcher.dispatch(
             OutboundDispatchRequest(
-                body=welcome_dm_body(
-                    guild_name=str(registration.display_name),
-                    student_channel_id=str(registration.student_public_channel_id),
-                    teacher_material_channel_id=str(registration.teacher_material_channel_id),
-                ),
+                body=body,
                 assistance_mode=AssistanceMode.NORMAL,
                 publish_target=PublishTarget.dm(),
                 subject_id=registration.subject_id,
