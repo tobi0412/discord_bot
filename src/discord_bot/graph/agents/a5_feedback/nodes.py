@@ -25,6 +25,10 @@ from discord_bot.graph.agents.a5_feedback.prompts import (
     HOSTILE_FEEDBACK_BODY,
 )
 from discord_bot.graph.agents.a5_feedback.state import A5Context, A5State, ClassifyFeedback
+from discord_bot.graph.langsmith_observability import (
+    ObservabilityOutcome,
+    attach_run_metadata,
+)
 from discord_bot.graph.tool_calling import structured_tool_call
 
 _FEEDBACK_PREFIX = re.compile(r"^/feedback\b\s*", re.IGNORECASE)
@@ -112,13 +116,16 @@ async def store_or_reject_node(
     """Apply abstention rules or store one anonymous entry per validated segment."""
     existing_reply = state.get("reply")
     if existing_reply is not None:
+        attach_run_metadata(agent_id="a5", outcome=ObservabilityOutcome.SKIPPED)
         return {"reply": existing_reply}
 
     explicit = state["explicit"]
     classification = state.get("classification")
     if classification is None:
         if not explicit:
+            attach_run_metadata(agent_id="a5", outcome=ObservabilityOutcome.SKIPPED)
             return {"reply": SpecialistReply(body="", handoff_required=True)}
+        attach_run_metadata(agent_id="a5", outcome=ObservabilityOutcome.UNAVAILABLE)
         return {
             "reply": SpecialistReply(
                 body=FEEDBACK_UNAVAILABLE_BODY,
@@ -128,6 +135,11 @@ async def store_or_reject_node(
 
     segments = _storage_segments(classification, message=state["body"])
     if segments is None:
+        attach_run_metadata(
+            agent_id="a5",
+            hostile=classification.hostile,
+            outcome=ObservabilityOutcome.UNAVAILABLE,
+        )
         return {
             "reply": SpecialistReply(
                 body=FEEDBACK_UNAVAILABLE_BODY,
@@ -135,6 +147,12 @@ async def store_or_reject_node(
             )
         }
     if not segments:
+        attach_run_metadata(
+            agent_id="a5",
+            hostile=classification.hostile,
+            feedback_axes="",
+            outcome=ObservabilityOutcome.SKIPPED,
+        )
         if explicit:
             return {
                 "reply": SpecialistReply(
@@ -152,12 +170,19 @@ async def store_or_reject_node(
             hostile=classification.hostile,
         )
         if not isinstance(stored, FeedbackEntryStored):
+            attach_run_metadata(
+                agent_id="a5",
+                hostile=classification.hostile,
+                feedback_axes=",".join(axis.value for axis, _ in segments),
+                outcome=ObservabilityOutcome.UNAVAILABLE,
+            )
             return {
                 "reply": SpecialistReply(
                     body=FEEDBACK_UNAVAILABLE_BODY,
                     handoff_required=False,
                 )
             }
+    axes = ",".join(axis.value for axis, _ in segments)
     if classification.hostile:
         escalation = runtime.context.hostile_escalation
         if escalation is not None:
@@ -167,12 +192,24 @@ async def store_or_reject_node(
                     excerpts=segments,
                 )
             )
+        attach_run_metadata(
+            agent_id="a5",
+            hostile=True,
+            feedback_axes=axes,
+            outcome=ObservabilityOutcome.BLOCKED,
+        )
         return {
             "reply": SpecialistReply(
                 body=HOSTILE_FEEDBACK_BODY,
                 handoff_required=False,
             )
         }
+    attach_run_metadata(
+        agent_id="a5",
+        hostile=False,
+        feedback_axes=axes,
+        outcome=ObservabilityOutcome.OK,
+    )
     return {
         "reply": SpecialistReply(
             body=FEEDBACK_STORED_BODY,

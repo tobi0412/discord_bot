@@ -1,0 +1,22 @@
+%%{init: {
+  "theme": "neutral",
+  "themeVariables": {
+    "fontFamily": "arial",
+    "fontSize": "18px",
+    "edgeLabelBackground": "#FFFFFF"
+  },
+  "themeCSS": ".label foreignObject, .edgeLabel, .edgeLabel span, .edgeLabel p { color: #0B1F3A !important; fill: #0B1F3A !important; font-weight: 700 !important; font-size: 18px !important; } .edgeLabel rect { fill: #FFFFFF !important; opacity: 1 !important; stroke: #D0DCE8 !important; }",
+  "flowchart": {
+    "htmlLabels": true,
+    "curve": "basis",
+    "padding": 20,
+    "nodeSpacing": 50,
+    "rankSpacing": 70
+  }
+}}%%
+flowchart LR
+  classDef n fill:#163A5F,stroke:#0B1F3A,color:#FFFFFF,stroke-width:1px
+  START([START]):::n --> H[heuristic_hints]:::n
+  H --> C[classify_or_decompose]:::n
+  C --> B[boundary_or_route]:::n
+  B --> ENDN([END]):::n

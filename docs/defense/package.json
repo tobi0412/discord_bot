@@ -1,0 +1,14 @@
+{
+  "name": "defense-pptx",
+  "private": true,
+  "scripts": {
+    "build": "node build-defensa.js",
+    "mermaid": "node scripts/render-mermaid.js"
+  },
+  "dependencies": {
+    "pptxgenjs": "^3.12.0"
+  },
+  "devDependencies": {
+    "@mermaid-js/mermaid-cli": "^11.12.0"
+  }
+}

@@ -24,6 +24,7 @@ from discord_bot.domain.ports.outbound_dispatcher import (
 from discord_bot.graph import langsmith_observability
 from discord_bot.graph.langsmith_observability import (
     ObservabilityOutcome,
+    ObservabilityRoutingKind,
     attach_run_metadata,
 )
 from discord_bot.graph.pipeline.turn_graph import (
@@ -58,6 +59,15 @@ def test_attach_run_metadata_emits_only_allowlisted_scalar_values(
         assistance_mode=AssistanceMode.GUIDED_ONLY,
         outcome=ObservabilityOutcome.BLOCKED,
         crisis_level=CrisisLevel.SELF_HARM_AMBIGUOUS,
+        agent_id="a2",
+        routing_kind=ObservabilityRoutingKind.DECOMPOSITION,
+        specialist_targets="a2,a3",
+        citation_count=1,
+        critique_passed=True,
+        config_fields_read="dates",
+        feedback_axes="cursada,material",
+        hostile=False,
+        eligible_count=2,
     )
 
     assert run.metadata == {
@@ -67,6 +77,15 @@ def test_attach_run_metadata_emits_only_allowlisted_scalar_values(
         "assistance_mode": "guided_only",
         "outcome": "blocked",
         "crisis_level": "self_harm_ambiguous",
+        "agent_id": "a2",
+        "routing_kind": "decomposition",
+        "specialist_targets": "a2,a3",
+        "citation_count": "1",
+        "critique_passed": "true",
+        "config_fields_read": "dates",
+        "feedback_axes": "cursada,material",
+        "hostile": "false",
+        "eligible_count": "2",
     }
     assert all(isinstance(value, str | int | float | bool) for value in run.metadata.values())
 

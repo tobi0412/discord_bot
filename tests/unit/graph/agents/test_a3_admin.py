@@ -36,15 +36,15 @@ def _agent(
 def test_a3_subgraph_has_explicit_model_tool_collect_loop() -> None:
     graph = build_a3_graph(InMemorySaver()).get_graph()
 
-    assert {"model", "tools", "collect", "render"} <= set(graph.nodes)
+    assert {"a3_model", "a3_tools", "a3_collect", "a3_render"} <= set(graph.nodes)
     edges = {(edge.source, edge.target) for edge in graph.edges}
     assert {
-        ("__start__", "model"),
-        ("model", "tools"),
-        ("tools", "collect"),
-        ("collect", "model"),
-        ("collect", "render"),
-        ("render", "__end__"),
+        ("__start__", "a3_model"),
+        ("a3_model", "a3_tools"),
+        ("a3_tools", "a3_collect"),
+        ("a3_collect", "a3_model"),
+        ("a3_collect", "a3_render"),
+        ("a3_render", "__end__"),
     } <= edges
 
 

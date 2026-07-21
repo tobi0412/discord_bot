@@ -37,15 +37,23 @@ def build_a3_graph(
         A3State,
         context_schema=A3Context,
     )
-    graph.add_node("model", model_node)
-    graph.add_node("tools", ToolNode(A3_TOOLS, handle_tool_errors=False))
-    graph.add_node("collect", collect_tool_results)
-    graph.add_node("render", render_node)
-    graph.add_edge(START, "model")
-    graph.add_conditional_edges("model", route_after_model, ["tools", "render"])
-    graph.add_edge("tools", "collect")
-    graph.add_conditional_edges("collect", route_after_tools, ["model", "render"])
-    graph.add_edge("render", END)
+    graph.add_node("a3_model", model_node)
+    graph.add_node("a3_tools", ToolNode(A3_TOOLS, handle_tool_errors=False))
+    graph.add_node("a3_collect", collect_tool_results)
+    graph.add_node("a3_render", render_node)
+    graph.add_edge(START, "a3_model")
+    graph.add_conditional_edges(
+        "a3_model",
+        route_after_model,
+        {"tools": "a3_tools", "render": "a3_render"},
+    )
+    graph.add_edge("a3_tools", "a3_collect")
+    graph.add_conditional_edges(
+        "a3_collect",
+        route_after_tools,
+        {"model": "a3_model", "render": "a3_render"},
+    )
+    graph.add_edge("a3_render", END)
     return graph.compile(checkpointer=checkpointer)
 
 

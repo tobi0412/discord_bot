@@ -74,13 +74,13 @@ def test_feedback_excerpt_requires_verbatim_substring() -> None:
 def test_a5_graph_has_visible_linear_feedback_flow() -> None:
     graph = build_a5_graph(InMemorySaver()).get_graph()
 
-    assert {"normalize", "classify", "store_or_reject"} <= set(graph.nodes)
+    assert {"a5_normalize", "a5_classify", "a5_store_or_reject"} <= set(graph.nodes)
     edges = {(edge.source, edge.target) for edge in graph.edges}
     assert edges == {
-        ("__start__", "normalize"),
-        ("normalize", "classify"),
-        ("classify", "store_or_reject"),
-        ("store_or_reject", "__end__"),
+        ("__start__", "a5_normalize"),
+        ("a5_normalize", "a5_classify"),
+        ("a5_classify", "a5_store_or_reject"),
+        ("a5_store_or_reject", "__end__"),
     }
 
 

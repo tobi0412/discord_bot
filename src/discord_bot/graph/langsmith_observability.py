@@ -26,6 +26,15 @@ class ObservabilityOutcome(StrEnum):
     FAILED = "failed"
 
 
+class ObservabilityRoutingKind(StrEnum):
+    """How the turn entered specialist work — content-free routing label."""
+
+    DECOMPOSITION = "decomposition"
+    BOUNDARY = "boundary"
+    STICKY = "sticky"
+    HANDOFF_REROUTE = "handoff_reroute"
+
+
 _OUTCOME_PRIORITY = {
     ObservabilityOutcome.SKIPPED: 0,
     ObservabilityOutcome.OK: 1,
@@ -54,6 +63,15 @@ def attach_run_metadata(
     assistance_mode: AssistanceMode | None = None,
     outcome: ObservabilityOutcome | None = None,
     crisis_level: CrisisLevel | None = None,
+    agent_id: str | None = None,
+    routing_kind: ObservabilityRoutingKind | None = None,
+    specialist_targets: str | None = None,
+    citation_count: int | None = None,
+    critique_passed: bool | None = None,
+    config_fields_read: str | None = None,
+    feedback_axes: str | None = None,
+    hostile: bool | None = None,
+    eligible_count: int | None = None,
 ) -> None:
     """Attach only the allowlisted scalar metadata to the current automatic run.
 
@@ -74,6 +92,24 @@ def attach_run_metadata(
         metadata["outcome"] = outcome.value
     if crisis_level is not None:
         metadata["crisis_level"] = crisis_level.value
+    if agent_id is not None:
+        metadata["agent_id"] = agent_id
+    if routing_kind is not None:
+        metadata["routing_kind"] = routing_kind.value
+    if specialist_targets is not None:
+        metadata["specialist_targets"] = specialist_targets
+    if citation_count is not None:
+        metadata["citation_count"] = str(citation_count)
+    if critique_passed is not None:
+        metadata["critique_passed"] = "true" if critique_passed else "false"
+    if config_fields_read is not None:
+        metadata["config_fields_read"] = config_fields_read
+    if feedback_axes is not None:
+        metadata["feedback_axes"] = feedback_axes
+    if hostile is not None:
+        metadata["hostile"] = "true" if hostile else "false"
+    if eligible_count is not None:
+        metadata["eligible_count"] = str(eligible_count)
     if not metadata:
         return
     try:

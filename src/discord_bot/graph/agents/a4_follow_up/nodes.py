@@ -28,6 +28,10 @@ from discord_bot.graph.agents.a4_follow_up.prompts import (
     OPT_OUT_NOTE,
 )
 from discord_bot.graph.agents.a4_follow_up.state import A4Context, A4Draft, A4State
+from discord_bot.graph.langsmith_observability import (
+    ObservabilityOutcome,
+    attach_run_metadata,
+)
 
 
 async def eligibility_node(
@@ -60,6 +64,11 @@ async def eligibility_node(
     ):
         if await _is_eligible(opportunity=opportunity, context=context):
             eligible.append(opportunity)
+    attach_run_metadata(
+        agent_id="a4",
+        eligible_count=len(eligible),
+        outcome=(ObservabilityOutcome.OK if eligible else ObservabilityOutcome.SKIPPED),
+    )
     return {"eligible_opportunities": tuple(eligible)}
 
 

@@ -39,13 +39,13 @@ def build_a1_graph(
         input_schema=A1Input,
         output_schema=A1Output,
     )
-    graph.add_node("heuristic_hints", heuristic_hints)
-    graph.add_node("classify_or_decompose", classify_or_decompose)
-    graph.add_node("boundary_or_route", boundary_or_route)
-    graph.add_edge(START, "heuristic_hints")
-    graph.add_edge("heuristic_hints", "classify_or_decompose")
-    graph.add_edge("classify_or_decompose", "boundary_or_route")
-    graph.add_edge("boundary_or_route", END)
+    graph.add_node("a1_heuristic_hints", heuristic_hints)
+    graph.add_node("a1_classify_or_decompose", classify_or_decompose)
+    graph.add_node("a1_boundary_or_route", boundary_or_route)
+    graph.add_edge(START, "a1_heuristic_hints")
+    graph.add_edge("a1_heuristic_hints", "a1_classify_or_decompose")
+    graph.add_edge("a1_classify_or_decompose", "a1_boundary_or_route")
+    graph.add_edge("a1_boundary_or_route", END)
     return graph.compile(checkpointer=checkpointer)
 
 

@@ -17,6 +17,7 @@ from discord_bot.graph.agents.a2_tutor.prompts import (
     NO_MATERIAL_BODY,
     RETRIEVAL_UNAVAILABLE_BODY,
     UNAVAILABLE_BODY,
+    UNGROUNDED_BODY,
 )
 from discord_bot.graph.agents.a2_tutor.state import (
     DEFAULT_MAX_CHARS_PER_MATERIAL,
@@ -36,6 +37,7 @@ __all__ = [
     "NO_MATERIAL_BODY",
     "RETRIEVAL_UNAVAILABLE_BODY",
     "SEARCH_LIMIT",
+    "UNGROUNDED_BODY",
     "UNAVAILABLE_BODY",
     "A2Context",
     "A2State",

@@ -1,0 +1,22 @@
+%%{init: {
+  "theme": "neutral",
+  "flowchart": {
+    "htmlLabels": true,
+    "curve": "basis",
+    "padding": 18,
+    "nodeSpacing": 40,
+    "rankSpacing": 50
+  }
+}}%%
+flowchart LR
+  classDef n fill:#163A5F,stroke:#0B1F3A,color:#FFFFFF,stroke-width:1px
+  classDef lbl fill:#FFFFFF,stroke:#163A5F,color:#0B1F3A,stroke-width:2px
+  START([START]):::n --> M[model]:::n
+  M --> L1[tool call]:::lbl
+  L1 --> T["tools<br/>read_field"]:::n
+  T --> C[collect]:::n
+  C --> L2[más campos]:::lbl
+  L2 --> M
+  M --> L3[listo]:::lbl
+  L3 --> R[render]:::n
+  R --> ENDN([END]):::n

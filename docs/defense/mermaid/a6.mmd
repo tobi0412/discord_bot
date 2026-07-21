@@ -1,0 +1,29 @@
+%%{init: {
+  "theme": "neutral",
+  "flowchart": {
+    "htmlLabels": true,
+    "curve": "basis",
+    "padding": 18,
+    "nodeSpacing": 40,
+    "rankSpacing": 50
+  }
+}}%%
+flowchart LR
+  classDef n fill:#163A5F,stroke:#0B1F3A,color:#FFFFFF,stroke-width:1px
+  classDef lbl fill:#FFFFFF,stroke:#163A5F,color:#0B1F3A,stroke-width:2px
+  START([START]):::n --> X[extract]:::n
+  X --> L1[sin draft]:::lbl
+  L1 --> END1([END]):::n
+  X --> L2[draft]:::lbl
+  L2 --> P["pause<br/>botones Discord"]:::n
+  P --> G[resume_guard]:::n
+  G --> L3[expired]:::lbl
+  L3 --> END2([END]):::n
+  G --> L4[parcial]:::lbl
+  L4 --> P
+  G --> L5[ok]:::lbl
+  L5 --> Pub[publish]:::n
+  Pub --> L6[falta confirmar]:::lbl
+  L6 --> P
+  Pub --> L7[completed]:::lbl
+  L7 --> END3([END]):::n

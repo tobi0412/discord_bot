@@ -32,6 +32,7 @@ from discord_bot.graph.agents.a2_tutor.prompts import (
     NO_MATERIAL_BODY,
     RETRIEVAL_UNAVAILABLE_BODY,
     UNAVAILABLE_BODY,
+    UNGROUNDED_BODY,
 )
 from discord_bot.graph.agents.a2_tutor.state import (
     MAX_SEARCH_ROUNDS,
@@ -43,6 +44,10 @@ from discord_bot.graph.agents.a2_tutor.state import (
     _SearchUnavailable,
 )
 from discord_bot.graph.agents.a2_tutor.tools import SearchKbArguments, search_kb
+from discord_bot.graph.langsmith_observability import (
+    ObservabilityOutcome,
+    attach_run_metadata,
+)
 from discord_bot.graph.tool_calling import invoke_tool_model, structured_tool_call
 
 MAX_TOPIC_CHARS = 80
@@ -182,22 +187,67 @@ def critique_node(state: A2State) -> dict[str, CritiqueResult]:
     """Deterministic citation + assistance-mode critique (at most one revise follows)."""
     draft = state.get("draft")
     if draft is None:
+        attach_run_metadata(
+            agent_id="a2",
+            critique_passed=False,
+            outcome=ObservabilityOutcome.UNAVAILABLE,
+        )
         return {"critique": CritiqueResult(passed=False, reason="missing draft")}
     if draft.handoff:
+        attach_run_metadata(
+            agent_id="a2",
+            critique_passed=True,
+            outcome=ObservabilityOutcome.SKIPPED,
+        )
         return {"critique": CritiqueResult(passed=True)}
 
     materials = state.get("materials", ())
     assistance_mode = state.get("assistance_mode", AssistanceMode.NORMAL)
     if not draft.body.strip():
+        attach_run_metadata(
+            agent_id="a2",
+            critique_passed=False,
+            outcome=ObservabilityOutcome.UNAVAILABLE,
+        )
         return {"critique": CritiqueResult(passed=False, reason="empty body")}
-    if not _citations_subset_of_retrieved(used=tuple(draft.used), material_count=len(materials)):
+    used = tuple(draft.used)
+    if not _citations_subset_of_retrieved(used=used, material_count=len(materials)):
+        attach_run_metadata(
+            agent_id="a2",
+            critique_passed=False,
+            citation_count=0,
+            outcome=ObservabilityOutcome.UNAVAILABLE,
+        )
         return {
             "critique": CritiqueResult(
                 passed=False,
                 reason="cited materials must be a subset of the retrieved set",
             )
         }
+    if _requires_grounding_citation(
+        materials=materials,
+        used=used,
+        assistance_mode=assistance_mode,
+    ):
+        attach_run_metadata(
+            agent_id="a2",
+            critique_passed=False,
+            citation_count=0,
+            outcome=ObservabilityOutcome.UNAVAILABLE,
+        )
+        return {
+            "critique": CritiqueResult(
+                passed=False,
+                reason="must cite at least one retrieved extract when material is available",
+            )
+        }
     if draft_violates_assistance_mode(body=draft.body, assistance_mode=assistance_mode):
+        attach_run_metadata(
+            agent_id="a2",
+            critique_passed=False,
+            citation_count=len(_cited_materials(materials, used)),
+            outcome=ObservabilityOutcome.BLOCKED,
+        )
         return {
             "critique": CritiqueResult(
                 passed=False,
@@ -205,6 +255,12 @@ def critique_node(state: A2State) -> dict[str, CritiqueResult]:
             )
         }
     if body_leaks_administrative_content(draft.body):
+        attach_run_metadata(
+            agent_id="a2",
+            critique_passed=False,
+            citation_count=len(_cited_materials(materials, used)),
+            outcome=ObservabilityOutcome.BLOCKED,
+        )
         return {
             "critique": CritiqueResult(
                 passed=False,
@@ -213,6 +269,12 @@ def critique_node(state: A2State) -> dict[str, CritiqueResult]:
                 ),
             )
         }
+    attach_run_metadata(
+        agent_id="a2",
+        critique_passed=True,
+        citation_count=len(_cited_materials(materials, used)),
+        outcome=ObservabilityOutcome.OK,
+    )
     return {"critique": CritiqueResult(passed=True)}
 
 
@@ -261,6 +323,11 @@ def finalize_node(state: A2State, runtime: Runtime[A2Context]) -> dict[str, Spec
     """Build the specialist candidate reply; policy/dispatcher stay outside."""
     materials = state.get("materials", ())
     if state.get("retrieval_unavailable") and not materials:
+        attach_run_metadata(
+            agent_id="a2",
+            citation_count=0,
+            outcome=ObservabilityOutcome.UNAVAILABLE,
+        )
         return {
             "reply": SpecialistReply(
                 body=RETRIEVAL_UNAVAILABLE_BODY,
@@ -270,26 +337,50 @@ def finalize_node(state: A2State, runtime: Runtime[A2Context]) -> dict[str, Spec
 
     draft = state.get("draft")
     if draft is not None and draft.handoff:
+        attach_run_metadata(
+            agent_id="a2",
+            citation_count=0,
+            outcome=ObservabilityOutcome.SKIPPED,
+        )
         return {"reply": SpecialistReply(body="", handoff_required=True)}
 
     if draft is not None and draft.body.strip():
-        return {
-            "reply": _specialist_reply_from_draft(
-                draft=draft,
-                materials=materials,
-                assistance_mode=state.get("assistance_mode", AssistanceMode.NORMAL),
-                validated_code=runtime.context.validated_code,
-            )
-        }
+        reply = _specialist_reply_from_draft(
+            draft=draft,
+            materials=materials,
+            assistance_mode=state.get("assistance_mode", AssistanceMode.NORMAL),
+            validated_code=runtime.context.validated_code,
+        )
+        cited = _cited_materials(materials, tuple(draft.used))
+        attach_run_metadata(
+            agent_id="a2",
+            citation_count=len(cited),
+            outcome=(
+                ObservabilityOutcome.UNAVAILABLE
+                if reply.body == UNGROUNDED_BODY
+                else ObservabilityOutcome.OK
+            ),
+        )
+        return {"reply": reply}
 
     if not materials:
         if state.get("search_count", 0) > 0:
+            attach_run_metadata(
+                agent_id="a2",
+                citation_count=0,
+                outcome=ObservabilityOutcome.UNAVAILABLE,
+            )
             return {
                 "reply": SpecialistReply(
                     body=NO_MATERIAL_BODY,
                     handoff_required=False,
                 )
             }
+        attach_run_metadata(
+            agent_id="a2",
+            citation_count=0,
+            outcome=ObservabilityOutcome.UNAVAILABLE,
+        )
         return {
             "reply": SpecialistReply(
                 body=UNAVAILABLE_BODY,
@@ -297,6 +388,11 @@ def finalize_node(state: A2State, runtime: Runtime[A2Context]) -> dict[str, Spec
             )
         }
 
+    attach_run_metadata(
+        agent_id="a2",
+        citation_count=0,
+        outcome=ObservabilityOutcome.UNAVAILABLE,
+    )
     return {
         "reply": SpecialistReply(
             body=UNAVAILABLE_BODY,
@@ -316,6 +412,13 @@ def _specialist_reply_from_draft(
     body = strip_administrative_leakage(draft.body.strip())
     if not body:
         return SpecialistReply(body=UNAVAILABLE_BODY, handoff_required=False)
+    if _requires_grounding_citation(
+        materials=materials,
+        used=tuple(draft.used),
+        assistance_mode=assistance_mode,
+    ):
+        # Critique should have caught this; fail closed if revise still left used empty.
+        return SpecialistReply(body=UNGROUNDED_BODY, handoff_required=False)
     if cited:
         body = f"{body}\n\n{_citation_line(cited)}"
     return SpecialistReply(
@@ -466,6 +569,24 @@ def _citations_subset_of_retrieved(*, used: tuple[int, ...], material_count: int
     return all(1 <= index <= material_count for index in used)
 
 
+def _requires_grounding_citation(
+    *,
+    materials: tuple[KbMaterial, ...],
+    used: tuple[int, ...],
+    assistance_mode: AssistanceMode,
+) -> bool:
+    """True when retrieved material exists but the draft cites none of it.
+
+    ``REFUSE_SOLUTION`` may answer without KB footnotes (brief refusal + one hint).
+    Handoffs never reach this check. Empty ``used`` with no materials is fine.
+    """
+    if not materials:
+        return False
+    if assistance_mode is AssistanceMode.REFUSE_SOLUTION:
+        return False
+    return not _cited_materials(materials, used)
+
+
 def _validated_topic(
     raw_topic: str | None,
     *,
@@ -501,11 +622,10 @@ def _cited_materials(
     materials: tuple[KbMaterial, ...],
     used: tuple[int, ...],
 ) -> tuple[KbMaterial, ...]:
-    if used:
-        cited = tuple(materials[index - 1] for index in used if 1 <= index <= len(materials))
-        if cited:
-            return cited
-    return materials
+    """Return only explicitly cited extracts — never fall back to citing all retrieved."""
+    if not used:
+        return ()
+    return tuple(materials[index - 1] for index in used if 1 <= index <= len(materials))
 
 
 def _material_label(material: KbMaterial) -> str:

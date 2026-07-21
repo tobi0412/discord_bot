@@ -42,6 +42,13 @@ Responsibilities:
 - on mixed admin+tutor messages, answer **only** the pedagogical slice and publish that fragment separately (strip admin date/rule leakage before publish);
 - return `handoff_required=true` when the message is admin, feedback, subject change, out of scope, low confidence, mixed intent beyond this specialist, or crisis — triggering **A1** to re-route.
 
+Citation honesty:
+
+- `used` must list the 1-based indices of retrieved extracts that grounded the answer.
+- Publish `Fuente: KB Store / …` **only** for those cited extracts.
+- Never fall back to citing every retrieved material when `used` is empty.
+- If material was retrieved and the draft still has no valid citation after one revise (except `refuse_solution` refusals and handoffs), fail closed with an ungrounded notice — do not invent a fuente list.
+
 `assistance_mode` behavior:
 
 - `normal`: regular pedagogical help.
@@ -145,7 +152,7 @@ behavior; pattern names document how the agent graph reasons.
 | Agent | Pattern | Caps / notes |
 | --- | --- | --- |
 | **A1** | Router / classifier | Structured route / subject choice; no tool loop, no planner |
-| **A2** | Bounded ReAct retrieval + light reflection | ≤ **3** `search_kb` rounds (`k=5` per call); hard graph recursion bound; early stop on `TutorAnswerArguments` / handoff; after draft: deterministic citation ⊆ retrieved + assistance-mode check → **at most one** revise (no second reflection loop) |
+| **A2** | Bounded ReAct retrieval + light reflection | ≤ **3** `search_kb` rounds (`k=5` per call); hard graph recursion bound; early stop on `TutorAnswerArguments` / handoff; after draft: deterministic citation ⊆ retrieved **and non-empty when material exists** (except `refuse_solution`) + assistance-mode check → **at most one** revise (no second reflection loop); empty `used` never cite-alls |
 | **A3** | Tool-using ReAct | Bounded Config field reads (at most one read per field); deterministic provenance render |
 | **A4** | Linear scheduled draft | `eligibility → draft → attach_opt_out → dispatch`; no tools, no reflection |
 | **A5** | Router / classifier (+ store) | Forced feedback axis classification; store write; no reasoning loop |

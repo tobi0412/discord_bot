@@ -38,18 +38,18 @@ def test_a4_graph_has_visible_linear_shape() -> None:
 
     assert set(graph.nodes) == {
         START,
-        "eligibility",
-        "draft",
-        "attach_opt_out",
-        "dispatch",
+        "a4_eligibility",
+        "a4_draft",
+        "a4_attach_opt_out",
+        "a4_dispatch",
         END,
     }
     assert {(edge.source, edge.target) for edge in graph.edges} == {
-        (START, "eligibility"),
-        ("eligibility", "draft"),
-        ("draft", "attach_opt_out"),
-        ("attach_opt_out", "dispatch"),
-        ("dispatch", END),
+        (START, "a4_eligibility"),
+        ("a4_eligibility", "a4_draft"),
+        ("a4_draft", "a4_attach_opt_out"),
+        ("a4_attach_opt_out", "a4_dispatch"),
+        ("a4_dispatch", END),
     }
 
 

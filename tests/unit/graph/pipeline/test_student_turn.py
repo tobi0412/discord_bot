@@ -368,7 +368,18 @@ async def test_current_message_code_is_absent_from_runtime_trace_metadata(
         "assistance_mode",
         "outcome",
         "crisis_level",
+        "agent_id",
+        "routing_kind",
+        "specialist_targets",
+        "citation_count",
+        "critique_passed",
+        "config_fields_read",
+        "feedback_axes",
+        "hostile",
+        "eligible_count",
     }
+    assert "agent_id" in run_tree.metadata
+    assert all(isinstance(value, str) for value in run_tree.metadata.values())
 
 
 def _unsupported_code_rejection() -> InputExtractionRejected:

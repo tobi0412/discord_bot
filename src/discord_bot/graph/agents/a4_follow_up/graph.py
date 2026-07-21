@@ -35,15 +35,15 @@ def build_a4_graph() -> CompiledStateGraph[A4State, A4Context, A4State, A4State]
         A4State,
         context_schema=A4Context,
     )
-    graph.add_node("eligibility", eligibility_node)
-    graph.add_node("draft", draft_node)
-    graph.add_node("attach_opt_out", attach_opt_out_node)
-    graph.add_node("dispatch", dispatch_node)
-    graph.add_edge(START, "eligibility")
-    graph.add_edge("eligibility", "draft")
-    graph.add_edge("draft", "attach_opt_out")
-    graph.add_edge("attach_opt_out", "dispatch")
-    graph.add_edge("dispatch", END)
+    graph.add_node("a4_eligibility", eligibility_node)
+    graph.add_node("a4_draft", draft_node)
+    graph.add_node("a4_attach_opt_out", attach_opt_out_node)
+    graph.add_node("a4_dispatch", dispatch_node)
+    graph.add_edge(START, "a4_eligibility")
+    graph.add_edge("a4_eligibility", "a4_draft")
+    graph.add_edge("a4_draft", "a4_attach_opt_out")
+    graph.add_edge("a4_attach_opt_out", "a4_dispatch")
+    graph.add_edge("a4_dispatch", END)
     return graph.compile()
 
 

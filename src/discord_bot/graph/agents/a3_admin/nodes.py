@@ -27,6 +27,10 @@ from discord_bot.graph.agents.a3_admin.tools import (
     DeferAdminArguments,
     GetConfigFieldArguments,
 )
+from discord_bot.graph.langsmith_observability import (
+    ObservabilityOutcome,
+    attach_run_metadata,
+)
 from discord_bot.graph.tool_calling import invoke_tool_model
 
 MAX_CONFIG_FIELD_READS = len(ConfigStoreField)
@@ -203,18 +207,22 @@ def render_node(state: A3State, runtime: Runtime[A3Context]) -> dict[str, Specia
     message = _latest_human_message(state)
     defer_reason = state.get("defer_reason")
     lookups = state.get("lookups", ())
+    fields_read = ",".join(lookup.field.value for lookup in lookups)
     if defer_reason is AdminDeferReason.PERSONAL_ADMIN_CASE:
         reply = SpecialistReply(
             body=_personal_case_reply(),
             handoff_required=False,
         )
+        outcome = ObservabilityOutcome.OK
     elif defer_reason is AdminDeferReason.OUT_OF_SCOPE and not _has_admin_query_signals(message):
         reply = SpecialistReply(body="", handoff_required=True)
+        outcome = ObservabilityOutcome.SKIPPED
     elif not lookups:
         reply = SpecialistReply(
             body=_unavailable_reply(),
             handoff_required=False,
         )
+        outcome = ObservabilityOutcome.UNAVAILABLE
     else:
         reply = SpecialistReply(
             body=_config_reply(
@@ -223,6 +231,12 @@ def render_node(state: A3State, runtime: Runtime[A3Context]) -> dict[str, Specia
             ),
             handoff_required=False,
         )
+        outcome = ObservabilityOutcome.OK
+    attach_run_metadata(
+        agent_id="a3",
+        config_fields_read=fields_read,
+        outcome=outcome,
+    )
     return {"reply": reply}
 
 

@@ -57,33 +57,45 @@ def build_a2_graph(
         A2State,
         context_schema=A2Context,
     )
-    graph.add_node("model", model_node)
-    graph.add_node("tools", ToolNode([search_kb], handle_tool_errors=False))
-    graph.add_node("collect", collect_tool_results)
-    graph.add_node("answer", answer_node)
-    graph.add_node("critique", critique_node)
-    graph.add_node("revise", revise_node)
-    graph.add_node("finalize", finalize_node)
-    graph.add_edge(START, "model")
+    graph.add_node("a2_model", model_node)
+    graph.add_node("a2_tools", ToolNode([search_kb], handle_tool_errors=False))
+    graph.add_node("a2_collect", collect_tool_results)
+    graph.add_node("a2_answer", answer_node)
+    graph.add_node("a2_critique", critique_node)
+    graph.add_node("a2_revise", revise_node)
+    graph.add_node("a2_finalize", finalize_node)
+    graph.add_edge(START, "a2_model")
     graph.add_conditional_edges(
-        "model",
+        "a2_model",
         route_after_model,
-        ["tools", "critique", "answer", "finalize"],
+        {
+            "tools": "a2_tools",
+            "critique": "a2_critique",
+            "answer": "a2_answer",
+            "finalize": "a2_finalize",
+        },
     )
-    graph.add_edge("tools", "collect")
+    graph.add_edge("a2_tools", "a2_collect")
     graph.add_conditional_edges(
-        "collect",
+        "a2_collect",
         route_after_collect,
-        ["model", "answer", "finalize"],
+        {
+            "model": "a2_model",
+            "answer": "a2_answer",
+            "finalize": "a2_finalize",
+        },
     )
-    graph.add_edge("answer", "critique")
+    graph.add_edge("a2_answer", "a2_critique")
     graph.add_conditional_edges(
-        "critique",
+        "a2_critique",
         route_after_critique,
-        ["revise", "finalize"],
+        {
+            "revise": "a2_revise",
+            "finalize": "a2_finalize",
+        },
     )
-    graph.add_edge("revise", "finalize")
-    graph.add_edge("finalize", END)
+    graph.add_edge("a2_revise", "a2_finalize")
+    graph.add_edge("a2_finalize", END)
     return graph.compile(checkpointer=checkpointer)
 
 

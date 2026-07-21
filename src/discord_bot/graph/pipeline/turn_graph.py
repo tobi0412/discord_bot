@@ -71,6 +71,7 @@ from discord_bot.graph.agents.a1_coordinator import A1Coordinator
 from discord_bot.graph.agents.specialist import SpecialistRegistry
 from discord_bot.graph.langsmith_observability import (
     ObservabilityOutcome,
+    ObservabilityRoutingKind,
     attach_run_metadata,
     worst_observability_outcome,
 )
@@ -111,6 +112,12 @@ class AgentRoutingDecomposition:
     def routing_outcome(self) -> ObservabilityOutcome:
         return ObservabilityOutcome.OK
 
+    def routing_kind(self) -> ObservabilityRoutingKind:
+        return ObservabilityRoutingKind.DECOMPOSITION
+
+    def specialist_target_ids(self) -> str:
+        return ",".join(task.target.value for task in self.sub_tasks)
+
 
 @dataclass(frozen=True, slots=True)
 class AgentRoutingBoundary:
@@ -137,6 +144,12 @@ class AgentRoutingBoundary:
 
     def routing_outcome(self) -> ObservabilityOutcome:
         return ObservabilityOutcome.SKIPPED
+
+    def routing_kind(self) -> ObservabilityRoutingKind:
+        return ObservabilityRoutingKind.BOUNDARY
+
+    def specialist_target_ids(self) -> str:
+        return ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +178,12 @@ class AgentRoutingDirect:
 
     def routing_outcome(self) -> ObservabilityOutcome:
         return ObservabilityOutcome.OK
+
+    def routing_kind(self) -> ObservabilityRoutingKind:
+        return ObservabilityRoutingKind.STICKY
+
+    def specialist_target_ids(self) -> str:
+        return self.specialist.value
 
 
 AgentRoutingResult = AgentRoutingDecomposition | AgentRoutingBoundary | AgentRoutingDirect
@@ -394,7 +413,16 @@ async def a1_router(state: TurnState, runtime: Runtime[Context]) -> dict[str, An
         )
 
     routing = await _op()
-    attach_run_metadata(outcome=routing.routing_outcome())
+    attach_run_metadata(
+        agent_id="a1",
+        routing_kind=(
+            ObservabilityRoutingKind.HANDOFF_REROUTE
+            if rerouted and isinstance(routing, AgentRoutingDecomposition)
+            else routing.routing_kind()
+        ),
+        specialist_targets=routing.specialist_target_ids(),
+        outcome=routing.routing_outcome(),
+    )
     updates: dict[str, Any] = {
         "routing": routing,
         "sub_tasks": routing.reported_sub_tasks(),
@@ -454,6 +482,7 @@ def _make_worker(target: ActiveSpecialist) -> Any:
         specialist = ctx.specialists.get(target)
         if specialist is None:
             attach_run_metadata(
+                agent_id=target.value,
                 assistance_mode=assistance_mode,
                 outcome=ObservabilityOutcome.UNAVAILABLE,
             )
@@ -471,6 +500,7 @@ def _make_worker(target: ActiveSpecialist) -> Any:
             validated_code=ctx.validated_code if target is ActiveSpecialist.TUTOR else None,
         )
         attach_run_metadata(
+            agent_id=target.value,
             assistance_mode=assistance_mode,
             outcome=(
                 ObservabilityOutcome.SKIPPED

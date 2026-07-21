@@ -29,6 +29,7 @@ from discord_bot.graph.agents.a2_tutor import (
     NO_MATERIAL_BODY,
     RETRIEVAL_UNAVAILABLE_BODY,
     UNAVAILABLE_BODY,
+    UNGROUNDED_BODY,
     A2Context,
     A2TutorAgent,
     TutorAnswerArguments,
@@ -160,21 +161,28 @@ def _answer(
 
 async def test_a2_graph_exposes_bounded_react_and_reflection_nodes() -> None:
     graph = build_a2_graph(InMemorySaver()).get_graph()
-    assert {"model", "tools", "collect", "answer", "critique", "revise", "finalize"} <= set(
-        graph.nodes
-    )
+    assert {
+        "a2_model",
+        "a2_tools",
+        "a2_collect",
+        "a2_answer",
+        "a2_critique",
+        "a2_revise",
+        "a2_finalize",
+    } <= set(graph.nodes)
     edges = {(edge.source, edge.target) for edge in graph.edges}
     assert {
-        ("__start__", "model"),
-        ("model", "tools"),
-        ("tools", "collect"),
-        ("collect", "model"),
-        ("collect", "answer"),
-        ("answer", "critique"),
-        ("critique", "revise"),
-        ("critique", "finalize"),
-        ("revise", "finalize"),
-        ("finalize", "__end__"),
+        ("__start__", "a2_model"),
+        ("a2_model", "a2_tools"),
+        ("a2_tools", "a2_collect"),
+        ("a2_collect", "a2_model"),
+        ("a2_collect", "a2_answer"),
+        ("a2_collect", "a2_finalize"),
+        ("a2_answer", "a2_critique"),
+        ("a2_critique", "a2_revise"),
+        ("a2_critique", "a2_finalize"),
+        ("a2_revise", "a2_finalize"),
+        ("a2_finalize", "__end__"),
     } <= edges
 
 
@@ -418,6 +426,60 @@ async def test_invalid_citation_triggers_one_revise_then_finalize() -> None:
     assert reply.body.startswith("Borrador revisado.")
     assert "No debería usarse" not in reply.body
     assert len(model.responses) == 1  # unused third answer remains
+
+
+async def test_empty_used_with_retrieved_materials_never_cites_all() -> None:
+    """Honest citations: empty used must not invent a multi-material Fuente footer."""
+    kb = await _seeded_kb()
+    model = FakeToolCallingChatModel(
+        [
+            tool_call("search_kb", {"query": "continuidad"}),
+            _answer(body="Explicación sin anclar.", used=[], topic="continuidad"),
+            # Revise still leaves used empty → ungrounded, no cite-all.
+            _answer(
+                body="Sigo sin citar extractos.",
+                used=[],
+                topic="continuidad",
+                call_id="answer-2",
+            ),
+        ]
+    )
+    tutor = A2TutorAgent(
+        chat_model=model,  # type: ignore[arg-type]
+        kb_store=kb,
+        vector_store=await _seeded_vector_store(),
+        embedding_client=RecordingEmbeddingClient(),
+    )
+
+    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
+
+    assert reply.body == UNGROUNDED_BODY
+    assert "Fuente:" not in reply.body
+
+
+async def test_nonempty_used_cites_only_selected_materials() -> None:
+    kb = await _seeded_kb()
+    model = FakeToolCallingChatModel(
+        [
+            tool_call("search_kb", {"query": "continuidad"}),
+            _answer(
+                body="La continuidad se define así.",
+                used=[1],
+                topic="continuidad",
+            ),
+        ]
+    )
+    tutor = A2TutorAgent(
+        chat_model=model,  # type: ignore[arg-type]
+        kb_store=kb,
+        vector_store=await _seeded_vector_store(),
+        embedding_client=RecordingEmbeddingClient(),
+    )
+
+    reply = await tutor.handle(subject_id=SUBJECT, message="¿Qué es continuidad?")
+
+    assert reply.body.startswith("La continuidad se define así.")
+    assert "\n\nFuente: KB Store /" in reply.body
 
 
 async def test_refuse_solution_direct_answer_without_kb_search_publishes_draft() -> None:

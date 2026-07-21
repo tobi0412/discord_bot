@@ -25,16 +25,16 @@ def test_a1_graph_has_visible_linear_routing_nodes() -> None:
 
     assert set(graph.nodes) == {
         "__start__",
-        "heuristic_hints",
-        "classify_or_decompose",
-        "boundary_or_route",
+        "a1_heuristic_hints",
+        "a1_classify_or_decompose",
+        "a1_boundary_or_route",
         "__end__",
     }
     assert {(edge.source, edge.target) for edge in graph.edges} == {
-        ("__start__", "heuristic_hints"),
-        ("heuristic_hints", "classify_or_decompose"),
-        ("classify_or_decompose", "boundary_or_route"),
-        ("boundary_or_route", "__end__"),
+        ("__start__", "a1_heuristic_hints"),
+        ("a1_heuristic_hints", "a1_classify_or_decompose"),
+        ("a1_classify_or_decompose", "a1_boundary_or_route"),
+        ("a1_boundary_or_route", "__end__"),
     }
 
 

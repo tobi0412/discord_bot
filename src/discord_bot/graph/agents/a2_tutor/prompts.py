@@ -15,6 +15,11 @@ UNAVAILABLE_BODY = (
     "No puedo preparar una explicación en este momento. Volvé a intentarlo en unos minutos."
 )
 
+UNGROUNDED_BODY = (
+    "Encontré material de la cátedra, pero no pude anclar la respuesta a un extracto "
+    "concreto. Reformulá la pregunta o consultá los apuntes / a tu docente."
+)
+
 RETRIEVAL_UNAVAILABLE_BODY = (
     "No puedo recuperar material de la cátedra en este momento. Volvé a intentarlo en unos minutos."
 )
@@ -32,9 +37,12 @@ _REACT_SYSTEM = (
     "explicación: no menciones fechas, parciales ni que 'otro agente' o lo admin "
     "lo atiende otro lado. handoff=true solo si el mensaje NO tiene contenido "
     "pedagógico (puro admin, feedback de la cursada, fuera del alcance de la materia "
-    "o riesgo personal); en ese caso body debe estar vacío. used contiene los "
-    "números de extracto utilizados. topic es una frase corta sin código sobre el "
-    "tema trabajado, o null."
+    "o riesgo personal); en ese caso body debe estar vacío. Cuando respondés con "
+    "extractos recuperados, used debe listar al menos un número de extracto que "
+    "hayas usado de verdad (nunca inventes citas ni dejes used vacío si hay "
+    "material). used vacío solo si handoff=true o si rechazás una solución sin "
+    "apoyarte en extractos. topic es una frase corta sin código sobre el tema "
+    "trabajado, o null."
 )
 
 _ANSWER_SYSTEM = (
@@ -49,17 +57,21 @@ _ANSWER_SYSTEM = (
     "directo con esa explicación: no menciones fechas, parciales ni que lo admin "
     "lo atiende otro agente. handoff=true solo si el mensaje NO tiene contenido "
     "pedagógico (puro admin, feedback de la cursada, fuera del alcance de la materia "
-    "o riesgo personal); en ese caso body debe estar vacío. used contiene los "
-    "números de extracto utilizados. topic es una frase corta sin código sobre el "
-    "tema trabajado, o null."
+    "o riesgo personal); en ese caso body debe estar vacío. Cuando respondés con "
+    "extractos recuperados, used debe listar al menos un número de extracto que "
+    "hayas usado de verdad (nunca inventes citas ni dejes used vacío si hay "
+    "material). used vacío solo si handoff=true o si rechazás una solución sin "
+    "apoyarte en extractos. topic es una frase corta sin código sobre el tema "
+    "trabajado, o null."
 )
 
 _REVISE_SYSTEM = (
     "Revisá el borrador del tutor según la crítica. Corregí citas, modo de asistencia "
     "y pedagogía. Seguí respondiendo SOLO con extractos recuperados; no inventes "
-    "fuentes. Si el borrador menciona fechas administrativas o disclaimers de "
-    "enrutamiento, eliminálos y dejá solo la explicación pedagógica. Debés producir "
-    "exactamente un TutorAnswerArguments."
+    "fuentes. Si hay extractos disponibles y la crítica pide citas, used debe listar "
+    "al menos un índice válido. Si el borrador menciona fechas administrativas o "
+    "disclaimers de enrutamiento, eliminálos y dejá solo la explicación pedagógica. "
+    "Debés producir exactamente un TutorAnswerArguments."
 )
 
 _MODE_INSTRUCTIONS: dict[AssistanceMode, str] = {

@@ -30,13 +30,13 @@ def build_a5_graph(
         A5State,
         context_schema=A5Context,
     )
-    graph.add_node("normalize", normalize_node)
-    graph.add_node("classify", classify_node)
-    graph.add_node("store_or_reject", store_or_reject_node)
-    graph.add_edge(START, "normalize")
-    graph.add_edge("normalize", "classify")
-    graph.add_edge("classify", "store_or_reject")
-    graph.add_edge("store_or_reject", END)
+    graph.add_node("a5_normalize", normalize_node)
+    graph.add_node("a5_classify", classify_node)
+    graph.add_node("a5_store_or_reject", store_or_reject_node)
+    graph.add_edge(START, "a5_normalize")
+    graph.add_edge("a5_normalize", "a5_classify")
+    graph.add_edge("a5_classify", "a5_store_or_reject")
+    graph.add_edge("a5_store_or_reject", END)
     return graph.compile(checkpointer=checkpointer)
 
 
