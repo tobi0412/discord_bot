@@ -6,9 +6,9 @@ from datetime import UTC, datetime, time, timedelta
 
 import discord
 
+from discord_bot.adapters.discord.crisis_thread_buttons import encode_crisis_thread_custom_id
 from discord_bot.adapters.discord.crisis_thread_gateway import DiscordCrisisThreadGateway
 from discord_bot.domain.crisis import (
-    CRISIS_THREAD_COMMANDS_FOOTER,
     CrisisDmHistoryFetched,
     CrisisPackage,
     CrisisThreadCreated,
@@ -195,9 +195,17 @@ async def test_create_thread_uses_registered_teacher_crisis_channel() -> None:
     assert content.startswith("<@&2002> <@&2003> — **Nuevo caso de crisis**")
     assert "Crisis case: case-1" in content
     assert "Estudiante: <@42> (Lucas QA) — ID: 42" in content
-    assert CRISIS_THREAD_COMMANDS_FOOTER in content
-    assert "@bot ampliar-historial-dm" in content
-    assert "@bot cerrar-caso" in content
+    assert "<t:1783425600:F> (<t:1783425600:R>)" in content
+    assert "@bot ampliar-historial-dm" not in content
+    assert "@bot cerrar-caso" not in content
+    view = parent.thread.sent[0]["view"]
+    labels = [item.label for item in view.children]  # type: ignore[attr-defined]
+    custom_ids = [item.custom_id for item in view.children]  # type: ignore[attr-defined]
+    assert labels == ["Ampliar historial DM", "Cerrar caso"]
+    assert custom_ids == [
+        encode_crisis_thread_custom_id(case_id="case-1", action="expand"),
+        encode_crisis_thread_custom_id(case_id="case-1", action="close"),
+    ]
     assert parent.thread.sent[0]["allowed_mentions"].users is True
     assert parent.thread.sent[0]["allowed_mentions"].roles is True
     assert "student: No puedo seguir" in content
@@ -215,7 +223,7 @@ async def test_create_thread_falls_back_when_member_not_in_guild() -> None:
     assert "Estudiante: <@42> — ID: 42 (no encontrado en el servidor)" in content
 
 
-async def test_update_thread_does_not_ping_staff_or_repeat_command_footer() -> None:
+async def test_update_thread_does_not_ping_staff_or_attach_action_buttons() -> None:
     thread = FakeThread(thread_id=9001)
     client = FakeDiscordClient()
     client.channels[9001] = thread
@@ -230,7 +238,9 @@ async def test_update_thread_does_not_ping_staff_or_repeat_command_footer() -> N
     content = str(thread.sent[0]["content"])
     assert content.startswith("Crisis case update: case-1")
     assert "Nuevo caso de crisis" not in content
-    assert CRISIS_THREAD_COMMANDS_FOOTER not in content
+    assert "view" not in thread.sent[0]
+    assert "@bot ampliar-historial-dm" not in content
+    assert "@bot cerrar-caso" not in content
     assert "Actualización" in content
 
 
@@ -298,7 +308,7 @@ async def test_publish_case_closed_notice_posts_confirmation() -> None:
     assert "cerrado correctamente" in content
     assert "case-1" in content
     assert "<@teacher-1>" in content
-    assert hold_until.isoformat() in content
+    assert "<t:1784030400:F> (<t:1784030400:R>)" in content
     assert thread.sent[0]["allowed_mentions"].users is True
 
 

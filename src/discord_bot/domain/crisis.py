@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
+from discord_bot.domain.discord_markup import discord_timestamp_full_and_relative
 from discord_bot.domain.models import (
     CrisisCaseId,
     CrisisLevel,
@@ -32,12 +33,6 @@ CRISIS_SUPPORT_BODY = (
 CRISIS_THREAD_EXPAND_DM_COMMAND = "@bot ampliar-historial-dm"
 CRISIS_THREAD_CLOSE_COMMAND = "@bot cerrar-caso"
 
-CRISIS_THREAD_COMMANDS_FOOTER = (
-    "Comandos en este hilo:\n"
-    f"• {CRISIS_THREAD_EXPAND_DM_COMMAND} — historial DM del estudiante\n"
-    f"• {CRISIS_THREAD_CLOSE_COMMAND} — cerrar el caso activo"
-)
-
 
 def format_crisis_case_closed_notice(
     *,
@@ -49,7 +44,8 @@ def format_crisis_case_closed_notice(
     return (
         f"Caso **{case_id}** cerrado correctamente.\n"
         f"Cerrado por: <@{closed_by_user_id}>\n"
-        f"Hold de seguridad activo hasta: {safety_hold_until.isoformat()}\n"
+        f"Hold de seguridad activo hasta: "
+        f"{discord_timestamp_full_and_relative(safety_hold_until)}\n"
         "El seguimiento proactivo permanece en pausa hasta esa fecha."
     )
 
@@ -141,6 +137,7 @@ class CrisisThreadCommandRequest:
     requester_user_id: UserId
     body: str
     requested_at: datetime
+    expected_case_id: CrisisCaseId | None = None
 
 
 @dataclass(frozen=True, slots=True)

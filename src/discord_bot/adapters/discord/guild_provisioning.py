@@ -83,7 +83,8 @@ TEACHER_CRISIS_CHANNEL_GUIDANCE = ChannelGuidance(
     topic="Escalaciones de crisis: un hilo por caso activo.",
     instruction=(
         "**Crisis docente.** El bot crea o actualiza un hilo por caso activo. "
-        "Dentro del hilo: `@bot ampliar-historial-dm` y `@bot cerrar-caso`."
+        "En el hilo usá los botones **Ampliar historial DM** y **Cerrar caso** "
+        "(también funcionan `@bot ampliar-historial-dm` y `@bot cerrar-caso`)."
     ),
 )
 

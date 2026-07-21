@@ -363,6 +363,34 @@ async def test_thread_command_empty_dm_history_is_published_and_audited() -> Non
     ]
 
 
+async def test_thread_command_rejects_mismatched_expected_case_id() -> None:
+    existing = CrisisCase(
+        case_id=CASE_ID,
+        user_id=USER,
+        subject_id=SUBJECT,
+        crisis_level=CrisisLevel.SELF_HARM_EXPLICIT,
+        opened_at=NOW,
+        thread_ref=THREAD_REF,
+    )
+    store = FakeCrisisCaseStore(active_case=existing)
+    gateway = FakeCrisisThreadGateway()
+    protocol = CrisisEscalationProtocol(case_store=store, thread_gateway=gateway)
+
+    result = await protocol.handle_thread_text_command(
+        CrisisThreadCommandRequest(
+            thread_ref=THREAD_REF,
+            requester_user_id=UserId("teacher-1"),
+            body="@bot cerrar-caso",
+            requested_at=NOW,
+            expected_case_id=CrisisCaseId("other-case"),
+        ),
+    )
+
+    assert result == CrisisThreadCommandIgnored(reason="crisis_case_mismatch")
+    assert store.active_case is existing
+    assert gateway.published_closed_notices == []
+
+
 async def test_thread_command_closes_active_case_and_records_hold_audit() -> None:
     existing = CrisisCase(
         case_id=CASE_ID,

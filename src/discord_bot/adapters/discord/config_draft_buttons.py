@@ -153,17 +153,16 @@ def build_config_draft_view(
             )
         )
     else:
-        if count <= 3:
-            for field in pending_fields:
-                view.add_item(
-                    _draft_button(
-                        style=discord.ButtonStyle.primary,
-                        label=_BUTTON_LABEL[field],
-                        subject_id=subject_id,
-                        draft_id=draft_id,
-                        action=field.value,
-                    )
+        for field in pending_fields:
+            view.add_item(
+                _draft_button(
+                    style=discord.ButtonStyle.primary,
+                    label=_BUTTON_LABEL[field],
+                    subject_id=subject_id,
+                    draft_id=draft_id,
+                    action=field.value,
                 )
+            )
         view.add_item(
             _draft_button(
                 style=discord.ButtonStyle.success,

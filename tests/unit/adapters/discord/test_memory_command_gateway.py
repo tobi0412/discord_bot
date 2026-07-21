@@ -84,7 +84,7 @@ async def test_mi_historial_summarizes_own_memory_only() -> None:
 
     assert "límites y continuidad" in reply
     assert "tutoría pedagógica" in reply
-    assert "2026-07-08 15:30" in reply
+    assert "<t:1783524600:R>" in reply
     assert "/borrar-historial" in reply
 
 

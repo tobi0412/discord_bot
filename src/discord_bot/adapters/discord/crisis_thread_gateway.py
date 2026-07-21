@@ -16,8 +16,8 @@ from discord_bot.adapters.discord._discord_shims import (
     discord_error_reason,
     parse_snowflake,
 )
+from discord_bot.adapters.discord.crisis_thread_buttons import build_crisis_thread_view
 from discord_bot.domain.crisis import (
-    CRISIS_THREAD_COMMANDS_FOOTER,
     CrisisDmHistoryFetched,
     CrisisDmHistoryFetchResult,
     CrisisDmHistoryMessage,
@@ -33,6 +33,10 @@ from discord_bot.domain.crisis import (
     GatewayFailed,
     GatewayUnavailable,
     format_crisis_case_closed_notice,
+)
+from discord_bot.domain.discord_markup import (
+    discord_timestamp,
+    discord_timestamp_full_and_relative,
 )
 from discord_bot.domain.models import (
     CrisisCaseId,
@@ -133,10 +137,10 @@ class DiscordCrisisThreadGateway(CrisisThreadGateway, CrisisDmHistoryReader):
                 package,
                 student_line=student_line,
                 staff_alert=_staff_alert_prefix(registration),
-                include_commands=True,
             )
             await thread.send(
                 body,
+                view=build_crisis_thread_view(case_id=str(package.case_id)),
                 allowed_mentions=discord.AllowedMentions(users=True, roles=True),
             )
         except Exception as exc:
@@ -362,7 +366,6 @@ def _format_package(
     title: str = "Crisis case",
     student_line: str | None = None,
     staff_alert: str | None = None,
-    include_commands: bool = False,
 ) -> str:
     user_line = student_line or f"Estudiante: <@{package.user_id}> — ID: {package.user_id}"
     sections = [
@@ -372,7 +375,7 @@ def _format_package(
         user_line,
         f"Level: {package.crisis_level}",
         f"Origin: {package.origin_visibility}",
-        f"Occurred at: {package.occurred_at.isoformat()}",
+        f"Occurred at: {discord_timestamp_full_and_relative(package.occurred_at)}",
         "",
         f"Trigger message:\n{package.trigger_message}",
         "",
@@ -380,8 +383,6 @@ def _format_package(
         "",
         f"Current session transcript:\n{package.session_transcript}",
     ]
-    if include_commands:
-        sections.extend(["", CRISIS_THREAD_COMMANDS_FOOTER])
     return "\n".join(sections)
 
 
@@ -438,12 +439,13 @@ def _format_expansion(expansion: CrisisTranscriptExpansion) -> str:
         f"Estudiante: <@{expansion.user_id}> — ID: {expansion.user_id}\n"
         f"Solicitado por: <@{expansion.requested_by_user_id}> "
         f"— ID: {expansion.requested_by_user_id}\n"
-        f"Requested at: {expansion.requested_at.isoformat()}\n"
+        f"Requested at: {discord_timestamp_full_and_relative(expansion.requested_at)}\n"
     )
     if not expansion.messages:
         return f"{header}\nNo hay mensajes de DM disponibles."
     lines = [
-        f"[{message.occurred_at.isoformat()}] {message.author_label}: {message.content}"
+        f"[{discord_timestamp(message.occurred_at, style='f')}] "
+        f"{message.author_label}: {message.content}"
         for message in expansion.messages
     ]
     return f"{header}\n" + "\n".join(lines)

@@ -17,6 +17,7 @@ from discord_bot.adapters.discord.config_draft_buttons import (
     handle_config_draft_component,
     view_for_config_reply,
 )
+from discord_bot.adapters.discord.crisis_thread_buttons import handle_crisis_thread_component
 from discord_bot.adapters.discord.subject_switch_command_gateway import (
     SUBJECT_SWITCH_NO_ELIGIBLE_REPLY,
     SubjectSwitchCommandGateway,
@@ -32,6 +33,7 @@ from discord_bot.domain.crisis import (
     CRISIS_SUPPORT_BODY,
     CrisisPackage,
 )
+from discord_bot.domain.discord_markup import discord_timestamp
 from discord_bot.domain.models import OriginVisibility, UserId
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.feedback_intake import FeedbackIntake
@@ -130,9 +132,7 @@ def _summary_reply(snapshot: StmSnapshot) -> str:
         )
         lines.append(f"- Conversación activa: {label}")
     if snapshot.last_turn_at is not None:
-        lines.append(
-            f"- Última interacción: {snapshot.last_turn_at.strftime('%Y-%m-%d %H:%M')} UTC"
-        )
+        lines.append(f"- Última interacción: {discord_timestamp(snapshot.last_turn_at, style='R')}")
     if len(lines) == 1:
         return NO_MEMORY_REPLY
     lines.append("Podés borrar esto cuando quieras con /borrar-historial.")
@@ -270,9 +270,15 @@ class SlashCommandIngress:
 
     async def handle_component_interaction(self, interaction: discord.Interaction) -> bool:
         """Route component interactions owned by this ingress. True if handled."""
-        return await handle_config_draft_component(
+        if await handle_config_draft_component(
             interaction,
             gateway=self._teacher_gateway,
+        ):
+            return True
+        return await handle_crisis_thread_component(
+            interaction,
+            subject_registry=self._subject_registry,
+            crisis_escalation=self._crisis_escalation,
         )
 
     def register_teacher_commands(self, tree: app_commands.CommandTree) -> None:

@@ -423,6 +423,7 @@ async def test_digest_with_no_entries_reports_empty_period() -> None:
     digest = await service.build(subject_id=SUBJECT)
 
     assert "Sin feedback" in digest
+    assert "<t:1782864000:D> a <t:1783468800:D>" in digest
 
 
 async def test_digest_window_excludes_older_entries() -> None:

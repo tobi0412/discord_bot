@@ -98,6 +98,8 @@ class CrisisEscalationProtocol:
         case = await self._case_store.find_active_case_by_thread_ref(request.thread_ref)
         if case is None:
             return CrisisThreadCommandIgnored(reason="inactive_crisis_thread")
+        if request.expected_case_id is not None and case.case_id != request.expected_case_id:
+            return CrisisThreadCommandIgnored(reason="crisis_case_mismatch")
 
         if command == CLOSE_CASE_COMMAND:
             safety_hold_until = request.requested_at + DEFAULT_SAFETY_HOLD_AFTER_CLOSE

@@ -575,8 +575,12 @@ Restricted audit record for a `crisis_transcript_expansion_request`, capturing w
 _Avoid_: duplicated transcript archive, unaudited crisis history access
 
 **crisis_thread_text_command**:
-Teacher text command posted inside an active `teacher_crisis_thread` to request crisis-only actions. In v1, `@bot ampliar-historial-dm` requests full same-subject DM history expansion and `@bot cerrar-caso` closes the active crisis case; both are scoped to the thread's `Crisis case`, not a general Discord command surface, and do not fetch or publish public-channel interactions.
+Teacher text command posted inside an active `teacher_crisis_thread` to request crisis-only actions. In v1, `@bot ampliar-historial-dm` requests full same-subject DM history expansion and `@bot cerrar-caso` closes the active crisis case; both remain as text fallbacks for the primary thread buttons (**Ampliar historial DM**, **Cerrar caso** with confirm). Commands are scoped to the thread's `Crisis case`, not a general Discord command surface, and do not fetch or publish public-channel interactions.
 _Avoid_: global slash command, public history command, out-of-thread transcript request, historial command outside crisis thread
+
+**crisis_thread_action_buttons**:
+Persistent Discord buttons on the initial teacher crisis package message that trigger the same restricted actions as `crisis_thread_text_command`. **Cerrar caso** requires an ephemeral confirm step before invoking close. Button `custom_id`s encode `case_id` and are handled via the component interaction router (not channel publishes).
+_Avoid_: OutboundDispatcher components for crisis, removing text-command fallback, confirm-less close
 
 **crisis_case_closure_audit**:
 Restricted audit metadata recorded when a teacher or assistant closes an active `Crisis case` from its `teacher_crisis_thread`: case id, requester, close time, and `safety_hold_until`. It does not store transcript content and is not learning memory, feedback, or analytics data.

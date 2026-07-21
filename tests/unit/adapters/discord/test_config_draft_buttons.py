@@ -63,7 +63,7 @@ def test_view_two_pending_has_individual_all_and_cancel() -> None:
     ]
 
 
-def test_view_overflow_only_confirm_all_and_cancel() -> None:
+def test_view_four_pending_has_individual_all_and_cancel() -> None:
     view = build_config_draft_view(
         subject_id="algebra",
         draft_id="draft-1",
@@ -75,4 +75,20 @@ def test_view_overflow_only_confirm_all_and_cancel() -> None:
         ),
     )
     labels = [item.label for item in view.children]  # type: ignore[attr-defined]
-    assert labels == ["Confirmar todo", "Cancelar"]
+    custom_ids = [item.custom_id for item in view.children]  # type: ignore[attr-defined]
+    assert labels == [
+        "Confirmar fecha",
+        "Confirmar reglas",
+        "Confirmar modalidad",
+        "Confirmar evaluable",
+        "Confirmar todo",
+        "Cancelar",
+    ]
+    assert custom_ids == [
+        "a6cfg:v1:algebra:draft-1:dates",
+        "a6cfg:v1:algebra:draft-1:rules",
+        "a6cfg:v1:algebra:draft-1:modality",
+        "a6cfg:v1:algebra:draft-1:active_evaluables",
+        "a6cfg:v1:algebra:draft-1:all:dates,rules,modality,active_evaluables",
+        "a6cfg:v1:algebra:draft-1:cancel",
+    ]

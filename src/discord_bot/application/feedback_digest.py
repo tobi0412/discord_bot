@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+from discord_bot.domain.discord_markup import discord_timestamp
 from discord_bot.domain.feedback import (
     FEEDBACK_STORAGE_AXES,
     FeedbackEntry,
@@ -50,7 +51,8 @@ def _digest_body(
 
     lines = [
         "Resumen de feedback voluntario "
-        f"({since.date().isoformat()} a {now.date().isoformat()}). "
+        f"({discord_timestamp(since.date(), style='D')} a "
+        f"{discord_timestamp(now.date(), style='D')}). "
         "Anónimo; no es una evaluación oficial."
     ]
     if not visible:
