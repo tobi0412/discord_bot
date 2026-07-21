@@ -8,6 +8,7 @@ import logging
 import sys
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -99,6 +100,7 @@ from discord_bot.graph.agents.a4_follow_up import A4FollowUpAgent
 from discord_bot.graph.agents.a5_feedback import A5FeedbackAgent
 from discord_bot.graph.agents.a6_curator import A6KnowledgeCurator
 from discord_bot.graph.agents.specialist import SpecialistRegistry
+from discord_bot.graph.date_reminder_cycle import DateReminderCycle
 from discord_bot.graph.memory.a6_draft_index import A6DraftIndex
 from discord_bot.graph.memory.dm_binding import StoreDmSubjectBinding
 from discord_bot.graph.memory.memory_admin import CheckpointerStudentMemoryAdmin
@@ -330,7 +332,10 @@ def build_live_discord_client(
     a1 = A1Coordinator(chat_model)
     output_policy = build_output_policy(config_store=config_store)
     session_memory = SessionMemory(store=store, saver=saver)
-    session_lifecycle = SessionLifecycle(session_memory=session_memory)
+    session_lifecycle = SessionLifecycle(
+        session_memory=session_memory,
+        timeout=timedelta(seconds=resolved.session_inactivity_timeout_seconds),
+    )
     dm_binding = StoreDmSubjectBinding(store=store)
     memory_admin = CheckpointerStudentMemoryAdmin(
         session_memory=session_memory,
@@ -412,9 +417,14 @@ def build_live_discord_client(
             session_lifecycle=session_lifecycle,
             follow_up_store=follow_up_store,
             crisis_case_store=crisis_case_store,
+            config_store=config_store,
             outbound_dispatcher=outbound_dispatcher,
             chat_model=chat_model,
             feedback_digest_service=feedback_digest_service,
+            a4_min_seconds_after_session=resolved.a4_min_seconds_after_session,
+            a4_max_seconds_after_session=resolved.a4_max_seconds_after_session,
+            a4_contact_interval_seconds=resolved.a4_contact_interval_seconds,
+            a4_opportunity_lookback_seconds=resolved.a4_opportunity_lookback_seconds,
         )
         provisioning = SubjectProvisioningService(
             subject_registry=subject_registry,
@@ -470,6 +480,7 @@ def build_live_discord_client(
             scheduler_tick=scheduler.tick,
             guild_join_handler=provisioning.on_guild_joined,
             guild_surface_sync_handler=provisioning.sync_guild_surfaces,
+            tick_interval_seconds=resolved.scheduler_tick_interval_seconds,
         )
 
     return StudentMentionDiscordClient.wired(
@@ -584,9 +595,14 @@ def _build_scheduler(
     session_lifecycle: SessionLifecycle,
     follow_up_store: FollowUpStore,
     crisis_case_store: CrisisCaseStore,
+    config_store: ConfigStore,
     outbound_dispatcher: OutboundDispatcher,
     chat_model: BaseChatModel,
     feedback_digest_service: FeedbackDigestService,
+    a4_min_seconds_after_session: float = 172_800.0,
+    a4_max_seconds_after_session: float = 432_000.0,
+    a4_contact_interval_seconds: float = 604_800.0,
+    a4_opportunity_lookback_seconds: float = 518_400.0,
 ) -> PeriodicAgentScheduler:
     follow_up_agent = A4FollowUpAgent(
         store=store,
@@ -594,6 +610,10 @@ def _build_scheduler(
         crisis_case_store=crisis_case_store,
         outbound_dispatcher=outbound_dispatcher,
         chat_model=chat_model,
+        contact_interval=timedelta(seconds=a4_contact_interval_seconds),
+        min_after_session=timedelta(seconds=a4_min_seconds_after_session),
+        max_after_session=timedelta(seconds=a4_max_seconds_after_session),
+        opportunity_lookback=timedelta(seconds=a4_opportunity_lookback_seconds),
     )
     return PeriodicAgentScheduler(
         subject_registry=subject_registry,
@@ -603,6 +623,13 @@ def _build_scheduler(
             session_lifecycle=session_lifecycle,
             a6_draft_index=A6DraftIndex(store),
             saver=saver,
+        ),
+        date_reminder_runner=DateReminderCycle(
+            store=store,
+            config_store=config_store,
+            follow_up_store=follow_up_store,
+            crisis_case_store=crisis_case_store,
+            outbound_dispatcher=outbound_dispatcher,
         ),
         follow_up_runner=follow_up_agent,
         digest_builder=feedback_digest_service,

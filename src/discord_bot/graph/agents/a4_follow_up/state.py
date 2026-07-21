@@ -28,6 +28,9 @@ class A4Context:
     chat_model: BaseChatModel | None
     now: datetime
     contact_interval: timedelta
+    min_after_session: timedelta
+    max_after_session: timedelta
+    opportunity_lookback: timedelta
 
 
 @dataclass(frozen=True, slots=True)

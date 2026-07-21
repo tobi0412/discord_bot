@@ -34,7 +34,7 @@ These are not agents:
 - `SafetyClassifier`: assigns `crisis_level` on every inbound student message on the parallel **`safety_monitor`** branch; also used by A2/A5 as a second barrier on their sub-tasks. Does not sequentially gate **`agent_routing`** — when crisis levels require it, **`OutputPolicy`** blocks substantive specialist publishes for that turn.
 - `MemoryStore`: owns STM, LTM, preferences, retention, and visibility labels.
 - `OutputPolicy`: assigns `assistance_mode`, blocks over-help, and prevents privacy leaks.
-- `Scheduler`: evaluates A4 opportunities 2-5 days after session close; runs weekly A5 digests and supports on-demand teacher digest triggers.
+- `Scheduler`: evaluates A4 opportunities 2-5 days after session close; runs soft Config date reminders (~30/7/1 day horizon bands) for opted-in DM-contactable students; runs weekly A5 digests and supports on-demand teacher digest triggers.
 - `CrisisCaseStore`: stores crisis state, teacher thread references, and restricted audit data, separate from learning memory.
 - `CrisisEscalationProtocol`: creates/updates private teacher crisis threads and handles audited crisis-only transcript expansion requests from those threads.
 - `OutboundDispatcher`: the only component that writes to Discord and records delivery failures.
@@ -78,7 +78,7 @@ Student controls:
 - `/borrar-historial` (ephemeral confirm before wipe)
 - `/restablecer-perfil` (ephemeral confirm before reset)
 - `/seguimiento activar`
-- `/seguimiento desactivar`
+- `/seguimiento-desactivar`
 - `/activar-dm`
 - `/cambiar-materia` (DM-only): overwrites the student's DM subject binding for later DM turns after re-validating eligibility. It does not run a student turn, does not write LTM, and does not affect in-guild routing. The command takes a `materia` string with Discord autocomplete (up to 25 prefix-filtered choices); eligibility is re-validated on bind so typed free text that is not an eligible `subject_id` is rejected.
 

@@ -44,3 +44,6 @@ class FollowUpStore(Protocol):
 
     async def reset_preferences(self, *, user_id: UserId, subject_id: SubjectId) -> None:
         """Delete the stored profile so the subject's defaults apply again."""
+
+    async def list_contactable(self, *, subject_id: SubjectId) -> tuple[UserId, ...]:
+        """Return users with explicit follow-up enabled and DM contactable for the subject."""

@@ -269,6 +269,10 @@ _Avoid_: feedback cron, digest_queue as public name
 Pipeline invoked by `Scheduler` (not Discord ingress). Runs A4 eligibility and dispatches one DM.
 _Avoid_: a4_cron, proactive_handler
 
+**date_reminder_cycle**:
+Sibling `Scheduler` tick (after retention sweep, before A4). Soft personal DMs for published Config Store date milestones in ~30/7/1-day horizon bands (catch-up + Store dedup); recipients are `follow_up_enabled` + `dm_contactable`; does not call `record_contact`.
+_Avoid_: folding into A4 LTM graph, official announcement wording, public-channel date blasts
+
 **crisis_escalation**:
 Pipeline shared by `student_turn` and `feedback_intake` when safety levels require a crisis case and teacher thread.
 _Avoid_: safety_handler, emergency_flow

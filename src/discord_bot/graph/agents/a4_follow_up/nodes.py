@@ -13,11 +13,12 @@ from discord_bot.domain.ports.outbound_dispatcher import (
     OutboundDispatchRequest,
     PublishTarget,
 )
+from discord_bot.domain.quiet_hours import in_quiet_hours
 from discord_bot.graph.agents.a4_follow_up.opportunities import (
     list_follow_up_opportunities,
     mark_followed_up,
 )
-from discord_bot.graph.agents.a4_follow_up.predicates import _in_quiet_hours, _select_relevant
+from discord_bot.graph.agents.a4_follow_up.predicates import _select_relevant
 from discord_bot.graph.agents.a4_follow_up.prompts import (
     DRAFT_SYSTEM,
     DRAFT_USER_TEMPLATE,
@@ -37,7 +38,7 @@ async def eligibility_node(
     del state
     context = runtime.context
     registration = context.registration
-    if _in_quiet_hours(
+    if in_quiet_hours(
         now=context.now,
         start=registration.quiet_hours_start,
         end=registration.quiet_hours_end,
@@ -48,9 +49,15 @@ async def eligibility_node(
         context.store,
         subject_id=registration.subject_id,
         now=context.now,
+        lookback=context.opportunity_lookback,
     )
     eligible: list[FollowUpOpportunity] = []
-    for opportunity in _select_relevant(opportunities, now=context.now):
+    for opportunity in _select_relevant(
+        opportunities,
+        now=context.now,
+        min_after_session=context.min_after_session,
+        max_after_session=context.max_after_session,
+    ):
         if await _is_eligible(opportunity=opportunity, context=context):
             eligible.append(opportunity)
     return {"eligible_opportunities": tuple(eligible)}

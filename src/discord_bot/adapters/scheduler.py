@@ -12,6 +12,7 @@ from discord_bot.domain.models import (
     SubjectId,
     UserId,
 )
+from discord_bot.domain.ports.date_reminder_runner import DateReminderRunner
 from discord_bot.domain.ports.digest_builder import DigestBuilder
 from discord_bot.domain.ports.digest_delivery_log import DigestDeliveryLog
 from discord_bot.domain.ports.follow_up_cycle_runner import FollowUpCycleRunner
@@ -33,7 +34,7 @@ SCHEDULER_USER = UserId("scheduler")
 
 
 class PeriodicAgentScheduler:
-    """One-pass tick: A4 cycles per subject plus the weekly digest publication.
+    """One-pass tick: retention, date reminders, A4 follow-up, weekly digests.
 
     The Discord client owns the periodic loop (``discord.ext.tasks``); this
     adapter stays framework-free and only implements ``tick``.
@@ -44,6 +45,7 @@ class PeriodicAgentScheduler:
         *,
         subject_registry: SubjectRegistry,
         retention_sweep_runner: RetentionSweepRunner | None = None,
+        date_reminder_runner: DateReminderRunner | None = None,
         follow_up_runner: FollowUpCycleRunner | None = None,
         digest_builder: DigestBuilder | None = None,
         outbound_dispatcher: OutboundDispatcher,
@@ -52,6 +54,7 @@ class PeriodicAgentScheduler:
     ) -> None:
         self._subject_registry = subject_registry
         self._retention_sweep_runner = retention_sweep_runner
+        self._date_reminder_runner = date_reminder_runner
         self._follow_up_runner = follow_up_runner
         self._digest_builder = digest_builder
         self._outbound_dispatcher = outbound_dispatcher
@@ -64,6 +67,7 @@ class PeriodicAgentScheduler:
         await self._run_retention_sweep()
         registrations = await self._subject_registry.list_subject_registrations()
         for registration in registrations:
+            await self._run_date_reminders(registration)
             await self._run_follow_up(registration)
             await self._maybe_publish_digest(registration)
 
@@ -74,6 +78,14 @@ class PeriodicAgentScheduler:
             await self._retention_sweep_runner.run_sweep()
         except Exception:
             logger.exception("retention sweep failed")
+
+    async def _run_date_reminders(self, registration: SubjectRegistration) -> None:
+        if self._date_reminder_runner is None:
+            return
+        try:
+            await self._date_reminder_runner.run_for_subject(registration=registration)
+        except Exception:
+            logger.exception("date reminder cycle failed for subject %s", registration.subject_id)
 
     async def _run_follow_up(self, registration: SubjectRegistration) -> None:
         if self._follow_up_runner is None:

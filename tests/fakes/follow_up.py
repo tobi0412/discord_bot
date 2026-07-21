@@ -69,3 +69,10 @@ class FakeFollowUpStore:
 
     async def reset_preferences(self, *, user_id: UserId, subject_id: SubjectId) -> None:
         self._preferences.pop((user_id, subject_id), None)
+
+    async def list_contactable(self, *, subject_id: SubjectId) -> tuple[UserId, ...]:
+        return tuple(
+            user_id
+            for (user_id, stored_subject), prefs in self._preferences.items()
+            if stored_subject == subject_id and prefs.follow_up_enabled and prefs.dm_contactable
+        )

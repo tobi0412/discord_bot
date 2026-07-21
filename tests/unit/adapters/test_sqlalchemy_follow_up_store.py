@@ -61,3 +61,33 @@ async def test_opt_out_preserves_contact_history() -> None:
 
     assert preferences.follow_up_enabled is False
     assert preferences.last_contact_at == NOW
+
+
+async def test_list_contactable_returns_only_opted_in_dm_users() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        store = SqlAlchemyFollowUpStore(async_sqlite_session_factory(Path(tmpdir) / "followup.db"))
+        await store.set_follow_up(
+            user_id=STUDENT, subject_id=SUBJECT, enabled=True, dm_contactable=True
+        )
+        await store.set_follow_up(
+            user_id=UserId("student-2"),
+            subject_id=SUBJECT,
+            enabled=True,
+            dm_contactable=False,
+        )
+        await store.set_follow_up(
+            user_id=UserId("student-3"),
+            subject_id=SUBJECT,
+            enabled=False,
+            dm_contactable=True,
+        )
+        await store.set_follow_up(
+            user_id=UserId("other-subject"),
+            subject_id=SubjectId("analisis"),
+            enabled=True,
+            dm_contactable=True,
+        )
+
+        contactable = await store.list_contactable(subject_id=SUBJECT)
+
+    assert contactable == (STUDENT,)

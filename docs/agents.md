@@ -77,16 +77,18 @@ Eligibility:
 
 - `follow_up_enabled=true`;
 - `dm_contactable=true`;
-- 2-5 days after session close;
+- 2-5 days after session close (defaults; override via `A4_MIN_SECONDS_AFTER_SESSION` / `A4_MAX_SECONDS_AFTER_SESSION`);
 - no active crisis case;
 - no active safety hold;
 - course still active;
-- frequency and quiet-hour limits pass;
+- frequency and quiet-hour limits pass (`A4_CONTACT_INTERVAL_SECONDS` default 7 days);
 - one relevant opportunity exists.
 
-Output: one soft DM that references one learning opportunity and includes `/seguimiento desactivar`.
+Output: one soft DM that references one learning opportunity and includes `/seguimiento-desactivar`.
 
 Guardrails: never use public fallback, never contact after opt-out, never contact during crisis/safety hold, never sound like surveillance, never turn a Config hito into an official announcement.
+
+Sibling scheduler tick (not A4 LTM): soft personal DMs when a published Config Store `dates` milestone is about 30, 7, or 1 day away (horizon bands + Store dedup). Recipients are every student with `follow_up_enabled` + `dm_contactable` for that subject. Tone stays personal (not an official announcement); does not call `record_contact` so A4’s learning cooldown is unaffected.
 
 ## A5 Feedback
 

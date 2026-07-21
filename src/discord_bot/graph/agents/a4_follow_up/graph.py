@@ -24,6 +24,9 @@ from discord_bot.graph.agents.a4_follow_up.nodes import (
 from discord_bot.graph.agents.a4_follow_up.state import A4Context, A4State
 
 DEFAULT_CONTACT_INTERVAL = timedelta(days=7)
+DEFAULT_MIN_AFTER_SESSION = timedelta(days=2)
+DEFAULT_MAX_AFTER_SESSION = timedelta(days=5)
+DEFAULT_OPPORTUNITY_LOOKBACK = timedelta(days=6)
 
 
 def build_a4_graph() -> CompiledStateGraph[A4State, A4Context, A4State, A4State]:
@@ -57,7 +60,14 @@ class A4FollowUpAgent:
         chat_model: BaseChatModel | None = None,
         now: Callable[[], datetime] | None = None,
         contact_interval: timedelta = DEFAULT_CONTACT_INTERVAL,
+        min_after_session: timedelta = DEFAULT_MIN_AFTER_SESSION,
+        max_after_session: timedelta = DEFAULT_MAX_AFTER_SESSION,
+        opportunity_lookback: timedelta = DEFAULT_OPPORTUNITY_LOOKBACK,
     ) -> None:
+        if min_after_session < timedelta(0) or max_after_session < timedelta(0):
+            raise ValueError("A4 follow-up window must be non-negative")
+        if min_after_session > max_after_session:
+            raise ValueError("A4 min_after_session must be <= max_after_session")
         self._store = store
         self._follow_up_store = follow_up_store
         self._crisis_case_store = crisis_case_store
@@ -65,6 +75,9 @@ class A4FollowUpAgent:
         self._chat_model = chat_model
         self._now = now or (lambda: datetime.now(UTC))
         self._contact_interval = contact_interval
+        self._min_after_session = min_after_session
+        self._max_after_session = max_after_session
+        self._opportunity_lookback = opportunity_lookback
         self._graph = build_a4_graph()
 
     async def run_cycle(self, *, registration: SubjectRegistration) -> int:
@@ -82,6 +95,9 @@ class A4FollowUpAgent:
                     chat_model=self._chat_model,
                     now=self._now(),
                     contact_interval=self._contact_interval,
+                    min_after_session=self._min_after_session,
+                    max_after_session=self._max_after_session,
+                    opportunity_lookback=self._opportunity_lookback,
                 ),
             ),
         )

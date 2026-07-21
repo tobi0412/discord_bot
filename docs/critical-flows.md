@@ -107,6 +107,8 @@ A4 can send follow-up only when all are true:
 
 If DM delivery fails, mark `dm_contactable=false` and do not mention the student publicly.
 
+Config date soft reminders (sibling of A4, same scheduler tick): when a published Config Store `dates` line resolves to a calendar milestone about 30, 7, or 1 day away (horizon bands with catch-up; Store dedup), send one soft personal DM to every student with `follow_up_enabled` and `dm_contactable` for that subject. Quiet hours, active crisis, and `safety_hold_until` still block. Calendar day uses the subject's `course_timezone`. Message attributes Config Store and is explicitly not an official announcement. Dedup is per `(user, subject, label, horizon, event_date)`; these sends do not update `last_contact_at`.
+
 ## Feedback To Teachers
 
 Feedback starts only through `/feedback` or an accepted optional survey. A5 classifies each message into one or more of `cursada`, `material`, and `asistente` (multi-axis when the text covers more than one category). Each applicable axis stores one anonymized entry with a verbatim excerpt for that axis alone — not the full multi-topic message.

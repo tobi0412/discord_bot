@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from sqlalchemy import select
+
 from discord_bot.adapters.persistence.models import FollowUpPreferencesRow
 from discord_bot.adapters.persistence.session_scope import AsyncSessionFactory, session_scope
 from discord_bot.domain.models import (
@@ -95,3 +97,14 @@ class SqlAlchemyFollowUpStore(FollowUpStore):
             row = await session.get(FollowUpPreferencesRow, (str(user_id), str(subject_id)))
             if row is not None:
                 await session.delete(row)
+
+    async def list_contactable(self, *, subject_id: SubjectId) -> tuple[UserId, ...]:
+        async with session_scope(self._session_factory) as session:
+            result = await session.execute(
+                select(FollowUpPreferencesRow.user_id).where(
+                    FollowUpPreferencesRow.subject_id == str(subject_id),
+                    FollowUpPreferencesRow.follow_up_enabled.is_(True),
+                    FollowUpPreferencesRow.dm_contactable.is_(True),
+                )
+            )
+            return tuple(UserId(user_id) for user_id in result.scalars().all())

@@ -116,11 +116,26 @@ async def test_tick_runs_follow_up_cycle_per_registered_subject() -> None:
     assert runner.cycles == [SUBJECT]
 
 
+class OrderedDateReminderRunner:
+    def __init__(self, events: list[str]) -> None:
+        self._events = events
+
+    async def run_for_subject(self, *, registration: SubjectRegistration) -> int:
+        self._events.append(f"date-reminders:{registration.subject_id}")
+        return 0
+
+
+class FailingDateReminderRunner:
+    async def run_for_subject(self, *, registration: SubjectRegistration) -> int:
+        raise RuntimeError("date reminders unavailable")
+
+
 async def test_tick_runs_global_sweep_before_follow_up_and_digest() -> None:
     events: list[str] = []
     scheduler = PeriodicAgentScheduler(
         subject_registry=InMemorySubjectRegistry(registrations={SUBJECT: _registration()}),
         retention_sweep_runner=RecordingSweepRunner(events),
+        date_reminder_runner=OrderedDateReminderRunner(events),
         follow_up_runner=OrderedFollowUpRunner(events),
         digest_builder=OrderedDigestBuilder(events),
         outbound_dispatcher=FakeOutboundDispatcher(),
@@ -129,7 +144,27 @@ async def test_tick_runs_global_sweep_before_follow_up_and_digest() -> None:
 
     await scheduler.tick()
 
-    assert events == ["sweep", "follow-up:algebra", "digest:algebra"]
+    assert events == [
+        "sweep",
+        "date-reminders:algebra",
+        "follow-up:algebra",
+        "digest:algebra",
+    ]
+
+
+async def test_date_reminder_failure_does_not_stop_follow_up() -> None:
+    runner = RecordingFollowUpRunner()
+    scheduler = PeriodicAgentScheduler(
+        subject_registry=InMemorySubjectRegistry(registrations={SUBJECT: _registration()}),
+        date_reminder_runner=FailingDateReminderRunner(),
+        follow_up_runner=runner,
+        outbound_dispatcher=FakeOutboundDispatcher(),
+        now=lambda: DIGEST_TIME,
+    )
+
+    await scheduler.tick()
+
+    assert runner.cycles == [SUBJECT]
 
 
 async def test_sweep_failure_does_not_stop_follow_up() -> None:

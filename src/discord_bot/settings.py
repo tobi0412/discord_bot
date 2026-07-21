@@ -23,6 +23,13 @@ class AppSettings(BaseSettings):
     litellm_embedding_timeout_seconds: float = 120.0
     litellm_base_url: str = ""
     litellm_api_key: SecretStr = SecretStr("")
+    # Scheduler + A4 timing (seconds). Defaults match production day-scale windows.
+    scheduler_tick_interval_seconds: float = 3600.0
+    session_inactivity_timeout_seconds: float = 1800.0
+    a4_min_seconds_after_session: float = 172_800.0  # 2 days
+    a4_max_seconds_after_session: float = 432_000.0  # 5 days
+    a4_contact_interval_seconds: float = 604_800.0  # 7 days
+    a4_opportunity_lookback_seconds: float = 518_400.0  # 6 days
 
 
 class DatabaseSettings(BaseSettings):

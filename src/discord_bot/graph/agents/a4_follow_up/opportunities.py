@@ -22,9 +22,10 @@ async def list_follow_up_opportunities(
     *,
     subject_id: SubjectId,
     now: datetime,
+    lookback: timedelta = OPPORTUNITY_LOOKBACK,
 ) -> tuple[FollowUpOpportunity, ...]:
     """Return recent, not-yet-followed-up close-facts for one subject."""
-    cutoff = (now - OPPORTUNITY_LOOKBACK).isoformat()
+    cutoff = (now - lookback).isoformat()
     opportunities: list[FollowUpOpportunity] = []
     for item in await search_all(store, ("ltm", str(subject_id))):
         if item.value.get(FOLLOWED_UP_FIELD):
