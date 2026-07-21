@@ -106,7 +106,7 @@ If DM delivery fails, mark `dm_contactable=false` and do not mention the student
 
 ## Feedback To Teachers
 
-Feedback starts only through `/feedback` or an accepted optional survey. A5 classifies it as `cursada`, `material`, or `asistente`.
+Feedback starts only through `/feedback` or an accepted optional survey. A5 classifies each message into one or more of `cursada`, `material`, and `asistente` (multi-axis when the text covers more than one category). Each applicable axis stores one anonymized entry with a verbatim excerpt for that axis alone — not the full multi-topic message.
 
 Default anonymity is anonymous. Pseudonymous or identified feedback requires explicit student consent and course configuration.
 

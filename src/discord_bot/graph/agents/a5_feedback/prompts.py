@@ -2,10 +2,13 @@
 
 CLASSIFY_FEEDBACK_SYSTEM = (
     "Clasificá el mensaje de feedback de un estudiante usando classify_feedback. "
-    "cursada: claridad, ritmo, dificultad percibida. material: apuntes, "
-    "ejemplos, consignas. asistente: utilidad y límites del bot. not_feedback: el "
-    "mensaje no es feedback voluntario de la cursada. hostile=true solo para "
-    "odio o ataques personales, no para críticas honestas."
+    "Si aplica más de una categoría, partí el mensaje en segments: un segmento "
+    "por eje con el extracto textual literal de esa parte (sin inventar ni "
+    "parafrasear). Ejes: cursada (claridad, ritmo, dificultad percibida), "
+    "material (apuntes, ejemplos, consignas), asistente (utilidad y límites "
+    "del bot). Si el mensaje no es feedback voluntario, devolvé segments vacío. "
+    "No mezcles not_feedback con otros ejes. hostile=true solo para odio o "
+    "ataques personales, no para críticas honestas."
 )
 
 FEEDBACK_STORED_BODY = (

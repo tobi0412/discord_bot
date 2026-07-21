@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from discord_bot.domain.feedback import FeedbackAxis
 from discord_bot.domain.models import SubjectId
@@ -15,10 +15,23 @@ from discord_bot.domain.ports.safety_classifier import SafetyClassifier
 from discord_bot.domain.turn import SpecialistReply
 
 
-class ClassifyFeedback(BaseModel):
-    """Classify voluntary feedback without executing a tool."""
+class FeedbackSegment(BaseModel):
+    """One axis excerpt carved from the student message."""
 
     axis: FeedbackAxis
+    body: str = Field(description="Verbatim excerpt for this axis only")
+
+
+class ClassifyFeedback(BaseModel):
+    """Classify voluntary feedback without executing a tool.
+
+    Return one segment per applicable storage axis, each with a verbatim
+    excerpt of the student text for that axis alone. Use an empty
+    ``segments`` list (or only ``not_feedback``) when the message is not
+    voluntary course feedback.
+    """
+
+    segments: list[FeedbackSegment]
     hostile: bool
 
 

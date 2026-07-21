@@ -97,6 +97,8 @@ Feedback axes:
 - `material`: notes, examples, assignments.
 - `asistente`: usefulness and limits of the bot.
 
+A single voluntary message may map to more than one axis; A5 splits the text into verbatim excerpts and stores one anonymized entry per applicable axis.
+
 Responsibilities:
 
 - store only voluntary feedback;

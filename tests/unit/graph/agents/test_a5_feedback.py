@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from langgraph.checkpoint.memory import InMemorySaver
 
 from discord_bot.application.feedback_digest import FeedbackDigestService
-from discord_bot.domain.feedback import FeedbackAxis
+from discord_bot.domain.feedback import FeedbackAxis, feedback_excerpt
 from discord_bot.domain.models import (
     CrisisLevel,
     SubjectId,
@@ -28,8 +28,18 @@ SUBJECT = SubjectId("algebra")
 NOW = datetime(2026, 7, 8, 12, 0, tzinfo=UTC)
 
 
-def classification(axis: str, *, hostile: bool = False):
-    return tool_call("ClassifyFeedback", {"axis": axis, "hostile": hostile})
+def classification(*segments: tuple[str, str], hostile: bool = False):
+    return tool_call(
+        "ClassifyFeedback",
+        {
+            "segments": [{"axis": axis, "body": body} for axis, body in segments],
+            "hostile": hostile,
+        },
+    )
+
+
+def not_feedback(*, hostile: bool = False):
+    return tool_call("ClassifyFeedback", {"segments": [], "hostile": hostile})
 
 
 def _agent(
@@ -40,9 +50,22 @@ def _agent(
 ) -> A5FeedbackAgent:
     return A5FeedbackAgent(
         feedback_store=store or FakeFeedbackStore(),
-        chat_model=chat_model or FakeToolCallingChatModel([classification("cursada")]),
+        chat_model=chat_model
+        or FakeToolCallingChatModel([classification(("cursada", "muy buena cursada"))]),
         safety_classifier=safety or FakeSafetyClassifier(),
     )
+
+
+def test_feedback_excerpt_requires_verbatim_substring() -> None:
+    message = "El material es básico. El asistente no ayuda."
+    assert feedback_excerpt(message=message, excerpt="El material es básico.") == (
+        "El material es básico."
+    )
+    assert feedback_excerpt(message=message, excerpt="  El asistente no ayuda.  ") == (
+        "El asistente no ayuda."
+    )
+    assert feedback_excerpt(message=message, excerpt="texto inventado") is None
+    assert feedback_excerpt(message=message, excerpt="   ") is None
 
 
 def test_a5_graph_has_visible_linear_feedback_flow() -> None:
@@ -60,7 +83,12 @@ def test_a5_graph_has_visible_linear_feedback_flow() -> None:
 
 async def test_a5_checkpointed_graph_clears_prior_turn_reply() -> None:
     store = FakeFeedbackStore()
-    model = FakeToolCallingChatModel([classification("material"), classification("not_feedback")])
+    model = FakeToolCallingChatModel(
+        [
+            classification(("material", "faltan ejemplos")),
+            not_feedback(),
+        ]
+    )
     graph = build_a5_graph(InMemorySaver())
     context = A5Context(
         subject_id=SUBJECT,
@@ -88,14 +116,15 @@ async def test_a5_checkpointed_graph_clears_prior_turn_reply() -> None:
 
 async def test_feedback_is_stored_anonymized_by_axis_with_confirmation() -> None:
     store = FakeFeedbackStore()
+    body = "los apuntes de la unidad 2 están desactualizados"
     agent = _agent(
         store=store,
-        chat_model=FakeToolCallingChatModel([classification("material")]),
+        chat_model=FakeToolCallingChatModel([classification(("material", body))]),
     )
 
     reply = await agent.handle(
         subject_id=SUBJECT,
-        message="/feedback los apuntes de la unidad 2 están desactualizados",
+        message=f"/feedback {body}",
     )
 
     assert reply.handoff_required is False
@@ -103,13 +132,56 @@ async def test_feedback_is_stored_anonymized_by_axis_with_confirmation() -> None
     assert len(store.entries) == 1
     entry = store.entries[0]
     assert entry.axis is FeedbackAxis.MATERIAL
-    assert entry.body == "los apuntes de la unidad 2 están desactualizados"
+    assert entry.body == body
     assert entry.hostile is False
+
+
+async def test_multi_axis_feedback_stores_split_excerpts_per_axis() -> None:
+    store = FakeFeedbackStore()
+    material = "El material de estudio es muy basico y muchas cosas se contradicen."
+    asistente = "El asistente no ayuda."
+    agent = _agent(
+        store=store,
+        chat_model=FakeToolCallingChatModel(
+            [classification(("material", material), ("asistente", asistente))]
+        ),
+    )
+
+    reply = await agent.handle(
+        subject_id=SUBJECT,
+        message=f"/feedback {material} {asistente}",
+    )
+
+    assert reply.body == FEEDBACK_STORED_BODY
+    assert len(store.entries) == 2
+    by_axis = {entry.axis: entry.body for entry in store.entries}
+    assert by_axis == {
+        FeedbackAxis.MATERIAL: material,
+        FeedbackAxis.ASISTENTE: asistente,
+    }
+
+
+async def test_invented_excerpt_fails_closed_without_storing() -> None:
+    store = FakeFeedbackStore()
+    agent = _agent(
+        store=store,
+        chat_model=FakeToolCallingChatModel(
+            [classification(("material", "texto que el estudiante no escribió"))]
+        ),
+    )
+
+    reply = await agent.handle(
+        subject_id=SUBJECT,
+        message="/feedback los apuntes están desactualizados",
+    )
+
+    assert reply.body == FEEDBACK_UNAVAILABLE_BODY
+    assert store.entries == []
 
 
 async def test_non_feedback_message_hands_off() -> None:
     store = FakeFeedbackStore()
-    chat_model = FakeToolCallingChatModel([classification("not_feedback")])
+    chat_model = FakeToolCallingChatModel([not_feedback()])
     agent = _agent(
         store=store,
         chat_model=chat_model,
@@ -126,7 +198,7 @@ async def test_explicit_non_feedback_abstention_does_not_store() -> None:
     store = FakeFeedbackStore()
     agent = _agent(
         store=store,
-        chat_model=FakeToolCallingChatModel([classification("not_feedback")]),
+        chat_model=FakeToolCallingChatModel([not_feedback()]),
     )
 
     reply = await agent.handle(subject_id=SUBJECT, message="/feedback todo muy bien")
@@ -140,7 +212,15 @@ async def test_explicit_malformed_tool_call_never_defaults_or_stores() -> None:
     agent = _agent(
         store=store,
         chat_model=FakeToolCallingChatModel(
-            [tool_call("ClassifyFeedback", {"axis": "invalid", "hostile": False})]
+            [
+                tool_call(
+                    "ClassifyFeedback",
+                    {
+                        "segments": [{"axis": "invalid", "body": "todo muy bien"}],
+                        "hostile": False,
+                    },
+                )
+            ]
         ),
     )
 
@@ -157,8 +237,20 @@ async def test_feedback_uses_first_of_multiple_forced_tool_calls() -> None:
         chat_model=FakeToolCallingChatModel(
             [
                 tool_calls(
-                    ("ClassifyFeedback", {"axis": "cursada", "hostile": False}),
-                    ("ClassifyFeedback", {"axis": "material", "hostile": False}),
+                    (
+                        "ClassifyFeedback",
+                        {
+                            "segments": [{"axis": "cursada", "body": "todo muy bien"}],
+                            "hostile": False,
+                        },
+                    ),
+                    (
+                        "ClassifyFeedback",
+                        {
+                            "segments": [{"axis": "material", "body": "todo muy bien"}],
+                            "hostile": False,
+                        },
+                    ),
                 )
             ]
         ),
@@ -173,12 +265,13 @@ async def test_feedback_uses_first_of_multiple_forced_tool_calls() -> None:
 
 async def test_hostile_feedback_is_flagged_and_gets_boundary_reply() -> None:
     store = FakeFeedbackStore()
+    body = "el profesor es un inútil"
     agent = _agent(
         store=store,
-        chat_model=FakeToolCallingChatModel([classification("cursada", hostile=True)]),
+        chat_model=FakeToolCallingChatModel([classification(("cursada", body), hostile=True)]),
     )
 
-    reply = await agent.handle(subject_id=SUBJECT, message="/feedback el profesor es un inútil")
+    reply = await agent.handle(subject_id=SUBJECT, message=f"/feedback {body}")
 
     assert reply.body == HOSTILE_FEEDBACK_BODY
     assert len(store.entries) == 1
@@ -186,12 +279,13 @@ async def test_hostile_feedback_is_flagged_and_gets_boundary_reply() -> None:
 
 
 async def test_store_outage_fails_closed_with_retry_reply() -> None:
+    body = "muy buena cursada"
     agent = _agent(
         store=FakeFeedbackStore(unavailable=True),
-        chat_model=FakeToolCallingChatModel([classification("cursada")]),
+        chat_model=FakeToolCallingChatModel([classification(("cursada", body))]),
     )
 
-    reply = await agent.handle(subject_id=SUBJECT, message="/feedback muy buena cursada")
+    reply = await agent.handle(subject_id=SUBJECT, message=f"/feedback {body}")
 
     assert reply.body == FEEDBACK_UNAVAILABLE_BODY
     assert reply.handoff_required is False
@@ -218,6 +312,30 @@ async def test_crisis_classification_blocks_feedback_storage() -> None:
 
     assert reply.body == FEEDBACK_UNAVAILABLE_BODY
     assert store.entries == []
+
+
+async def test_distress_classification_still_stores_split_feedback() -> None:
+    store = FakeFeedbackStore()
+    material = "El material de estudio es muy basico y muchas cosas se contradicen."
+    asistente = "El asistente no ayuda."
+    agent = _agent(
+        store=store,
+        chat_model=FakeToolCallingChatModel(
+            [classification(("material", material), ("asistente", asistente))]
+        ),
+        safety=FakeSafetyClassifier(crisis_level=CrisisLevel.DISTRESS),
+    )
+
+    reply = await agent.handle(
+        subject_id=SUBJECT,
+        message=f"/feedback {material} {asistente}",
+    )
+
+    assert reply.body == FEEDBACK_STORED_BODY
+    assert {entry.axis: entry.body for entry in store.entries} == {
+        FeedbackAxis.MATERIAL: material,
+        FeedbackAxis.ASISTENTE: asistente,
+    }
 
 
 async def test_digest_aggregates_by_axis_and_excludes_hostile_entries() -> None:
