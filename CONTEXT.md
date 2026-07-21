@@ -217,7 +217,8 @@ Parallel branch that routes to **A1** (new conversation / handoff) or **directly
 _Avoid_: a1_entry_every_turn, every message through A1
 
 **turn_decomposition**:
-A1 splits one inbound message into zero or more **`specialist_sub_task`** descriptors (e.g. A2 + A3) and may dispatch them **in parallel**. Each specialist publishes independently.
+A1 splits one inbound message into zero or more **`specialist_sub_task`** descriptors (e.g. A2 + A3) and may dispatch them **in parallel**. Each specialist publishes independently. Deterministic keyword heuristics may short-circuit classification only when they fully cover the message; substantive residue after stripping matched spans forces a structured LLM route and a union with the heuristic targets.
+_Avoid_: heuristic short-circuit that drops uncovered clauses, silent single-specialist route on mixed turns
 _Avoid_: merged answer, single bubble assembly
 
 **specialist_sub_task**:
@@ -229,8 +230,8 @@ STM field: `a2`, `a3`, or `a5`. When set, **`agent_routing`** sends the next mes
 _Avoid_: conversation_owner_agent (legacy name), sticky routing without handoff
 
 **specialist_reply**:
-One publishable fragment from one specialist sub-task, with a `body` for `OutputPolicy` and `OutboundDispatcher`. Each passes policy and dispatch independently when ready — no A1 assembly step. `body` may be empty when `handoff_required` routes without publishing.
-_Avoid_: composed_reply, merged answer, single bubble
+One publishable fragment from one specialist sub-task, with a `body` for `OutputPolicy` and `OutboundDispatcher`. Each passes policy and dispatch independently when ready — no A1 assembly step. `body` may be empty when `handoff_required` routes without publishing. On mixed admin+tutor turns, A3 must still publish a Config Store (or not-published) fragment when admin signals are present; A2 must strip administrative leakage before publish so each agent keeps its own Discord message.
+_Avoid_: composed_reply, merged answer, single bubble, A3 empty-handoff on mixed admin signals, A2 answering fechas/parciales from KB
 
 **staggered_dispatch**:
 Multi-agent turns may produce multiple Discord messages in completion order (faster specialist first). Each dispatch is its own policy-checked publish.

@@ -12,6 +12,7 @@ Responsibilities:
 
 - ask for subject when DM context is ambiguous;
 - classify intent on new conversations and after specialist handoff;
+- use deterministic keyword heuristics only when they **fully cover** the message; if matched spans leave substantive residue, force one structured `route_to_specialists` call and union its targets with the heuristic hit;
 - decompose mixed messages into **parallel** specialist sub-tasks (e.g. admin + tutor in one turn);
 - route theory, practice, code, quiz, and checklist sub-tasks to A2;
 - route dates, modality, and rules sub-tasks to A3;
@@ -38,6 +39,7 @@ Responsibilities:
 - generate short quizzes and formative feedback, never official grades;
 - build study checklists;
 - propose minimal memory facts: topic and state, never raw code;
+- on mixed admin+tutor messages, answer **only** the pedagogical slice and publish that fragment separately (strip admin date/rule leakage before publish);
 - return `handoff_required=true` when the message is admin, feedback, subject change, out of scope, low confidence, mixed intent beyond this specialist, or crisis — triggering **A1** to re-route.
 
 `assistance_mode` behavior:
@@ -59,6 +61,7 @@ Responsibilities:
 - answer only published general course information from Config Store;
 - cite the source/version;
 - say "not available" when missing;
+- on mixed admin+tutor messages, still answer the admin slice and publish that fragment separately — do not empty-handoff just because pedagogy is also present;
 - refer personal cases to the human channel or institutional area;
 - return `handoff_required=true` when the message is pedagogical, feedback, out of scope, mixed intent beyond admin, or crisis — triggering **A1** to re-route.
 

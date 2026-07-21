@@ -139,6 +139,59 @@ async def test_a1_routes_with_forced_specialist_tool_without_rewriting_message()
     ]
 
 
+async def test_a1_keeps_heuristics_without_llm_when_message_is_fully_covered() -> None:
+    """Pure admin phrasing must not pay for a RouteToSpecialists call."""
+    chat_model = FakeToolCallingChatModel([])
+    a1 = A1Coordinator(chat_model)
+
+    result = await a1.route(message="¿Cuál es la fecha del primer parcial?")
+
+    assert isinstance(result, A1Decomposition)
+    assert [task.target for task in result.sub_tasks] == [ActiveSpecialist.ADMIN]
+    assert chat_model.invocations == []
+
+
+async def test_a1_forces_llm_when_heuristics_leave_uncovered_residue() -> None:
+    """Admin heuristics must not hide a pedagogical clause that they do not cover."""
+    message = "cual es la fecha del primer parcial?\n\nque es la economia? dame una clase"
+    chat_model = FakeToolCallingChatModel(
+        [tool_call("RouteToSpecialists", {"targets": ["a3", "a2"]})]
+    )
+    a1 = A1Coordinator(chat_model)
+
+    result = await a1.route(message=message)
+
+    assert isinstance(result, A1Decomposition)
+    assert len(chat_model.invocations) == 1
+    assert {task.target for task in result.sub_tasks} == {
+        ActiveSpecialist.ADMIN,
+        ActiveSpecialist.TUTOR,
+    }
+    assert all(task.message == message for task in result.sub_tasks)
+
+
+async def test_a1_detects_evaluables_as_admin_and_hands_off_from_tutor() -> None:
+    a1 = A1Coordinator(FakeToolCallingChatModel([]))
+
+    assert a1.requires_handoff(
+        active=ActiveSpecialist.TUTOR,
+        message="que evaluables hay? y cuales son los principios de la economia?",
+    )
+
+
+async def test_a1_keeps_heuristics_when_residue_llm_returns_empty() -> None:
+    """LLM abstention on a partial heuristic hit must not drop the covered specialist."""
+    message = "fecha del parcial y también quiero una clase de economía"
+    chat_model = FakeToolCallingChatModel([tool_call("RouteToSpecialists", {"targets": []})])
+    a1 = A1Coordinator(chat_model)
+
+    result = await a1.route(message=message)
+
+    assert isinstance(result, A1Decomposition)
+    assert [task.target for task in result.sub_tasks] == [ActiveSpecialist.ADMIN]
+    assert len(chat_model.invocations) == 1
+
+
 async def test_a1_empty_targets_is_explicit_boundary_abstention() -> None:
     a1 = A1Coordinator(FakeToolCallingChatModel([tool_call("RouteToSpecialists", {"targets": []})]))
 

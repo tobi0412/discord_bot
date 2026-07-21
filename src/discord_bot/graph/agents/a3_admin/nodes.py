@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, cast
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.messages.tool import ToolCall
 from langgraph.runtime import Runtime
 
@@ -16,7 +16,7 @@ from discord_bot.domain.config_update import (
     ConfigStoreFieldValue,
 )
 from discord_bot.domain.turn import SpecialistReply
-from discord_bot.graph.agents.a3_admin.prompts import A3_HUMAN_REFERRAL
+from discord_bot.graph.agents.a3_admin.prompts import A3_HUMAN_REFERRAL, A3_MIXED_ADMIN_RETRY
 from discord_bot.graph.agents.a3_admin.state import (
     A3Context,
     A3State,
@@ -72,11 +72,45 @@ _DATE_TOPIC_RULES: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
     ),
 )
 
+# Same admin surface A1 uses for heuristics: mixed pedagogy must not silence A3.
+_ADMIN_QUERY_PATTERNS: tuple[re.Pattern[str], ...] = _compile_patterns(
+    r"\bexamen\b",
+    r"\bparcial\b",
+    r"\bfecha\b",
+    r"\bregla\b",
+    r"\bmodalidad\b",
+    r"\bevaluables?\b",
+    r"\bcu[aá]ndo\b",
+)
+
+# When the student names a concrete admin topic, ignore extra Config Store reads.
+_FIELD_QUERY_PATTERNS: dict[ConfigStoreField, tuple[re.Pattern[str], ...]] = {
+    ConfigStoreField.DATES: _compile_patterns(
+        r"\bfecha\b",
+        r"\bparcial\b",
+        r"\bexamen\b",
+        r"\bcu[aá]ndo\b",
+        r"\brecuperator|\brecuperaci[oó]n\b",
+        r"\bfinal\b",
+        r"\bentrega\b",
+        r"\btrabajo\s+pr[aá]ctico\b",
+        r"\btp\d+\b",
+    ),
+    ConfigStoreField.RULES: _compile_patterns(r"\bregla\b"),
+    ConfigStoreField.MODALITY: _compile_patterns(r"\bmodalidad\b"),
+    ConfigStoreField.ACTIVE_EVALUABLES: _compile_patterns(
+        r"\bevaluables?\b",
+        r"\btp\b",
+        r"\bactivos?\b",
+    ),
+}
+
 
 async def model_node(state: A3State, runtime: Runtime[A3Context]) -> dict[str, Any]:
     """Take one bounded model turn, unless the deterministic personal-case rule applies."""
     model_calls = state.get("model_calls", 0)
-    if model_calls == 0 and _is_personal_admin_case(_latest_human_message(state)):
+    message = _latest_human_message(state)
+    if model_calls == 0 and _is_personal_admin_case(message):
         return {"defer_reason": AdminDeferReason.PERSONAL_ADMIN_CASE}
 
     response = await invoke_tool_model(
@@ -87,11 +121,36 @@ async def model_node(state: A3State, runtime: Runtime[A3Context]) -> dict[str, A
     )
     if response is None:
         return {"model_calls": model_calls + 1, "messages": [AIMessage(content="")]}
+    remaining_reads = MAX_CONFIG_FIELD_READS - state.get("read_count", 0)
+    already_read = {lookup.field for lookup in state.get("lookups", ())}
     selected = _bounded_valid_calls(
         response.tool_calls,
-        remaining_reads=MAX_CONFIG_FIELD_READS - state.get("read_count", 0),
-        already_read_fields={lookup.field for lookup in state.get("lookups", ())},
+        remaining_reads=remaining_reads,
+        already_read_fields=already_read,
+        message=message,
     )
+    # Mixed turns: reject silent out_of_scope, then give the model one more chance
+    # to pick the right Config Store field — never hard-code dates.
+    if (
+        not selected
+        and remaining_reads > 0
+        and not already_read
+        and _has_admin_query_signals(message)
+    ):
+        retry = await invoke_tool_model(
+            model=runtime.context.chat_model,
+            tools=A3_TOOLS,
+            tool_choice="required",
+            messages=[*state["messages"], SystemMessage(content=A3_MIXED_ADMIN_RETRY)],
+        )
+        if retry is not None:
+            selected = _bounded_valid_calls(
+                retry.tool_calls,
+                remaining_reads=remaining_reads,
+                already_read_fields=already_read,
+                message=message,
+            )
+            response = retry
     return {
         "model_calls": model_calls + 1,
         "messages": [AIMessage(content=response.content, tool_calls=selected)],
@@ -140,15 +199,18 @@ def route_after_tools(state: A3State) -> str:
 
 def render_node(state: A3State, runtime: Runtime[A3Context]) -> dict[str, SpecialistReply]:
     """Render a reply only from deterministic state and Config Store artifacts."""
+    del runtime
+    message = _latest_human_message(state)
     defer_reason = state.get("defer_reason")
+    lookups = state.get("lookups", ())
     if defer_reason is AdminDeferReason.PERSONAL_ADMIN_CASE:
         reply = SpecialistReply(
             body=_personal_case_reply(),
             handoff_required=False,
         )
-    elif defer_reason is AdminDeferReason.OUT_OF_SCOPE:
+    elif defer_reason is AdminDeferReason.OUT_OF_SCOPE and not _has_admin_query_signals(message):
         reply = SpecialistReply(body="", handoff_required=True)
-    elif not state.get("lookups"):
+    elif not lookups:
         reply = SpecialistReply(
             body=_unavailable_reply(),
             handoff_required=False,
@@ -156,8 +218,8 @@ def render_node(state: A3State, runtime: Runtime[A3Context]) -> dict[str, Specia
     else:
         reply = SpecialistReply(
             body=_config_reply(
-                question=_latest_human_message(state),
-                lookups=state["lookups"],
+                question=message,
+                lookups=_lookups_for_question(message, lookups),
             ),
             handoff_required=False,
         )
@@ -169,27 +231,34 @@ def _bounded_valid_calls(
     *,
     remaining_reads: int,
     already_read_fields: set[ConfigStoreField],
+    message: str,
 ) -> list[ToolCall]:
     selected: list[ToolCall] = []
     selected_fields = set(already_read_fields)
     reads_left = remaining_reads
+    admin_signals = _has_admin_query_signals(message)
+    requested_fields = _requested_admin_fields(message)
     for call in calls:
         if call["name"] == "get_config_field":
             if reads_left <= 0:
                 continue
             try:
-                arguments = GetConfigFieldArguments.model_validate(call["args"])
+                field_args = GetConfigFieldArguments.model_validate(call["args"])
             except ValueError:
                 continue
-            if arguments.field in selected_fields:
+            if field_args.field in selected_fields:
+                continue
+            if requested_fields and field_args.field not in requested_fields:
                 continue
             selected.append(call)
-            selected_fields.add(arguments.field)
+            selected_fields.add(field_args.field)
             reads_left -= 1
         elif call["name"] == "defer_admin":
             try:
-                DeferAdminArguments.model_validate(call["args"])
+                defer_args = DeferAdminArguments.model_validate(call["args"])
             except ValueError:
+                continue
+            if defer_args.reason is AdminDeferReason.OUT_OF_SCOPE and admin_signals:
                 continue
             selected.append(call)
     return selected
@@ -204,6 +273,29 @@ def _latest_human_message(state: A3State) -> str:
 
 def _is_personal_admin_case(message: str) -> bool:
     return any(pattern.search(message) for pattern in _PERSONAL_CASE_PATTERNS)
+
+
+def _has_admin_query_signals(message: str) -> bool:
+    return any(pattern.search(message) for pattern in _ADMIN_QUERY_PATTERNS)
+
+
+def _requested_admin_fields(message: str) -> set[ConfigStoreField]:
+    return {
+        field
+        for field, patterns in _FIELD_QUERY_PATTERNS.items()
+        if any(pattern.search(message) for pattern in patterns)
+    }
+
+
+def _lookups_for_question(
+    question: str,
+    lookups: tuple[ConfigFieldLookup, ...],
+) -> tuple[ConfigFieldLookup, ...]:
+    requested = _requested_admin_fields(question)
+    if not requested:
+        return lookups
+    filtered = tuple(lookup for lookup in lookups if lookup.field in requested)
+    return filtered if filtered else lookups
 
 
 def _config_reply(

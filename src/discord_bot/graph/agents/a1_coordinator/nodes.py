@@ -44,6 +44,7 @@ _ADMIN_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         r"\bfecha\b",
         r"\bregla\b",
         r"\bmodalidad\b",
+        r"\bevaluables?\b",
         r"\bcu[aá]ndo\b",
     )
 )
@@ -61,11 +62,97 @@ _TUTOR_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
 
 _FEEDBACK_PATTERN = re.compile(r"^/feedback\b", re.IGNORECASE)
 
+_BOT_MENTION_PATTERN = re.compile(r"<@!?\d+>|@\w[\w.-]*")
+
+# After stripping spans that justified the heuristic targets, leftover content
+# tokens (len ≥ 4, not stopwords) mean the heuristics did not cover the turn.
+_RESIDUE_STOPWORDS = frozenset(
+    {
+        "también",
+        "tambien",
+        "cual",
+        "cuál",
+        "cuando",
+        "cuándo",
+        "como",
+        "cómo",
+        "donde",
+        "dónde",
+        "dame",
+        "danos",
+        "este",
+        "esta",
+        "estos",
+        "estas",
+        "esto",
+        "hola",
+        "gracias",
+        "favor",
+        "porfa",
+        "necesito",
+        "quiero",
+        "podrias",
+        "podrías",
+        "podes",
+        "podés",
+        "primer",
+        "primera",
+        "segundo",
+        "segunda",
+        "tercer",
+        "tercera",
+        "cuarto",
+        "cuarta",
+        "quinto",
+        "quinta",
+        "sobre",
+        "para",
+        "por",
+        "con",
+        "sin",
+        "una",
+        "uno",
+        "unos",
+        "unas",
+        "del",
+        "las",
+        "los",
+        "que",
+        "qué",
+        "el",
+        "la",
+        "de",
+        "en",
+        "al",
+        "un",
+        "es",
+        "me",
+        "te",
+        "se",
+        "mi",
+        "tu",
+        "su",
+        "ya",
+        "no",
+        "si",
+        "sí",
+        "y",
+        "o",
+        "a",
+    }
+)
+
 _DOMINANCE_ORDER: tuple[ActiveSpecialist, ...] = (
     ActiveSpecialist.TUTOR,
     ActiveSpecialist.ADMIN,
     ActiveSpecialist.FEEDBACK,
 )
+
+_PATTERNS_BY_SPECIALIST: dict[ActiveSpecialist, tuple[re.Pattern[str], ...]] = {
+    ActiveSpecialist.ADMIN: _ADMIN_PATTERNS,
+    ActiveSpecialist.TUTOR: _TUTOR_PATTERNS,
+    ActiveSpecialist.FEEDBACK: (_FEEDBACK_PATTERN,),
+}
 
 _ORDINALS: dict[str, int] = {
     "primera": 1,
@@ -95,9 +182,16 @@ async def classify_or_decompose(
     state: A1State,
     runtime: Runtime[A1Context],
 ) -> dict[str, Any]:
-    """Keep heuristic targets or force one structured model classification."""
-    targets = state.get("heuristic_targets", ())
-    if not targets:
+    """Keep fully covered heuristics, else force one structured classification.
+
+    Heuristics short-circuit only when every substantive residue of the message
+    is explained by the matched specialist patterns. Partial coverage (e.g. an
+    admin date question plus an uncovered tutoring ask) must call the model and
+    union its targets with the heuristic hit so mixed intent is not dropped.
+    """
+    heuristic_targets = state.get("heuristic_targets", ())
+    targets = heuristic_targets
+    if not targets or heuristics_leave_uncovered_residue(state["message"], heuristic_targets):
         routing = await structured_tool_call(
             model=runtime.context.chat_model,
             schema=RouteToSpecialists,
@@ -106,7 +200,11 @@ async def classify_or_decompose(
                 HumanMessage(content=state["message"]),
             ),
         )
-        targets = _order_targets(set(routing.targets)) if routing is not None else ()
+        llm_targets = _order_targets(set(routing.targets)) if routing is not None else ()
+        if llm_targets:
+            targets = _order_targets(set(heuristic_targets) | set(llm_targets))
+        elif not heuristic_targets:
+            targets = ()
     return {"targets": targets}
 
 
@@ -130,6 +228,25 @@ def detect_targets(message: str) -> set[ActiveSpecialist]:
         if any(pattern.search(message) for pattern in patterns):
             targets.add(specialist)
     return targets
+
+
+def heuristics_leave_uncovered_residue(
+    message: str,
+    heuristic_targets: tuple[ActiveSpecialist, ...] | set[ActiveSpecialist],
+) -> bool:
+    """True when content remains after stripping spans that justified ``heuristic_targets``."""
+    if not heuristic_targets:
+        return False
+    residue = _BOT_MENTION_PATTERN.sub(" ", message)
+    for specialist in heuristic_targets:
+        for pattern in _PATTERNS_BY_SPECIALIST[specialist]:
+            residue = pattern.sub(" ", residue)
+    return _is_substantive_residue(residue)
+
+
+def _is_substantive_residue(text: str) -> bool:
+    tokens = re.sub(r"[^\wáéíóúüñ]+", " ", text.casefold(), flags=re.IGNORECASE).split()
+    return any(len(token) >= 4 and token not in _RESIDUE_STOPWORDS for token in tokens)
 
 
 async def llm_subject_choice(

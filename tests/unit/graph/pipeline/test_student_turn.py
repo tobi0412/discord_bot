@@ -521,6 +521,87 @@ async def test_mixed_message_produces_multiple_sub_tasks() -> None:
     assert result.active_specialist == ActiveSpecialist.TUTOR
 
 
+async def test_partial_heuristic_coverage_forces_llm_and_fans_out_tutor() -> None:
+    """Admin-only heuristics must not swallow an uncovered tutoring clause.
+
+    Regression for the Discord QA case where ``fecha``/``parcial`` short-circuited
+    A1 and A3 empty-handoff fallback replaced the whole turn.
+    """
+    message = "cual es la fecha del primer parcial?\n\nque es la economia? dame una clase"
+    harness = _Harness(
+        chat_model=FakeToolCallingChatModel(
+            [tool_call("RouteToSpecialists", {"targets": ["a3", "a2"]})]
+        )
+    )
+    tutor = FakeSpecialist("a2")
+    admin = FakeSpecialist("a3")
+
+    result = await harness.run(
+        message,
+        specialists={
+            ActiveSpecialist.TUTOR: tutor,
+            ActiveSpecialist.ADMIN: admin,
+            ActiveSpecialist.FEEDBACK: FakeSpecialist("a5"),
+        },
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert {task.target for task in result.sub_tasks} == {
+        ActiveSpecialist.ADMIN,
+        ActiveSpecialist.TUTOR,
+    }
+    assert len(tutor.calls) == 1
+    assert len(admin.calls) == 1
+    assert len(harness.dispatcher.publishes) == 2
+    bodies = {p.body for p in harness.dispatcher.publishes}
+    assert any(body.startswith("[a2 fake]") for body in bodies)
+    assert any(body.startswith("[a3 fake]") for body in bodies)
+
+
+async def test_mixed_admin_and_tutor_publishes_two_separate_fragments() -> None:
+    """Each specialist must deliver its own Discord message on a mixed turn."""
+    message = "cual es la fecha primer parcial y significado de la economia"
+    config_store = _seeded_config_store()
+    config_store.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.DATES,
+        value="Primer parcial: 15/08.",
+        source_version=SOURCE_VERSION,
+    )
+    harness = _Harness(
+        chat_model=FakeToolCallingChatModel(
+            [tool_call("RouteToSpecialists", {"targets": ["a3", "a2"]})]
+        ),
+        config_store=config_store,
+    )
+    a3 = A3AdminAgent(
+        config_store=config_store,
+        chat_model=FakeToolCallingChatModel(
+            [
+                tool_call("defer_admin", {"reason": "out_of_scope"}),
+                tool_call("get_config_field", {"field": "dates"}),
+            ]
+        ),
+    )
+    tutor = FakeSpecialist("a2")
+
+    result = await harness.run(
+        message,
+        specialists={
+            ActiveSpecialist.TUTOR: tutor,
+            ActiveSpecialist.ADMIN: a3,
+            ActiveSpecialist.FEEDBACK: FakeSpecialist("a5"),
+        },
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert len(harness.dispatcher.publishes) == 2
+    bodies = [p.body for p in harness.dispatcher.publishes]
+    assert any(body.startswith("[a2 fake]") for body in bodies)
+    assert any("Primer parcial: 15/08." in body for body in bodies)
+    assert any("Config Store / dates" in body for body in bodies)
+
+
 async def test_mixed_decomposition_all_empty_handoffs_publishes_fallback() -> None:
     """A1 fan-out must not go silent when every specialist handoffs empty.
 
@@ -572,6 +653,27 @@ async def test_continuing_conversation_hands_off_mixed_intent_to_a1() -> None:
 
     assert isinstance(second, StudentTurnCompleted)
     assert len(second.sub_tasks) == 2
+    assert {task.target for task in second.sub_tasks} == {
+        ActiveSpecialist.ADMIN,
+        ActiveSpecialist.TUTOR,
+    }
+    assert len(second.publish_results) == 2
+
+
+async def test_sticky_tutor_hands_off_evaluables_plus_pedagogy_to_a1() -> None:
+    """Regression: sticky A2 must not swallow an evaluables + theory mixed turn."""
+    harness = _Harness(
+        chat_model=FakeToolCallingChatModel(
+            [tool_call("RouteToSpecialists", {"targets": ["a3", "a2"]})]
+        )
+    )
+    first = await harness.run("¿Me ayudás con este ejercicio?")
+    assert isinstance(first, StudentTurnCompleted)
+    assert first.active_specialist == ActiveSpecialist.TUTOR
+
+    second = await harness.run("que evaluables hay? y cuales son los principios de la economia?")
+
+    assert isinstance(second, StudentTurnCompleted)
     assert {task.target for task in second.sub_tasks} == {
         ActiveSpecialist.ADMIN,
         ActiveSpecialist.TUTOR,

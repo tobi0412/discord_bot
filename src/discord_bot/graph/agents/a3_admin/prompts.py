@@ -13,4 +13,11 @@ A3_SYSTEM = (
     "determinística desde Config Store."
 )
 
+A3_MIXED_ADMIN_RETRY = (
+    "El mensaje incluye una consulta administrativa además de otra parte. "
+    "Llamá get_config_field con el campo pertinente (dates, rules, modality o "
+    "active_evaluables). No uses defer_admin out_of_scope solo porque también "
+    "hay pedagogía: otro agente atiende esa parte."
+)
+
 A3_HUMAN_REFERRAL = "Consultá con tu docente o la cátedra."

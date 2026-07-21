@@ -539,6 +539,47 @@ async def test_structured_handoff_preserves_specialist_contract() -> None:
     assert reply.body == ""
 
 
+async def test_a2_strips_administrative_leakage_so_only_pedagogy_publishes() -> None:
+    kb = await _seeded_kb()
+    model = FakeToolCallingChatModel(
+        [
+            tool_call("search_kb", {"query": "economia"}),
+            _answer(
+                body=(
+                    "Según el reglamento se toman 2 parciales con asistencia. "
+                    "Economía proviene de una palabra griega que significa administrar un hogar."
+                ),
+                used=[1],
+                topic="economia",
+            ),
+            _answer(
+                body=(
+                    "Economía proviene de una palabra griega que significa administrar un hogar."
+                ),
+                used=[1],
+                topic="economia",
+                call_id="answer-2",
+            ),
+        ]
+    )
+    tutor = A2TutorAgent(
+        chat_model=model,  # type: ignore[arg-type]
+        kb_store=kb,
+        vector_store=await _seeded_vector_store(),
+        embedding_client=RecordingEmbeddingClient(),
+    )
+
+    reply = await tutor.handle(
+        subject_id=SUBJECT,
+        message="fecha del parcial y significado de la economia",
+    )
+
+    assert reply.handoff_required is False
+    assert "parcial" not in reply.body.casefold()
+    assert "asistencia" not in reply.body.casefold()
+    assert "Economía proviene" in reply.body
+
+
 async def test_guided_and_refuse_modes_shape_the_answer_prompt() -> None:
     for mode, expected in (
         (AssistanceMode.GUIDED_ONLY, "MODO GUIADO"),

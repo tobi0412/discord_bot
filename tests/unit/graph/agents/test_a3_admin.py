@@ -280,6 +280,96 @@ async def test_a3_out_of_scope_returns_empty_handoff() -> None:
     assert reply.body == ""
 
 
+async def test_a3_mixed_message_does_not_empty_handoff_on_out_of_scope_defer() -> None:
+    """Admin signals must still produce a publishable A3 fragment on mixed turns.
+
+    When the model wrongly defers out_of_scope because pedagogy is also present,
+    A3 retries once so it can choose the right Config Store field — not silence
+    and not hard-code dates.
+    """
+    config_store = FakeConfigStore()
+    config_store.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.DATES,
+        value="Primer parcial: 15/08.",
+        source_version=SOURCE_VERSION,
+    )
+    chat_model = FakeToolCallingChatModel(
+        [
+            tool_call("defer_admin", {"reason": "out_of_scope"}),
+            tool_call("get_config_field", {"field": "dates"}),
+        ]
+    )
+
+    reply = await _agent(config_store, chat_model).handle(
+        subject_id=SUBJECT,
+        message=("cual es la fecha primer parcial y significado de la economia"),
+    )
+
+    assert reply.handoff_required is False
+    assert reply.body == (
+        "Información publicada para la cursada:\n"
+        "Primer parcial: 15/08.\n\n"
+        "Fuente: Config Store / dates / versión v1"
+    )
+
+
+async def test_a3_mixed_message_retry_can_choose_modality_not_dates() -> None:
+    """Recovery from mixed-turn defer must follow the model's field choice."""
+    config_store = FakeConfigStore()
+    config_store.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.MODALITY,
+        value="La cursada es presencial.",
+        source_version=SOURCE_VERSION,
+    )
+    chat_model = FakeToolCallingChatModel(
+        [
+            tool_call("defer_admin", {"reason": "out_of_scope"}),
+            tool_call("get_config_field", {"field": "modality"}),
+        ]
+    )
+
+    reply = await _agent(config_store, chat_model).handle(
+        subject_id=SUBJECT,
+        message="cuál es la modalidad y explicame qué es una derivada",
+    )
+
+    assert reply.handoff_required is False
+    assert "presencial" in reply.body
+    assert "Config Store / modality" in reply.body
+    assert "parcial" not in reply.body.casefold()
+
+
+async def test_a3_ignores_unrequested_fields_on_date_question() -> None:
+    """Date questions must not dump unrelated missing rules noise."""
+    config_store = FakeConfigStore()
+    config_store.seed_field(
+        subject_id=SUBJECT,
+        field=ConfigStoreField.DATES,
+        value="Parcial 1: 30-set",
+        source_version=SOURCE_VERSION,
+    )
+    chat_model = FakeToolCallingChatModel(
+        [
+            tool_calls(
+                ("get_config_field", {"field": "dates"}),
+                ("get_config_field", {"field": "rules"}),
+            ),
+        ]
+    )
+
+    reply = await _agent(config_store, chat_model).handle(
+        subject_id=SUBJECT,
+        message="fecha primer parcial? cuales son los principios de la economia",
+    )
+
+    assert reply.handoff_required is False
+    assert "Parcial 1: 30-set" in reply.body
+    assert "rules" not in reply.body.casefold()
+    assert A3_HUMAN_REFERRAL not in reply.body
+
+
 async def test_a3_answers_multiple_fields_with_deterministic_provenance() -> None:
     config_store = FakeConfigStore()
     config_store.seed_field(

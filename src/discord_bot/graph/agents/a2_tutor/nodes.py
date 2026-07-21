@@ -20,6 +20,10 @@ from discord_bot.domain.assistance_mode_rules import draft_violates_assistance_m
 from discord_bot.domain.kb import KbMaterial
 from discord_bot.domain.models import AssistanceMode
 from discord_bot.domain.turn import SpecialistReply, ValidatedCode
+from discord_bot.domain.tutor_admin_boundary import (
+    body_leaks_administrative_content,
+    strip_administrative_leakage,
+)
 from discord_bot.graph.agents.a2_tutor.prompts import (
     _ANSWER_SYSTEM,
     _MODE_INSTRUCTIONS,
@@ -200,6 +204,15 @@ def critique_node(state: A2State) -> dict[str, CritiqueResult]:
                 reason="draft violates the active assistance_mode constraints",
             )
         }
+    if body_leaks_administrative_content(draft.body):
+        return {
+            "critique": CritiqueResult(
+                passed=False,
+                reason=(
+                    "draft leaks administrative dates/rules; keep only the pedagogical explanation"
+                ),
+            )
+        }
     return {"critique": CritiqueResult(passed=True)}
 
 
@@ -300,7 +313,9 @@ def _specialist_reply_from_draft(
     validated_code: ValidatedCode | None,
 ) -> SpecialistReply:
     cited = _cited_materials(materials, tuple(draft.used))
-    body = draft.body.strip()
+    body = strip_administrative_leakage(draft.body.strip())
+    if not body:
+        return SpecialistReply(body=UNAVAILABLE_BODY, handoff_required=False)
     if cited:
         body = f"{body}\n\n{_citation_line(cited)}"
     return SpecialistReply(
