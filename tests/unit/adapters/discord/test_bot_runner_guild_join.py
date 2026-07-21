@@ -16,9 +16,22 @@ async def test_on_guild_join_invokes_configured_handler() -> None:
         guild_join_handler=handler,
     )
 
-    await client.on_guild_join(FakeGuild("123"))
+    await client.on_guild_join(FakeGuild("123", owner_id="42"))
 
     assert handler.guild_ids == ["123"]
+    assert handler.owner_ids == ["42"]
+
+
+async def test_on_guild_join_without_owner_passes_none() -> None:
+    handler = RecordingGuildJoinHandler()
+    client = StudentMentionDiscordClient(
+        intents=discord.Intents.default(),
+        guild_join_handler=handler,
+    )
+
+    await client.on_guild_join(FakeGuild("123"))
+
+    assert handler.owner_ids == [None]
 
 
 async def test_on_guild_join_without_handler_is_ignored() -> None:
@@ -70,17 +83,20 @@ async def test_on_ready_without_surface_sync_handler_is_ignored() -> None:
 class RecordingGuildJoinHandler:
     def __init__(self) -> None:
         self.guild_ids: list[str] = []
+        self.owner_ids: list[str | None] = []
 
-    async def __call__(self, guild_id: str) -> None:
+    async def __call__(self, guild_id: str, owner_user_id: str | None = None) -> None:
         self.guild_ids.append(guild_id)
+        self.owner_ids.append(owner_user_id)
 
 
 class FailingGuildJoinHandler:
-    async def __call__(self, guild_id: str) -> None:
-        del guild_id
+    async def __call__(self, guild_id: str, owner_user_id: str | None = None) -> None:
+        del guild_id, owner_user_id
         raise RuntimeError("boom")
 
 
 class FakeGuild:
-    def __init__(self, guild_id: str) -> None:
+    def __init__(self, guild_id: str, owner_id: str | None = None) -> None:
         self.id = guild_id
+        self.owner_id = owner_id

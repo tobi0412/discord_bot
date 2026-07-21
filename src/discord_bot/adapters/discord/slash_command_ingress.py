@@ -43,6 +43,7 @@ from discord_bot.domain.crisis import (
     CrisisPackage,
 )
 from discord_bot.domain.discord_markup import discord_timestamp
+from discord_bot.domain.help_content import ayuda_reply
 from discord_bot.domain.models import OriginVisibility, UserId
 from discord_bot.domain.ports.crisis_escalation import CrisisEscalation
 from discord_bot.domain.ports.feedback_intake import FeedbackIntake
@@ -101,6 +102,10 @@ MISSING_CATEDRA_REPLY = (
     "archivo .txt/.md/.pdf/.docx en `archivo`."
 )
 TEACHER_ATTACHMENT_HELP = "Documento .txt, .md, .pdf o .docx (opcional)"
+AYUDA_UNREGISTERED_REPLY = (
+    "Este servidor no está registrado para ninguna materia; todavía no puedo "
+    "mostrarte la guía de uso."
+)
 
 _FEEDBACK_COMMAND_PREFIX = "/feedback "
 
@@ -266,12 +271,35 @@ class SlashCommandIngress:
             return FEEDBACK_UNAVAILABLE_REPLY
         return reply.body
 
+    async def handle_ayuda(
+        self,
+        *,
+        guild_id: str | None,
+        role_ids: tuple[str, ...],
+    ) -> str:
+        subject_id = await subject_for_guild_or_none(self._subject_registry, guild_id)
+        if subject_id is None:
+            return AYUDA_UNREGISTERED_REPLY
+        registration = await self._subject_registry.registration_for_subject(subject_id)
+        if registration is None:
+            return AYUDA_UNREGISTERED_REPLY
+        staff_role_ids = {
+            str(registration.teacher_role_id),
+            str(registration.assistant_role_id),
+        }
+        is_staff = any(role_id in staff_role_ids for role_id in role_ids)
+        return ayuda_reply(
+            is_staff=is_staff,
+            student_channel_id=str(registration.student_public_channel_id),
+        )
+
     def register_guild_commands(self, tree: app_commands.CommandTree) -> None:
         """Register guild-scoped slash commands (teacher + student)."""
         self.register_teacher_commands(tree)
         self.register_follow_up_commands(tree)
         self.register_feedback_commands(tree)
         self.register_memory_commands(tree)
+        self.register_help_command(tree)
 
     def register_dm_commands(self, tree: app_commands.CommandTree) -> None:
         """Register DM-only slash commands (ADR-0005 ordering)."""
@@ -543,6 +571,26 @@ class SlashCommandIngress:
         tree.add_command(mi_historial)
         tree.add_command(borrar_historial)
         tree.add_command(restablecer_perfil)
+
+    def register_help_command(self, tree: app_commands.CommandTree) -> None:
+        ingress = self
+
+        # No default_permissions marker: /ayuda is safe for everyone (including
+        # unverified members) and staff roles lack pin_messages by design.
+        @app_commands.command(
+            name="ayuda",
+            description="Ver cómo funciona el bot y qué comandos tenés disponibles",
+        )
+        async def ayuda(interaction: discord.Interaction) -> None:
+            await _run_ephemeral(
+                interaction,
+                lambda: ingress.handle_ayuda(
+                    guild_id=_guild_id(interaction),
+                    role_ids=_interaction_role_ids(interaction),
+                ),
+            )
+
+        tree.add_command(ayuda)
 
     def register_subject_switch_command(self, tree: app_commands.CommandTree) -> None:
         gateway = self._subject_switch_gateway

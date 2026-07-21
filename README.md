@@ -61,7 +61,7 @@ Your course server
 
 **Bot permissions:** the bot role must be able to **view channels**, **send messages**, **read message history**, **pin messages** (student slash-command visibility), **manage messages** (staff slash-command visibility), and (for auto-provision) **manage channels** and **manage roles**. Place the bot role **above** `Estudiante` / `Docente` / `Ayudante` in Server Settings → Roles — Discord does **not** allow a bot to raise its own role; an admin must do that once. If the bot role is lower, provisioning fails with a setup note explaining the hierarchy.
 
-**Automatic provisioning (recommended):** start the bot, then invite it to your server. It creates any missing channels/roles (including `bienvenida` / `verificaciones`), locks `bot-estudiantes` to `Estudiante` (+ staff/bot), locks teacher channels to `Docente` / `Ayudante`, deletes Discord’s default `general` when present, and writes a `subject_registry` row. On every bot restart it re-syncs those overwrites for guilds already in the cache (no re-invite needed). `subject_id` is a slug of the server name (e.g. `Sistemas Multiagente` → `sistemas-multiagente`; a guild-id suffix is added on collision).
+**Automatic provisioning (recommended):** start the bot, then invite it to your server. It creates any missing channels/roles (including `bienvenida` / `verificaciones`), locks `bot-estudiantes` to `Estudiante` (+ staff/bot), locks teacher channels to `Docente` / `Ayudante`, deletes Discord’s default `general` when present, and writes a `subject_registry` row. On every bot restart it re-syncs those overwrites for guilds already in the cache (no re-invite needed). `subject_id` is a slug of the server name (e.g. `Sistemas Multiagente` → `sistemas-multiagente`; a guild-id suffix is added on collision). After provisioning, the bot DMs the **server owner** a welcome message with next steps, and `/ayuda` shows the usage guide inside the server (staff see the teacher commands too).
 
 Check registration:
 
@@ -147,7 +147,7 @@ Starting the bot is **not** enough. It also needs database rows before it can pu
 
 The bot routes every message to a `subject_id`. Register your Discord server in `subject_registry`.
 
-**Automatic (recommended):** follow [Discord server layout](#discord-server-layout) above — invite the bot while it is running and it provisions channels, roles, and the registry row for you.
+**Automatic (recommended):** follow [Discord server layout](#discord-server-layout) above — invite the bot while it is running and it provisions channels, roles, and the registry row for you. The server owner gets a welcome DM with next steps; members can run `/ayuda` in the server for the usage guide.
 
 #### Manual subject seed (`subject.json`)
 

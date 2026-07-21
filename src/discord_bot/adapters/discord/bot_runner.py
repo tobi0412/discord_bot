@@ -22,7 +22,7 @@ LOGGER = logging.getLogger(__name__)
 
 GuildIdsProvider = Callable[[], Awaitable[tuple[str, ...]]]
 SchedulerTick = Callable[[], Awaitable[None]]
-GuildJoinHandler = Callable[[str], Awaitable[None]]
+GuildJoinHandler = Callable[[str, str | None], Awaitable[None]]
 GuildSurfaceSyncHandler = Callable[[str], Awaitable[None]]
 StudentClientWire = Callable[["StudentMentionDiscordClient"], "StudentClientDeps"]
 
@@ -204,8 +204,9 @@ class StudentMentionDiscordClient(discord.Client):
         """Provision subject infrastructure when the bot joins a guild."""
         if self.guild_join_handler is None:
             return
+        owner_user_id = str(guild.owner_id) if guild.owner_id is not None else None
         try:
-            await self.guild_join_handler(str(guild.id))
+            await self.guild_join_handler(str(guild.id), owner_user_id)
         except Exception:
             LOGGER.exception("guild join provisioning failed for guild %s", guild.id)
 

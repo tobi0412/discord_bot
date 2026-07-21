@@ -8,7 +8,9 @@ from discord_bot.domain.models import (
     DiscordRoleId,
     GuildId,
     SubjectId,
+    UserId,
 )
+from discord_bot.domain.ports.outbound_dispatcher import PublishTarget
 from discord_bot.domain.subject import (
     GuildProvisioningBlocked,
     GuildProvisioningResult,
@@ -166,6 +168,115 @@ async def test_on_guild_joined_skips_dispatch_without_setup_channel() -> None:
     )
 
     await service.on_guild_joined("123")
+
+    assert dispatcher.publishes == []
+
+
+async def test_on_guild_joined_dms_owner_after_fresh_provisioning() -> None:
+    dispatcher = FakeOutboundDispatcher()
+    registry = InMemorySubjectRegistry()
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(
+            _infrastructure(guild_name="Sistemas Multiagente")
+        ),
+        outbound_dispatcher=dispatcher,
+    )
+
+    await service.on_guild_joined("guild-1", "owner-9")
+
+    assert len(dispatcher.publishes) == 1
+    publish = dispatcher.publishes[0]
+    assert publish.publish_target == PublishTarget.dm()
+    assert publish.user_id == UserId("owner-9")
+    assert "Sistemas Multiagente" in publish.body
+    assert "/ayuda" in publish.body
+
+
+async def test_on_guild_joined_dms_owner_when_registration_already_exists() -> None:
+    registration = make_subject_registration(
+        subject_id=SubjectId("math"),
+        guild_id=GuildId("guild-1"),
+    )
+    registry = InMemorySubjectRegistry(registrations={registration.subject_id: registration})
+    dispatcher = FakeOutboundDispatcher()
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(_infrastructure()),
+        outbound_dispatcher=dispatcher,
+    )
+
+    await service.on_guild_joined("guild-1", "owner-9")
+
+    assert len(dispatcher.publishes) == 1
+    assert dispatcher.publishes[0].publish_target == PublishTarget.dm()
+    assert str(registration.display_name) in dispatcher.publishes[0].body
+
+
+async def test_on_guild_joined_without_owner_skips_welcome_dm() -> None:
+    dispatcher = FakeOutboundDispatcher()
+    registry = InMemorySubjectRegistry()
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(_infrastructure()),
+        outbound_dispatcher=dispatcher,
+    )
+
+    await service.on_guild_joined("guild-1")
+
+    assert dispatcher.publishes == []
+
+
+async def test_blocked_provisioning_sends_setup_note_not_welcome_dm() -> None:
+    dispatcher = FakeOutboundDispatcher()
+    service = SubjectProvisioningService(
+        subject_registry=InMemorySubjectRegistry(),
+        subject_registration_writer=InMemorySubjectRegistry(),
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(
+            GuildProvisioningBlocked(
+                guild_id=GuildId("123"),
+                reason="missing_permissions",
+                setup_channel_id="10",
+            )
+        ),
+        outbound_dispatcher=dispatcher,
+    )
+
+    await service.on_guild_joined("123", "owner-9")
+
+    assert len(dispatcher.publishes) == 1
+    assert dispatcher.publishes[0].publish_target.channel_id == "10"
+
+
+async def test_welcome_dm_failure_does_not_raise() -> None:
+    dispatcher = FakeOutboundDispatcher(fail_reason="dm_blocked_or_forbidden")
+    registry = InMemorySubjectRegistry()
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(_infrastructure()),
+        outbound_dispatcher=dispatcher,
+    )
+
+    await service.on_guild_joined("guild-1", "owner-9")
+
+    assert len(dispatcher.publishes) == 1
+
+
+async def test_sync_guild_surfaces_never_dispatches() -> None:
+    dispatcher = FakeOutboundDispatcher()
+    registry = InMemorySubjectRegistry()
+    service = SubjectProvisioningService(
+        subject_registry=registry,
+        subject_registration_writer=registry,
+        guild_provisioning_gateway=FakeGuildProvisioningGateway(_infrastructure()),
+        outbound_dispatcher=dispatcher,
+    )
+
+    await service.sync_guild_surfaces("guild-1")
 
     assert dispatcher.publishes == []
 

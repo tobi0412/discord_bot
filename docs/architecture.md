@@ -74,12 +74,12 @@ LTM lasts for the course plus a configurable retention window unless deleted. It
 
 Student controls:
 
+- `/ayuda` (usage guide; staff additionally see the teacher commands)
 - `/mi-historial`
 - `/borrar-historial` (ephemeral confirm before wipe)
 - `/restablecer-perfil` (ephemeral confirm before reset)
-- `/seguimiento activar`
+- `/seguimiento-activar`
 - `/seguimiento-desactivar`
-- `/activar-dm`
 - `/cambiar-materia` (DM-only): overwrites the student's DM subject binding for later DM turns after re-validating eligibility. It does not run a student turn, does not write LTM, and does not affect in-guild routing. The command takes a `materia` string with Discord autocomplete (up to 25 prefix-filtered choices); eligibility is re-validated on bind so typed free text that is not an eligible `subject_id` is rejected.
 
 ## Privacy Model

@@ -8,6 +8,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import time
 
+from discord_bot.domain.help_content import welcome_dm_body
 from discord_bot.domain.models import (
     AssistanceMode,
     GuildId,
@@ -17,6 +18,7 @@ from discord_bot.domain.models import (
 )
 from discord_bot.domain.ports.guild_provisioning import GuildProvisioningGateway
 from discord_bot.domain.ports.outbound_dispatcher import (
+    OutboundDispatchDelivered,
     OutboundDispatcher,
     OutboundDispatchRequest,
     PublishTarget,
@@ -73,22 +75,57 @@ class SubjectProvisioningService:
         await self.subject_registration_writer.upsert_registration(registration)
         return SubjectProvisioningCreated(registration=registration)
 
-    async def on_guild_joined(self, guild_id: str) -> None:
-        """Provision on guild join; publish a setup note when provisioning is blocked."""
+    async def on_guild_joined(self, guild_id: str, owner_user_id: str | None = None) -> None:
+        """Provision on join; DM the owner on success, post a setup note when blocked."""
         result = await self.provision_guild(guild_id=GuildId(guild_id))
-        if not isinstance(result, GuildProvisioningBlocked):
+        if isinstance(result, GuildProvisioningBlocked):
+            if result.setup_channel_id is None:
+                return
+            await self.outbound_dispatcher.dispatch(
+                OutboundDispatchRequest(
+                    body=result.body,
+                    assistance_mode=AssistanceMode.NORMAL,
+                    publish_target=PublishTarget.channel(str(result.setup_channel_id)),
+                    subject_id=None,
+                    user_id=UserId("guild-setup"),
+                )
+            )
             return
-        if result.setup_channel_id is None:
+        await self._dispatch_owner_welcome(
+            registration=result.registration,
+            owner_user_id=owner_user_id,
+        )
+
+    async def _dispatch_owner_welcome(
+        self,
+        *,
+        registration: SubjectRegistration,
+        owner_user_id: str | None,
+    ) -> None:
+        if owner_user_id is None:
+            LOGGER.warning(
+                "guild %s joined without an owner id; skipping welcome DM",
+                registration.guild_id,
+            )
             return
-        await self.outbound_dispatcher.dispatch(
+        result = await self.outbound_dispatcher.dispatch(
             OutboundDispatchRequest(
-                body=result.body,
+                body=welcome_dm_body(
+                    guild_name=str(registration.display_name),
+                    student_channel_id=str(registration.student_public_channel_id),
+                    teacher_material_channel_id=str(registration.teacher_material_channel_id),
+                ),
                 assistance_mode=AssistanceMode.NORMAL,
-                publish_target=PublishTarget.channel(str(result.setup_channel_id)),
-                subject_id=None,
-                user_id=UserId("guild-setup"),
+                publish_target=PublishTarget.dm(),
+                subject_id=registration.subject_id,
+                user_id=UserId(owner_user_id),
             )
         )
+        if not isinstance(result, OutboundDispatchDelivered):
+            LOGGER.warning(
+                "welcome DM to guild owner failed for subject %s",
+                registration.subject_id,
+            )
 
     async def sync_guild_surfaces(self, guild_id: str) -> None:
         """Re-sync Discord roles/channel overwrites without posting setup notes.
