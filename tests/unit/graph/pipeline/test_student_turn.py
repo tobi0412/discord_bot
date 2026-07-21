@@ -521,6 +521,31 @@ async def test_mixed_message_produces_multiple_sub_tasks() -> None:
     assert result.active_specialist == ActiveSpecialist.TUTOR
 
 
+async def test_mixed_decomposition_all_empty_handoffs_publishes_fallback() -> None:
+    """A1 fan-out must not go silent when every specialist handoffs empty.
+
+    Mirrors the LangSmith failure where A2 and A3 both returned handoff_required
+    with empty bodies on the shared full mixed message, and publish skipped all.
+    """
+    harness = _Harness()
+    specialists = {
+        ActiveSpecialist.TUTOR: HandoffFakeSpecialist(),
+        ActiveSpecialist.ADMIN: HandoffFakeSpecialist(),
+        ActiveSpecialist.FEEDBACK: FakeSpecialist("a5"),
+    }
+
+    result = await harness.run(
+        "cuando es el parcial y me ayudas con los fundamentos de un LLM",
+        specialists=specialists,
+    )
+
+    assert isinstance(result, StudentTurnCompleted)
+    assert len(result.sub_tasks) == 2
+    assert len(harness.dispatcher.publishes) == 1
+    assert "No puedo atender esa parte" in harness.dispatcher.publishes[0].body
+    assert result.publish_results == (PublishFragmentDelivered(),)
+
+
 async def test_continuing_conversation_skips_a1_on_second_turn() -> None:
     harness = _Harness()
 

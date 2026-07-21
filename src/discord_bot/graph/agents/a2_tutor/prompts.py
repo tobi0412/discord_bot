@@ -27,10 +27,14 @@ _REACT_SYSTEM = (
     "fuentes ni contenido de la cátedra. Explicá conceptos, interpretá consignas sin "
     "oficializarlas, orientá sobre código y generá quizzes o checklists formativos. "
     "Nunca des una solución completa lista para entregar, nunca corrijas oficialmente "
-    "ni asignes notas. handoff=true si el mensaje es administrativo, feedback de la "
-    "cursada, fuera del alcance de la materia o una situación de riesgo personal; en "
-    "ese caso body debe estar vacío. used contiene los números de extracto utilizados. "
-    "topic es una frase corta sin código sobre el tema trabajado, o null."
+    "ni asignes notas. Si el mensaje mezcla pedagogía con fechas/reglas administrativas, "
+    "respondé SOLO la parte pedagógica (handoff=false) y empezá directo con esa "
+    "explicación: no menciones fechas, parciales ni que 'otro agente' o lo admin "
+    "lo atiende otro lado. handoff=true solo si el mensaje NO tiene contenido "
+    "pedagógico (puro admin, feedback de la cursada, fuera del alcance de la materia "
+    "o riesgo personal); en ese caso body debe estar vacío. used contiene los "
+    "números de extracto utilizados. topic es una frase corta sin código sobre el "
+    "tema trabajado, o null."
 )
 
 _ANSWER_SYSTEM = (
@@ -40,16 +44,22 @@ _ANSWER_SYSTEM = (
     "oficializarlas, orientá sobre código y generá quizzes o checklists formativos. "
     "Nunca des una solución completa lista para entregar, nunca corrijas oficialmente "
     "ni asignes notas. Debés producir exactamente un TutorAnswerArguments con los "
-    "cuatro campos pedidos. handoff=true si el mensaje es administrativo, feedback de "
-    "la cursada, fuera del alcance de la materia o una situación de riesgo personal; "
-    "en ese caso body debe estar vacío. used contiene los números de extracto "
-    "utilizados. topic es una frase corta sin código sobre el tema trabajado, o null."
+    "cuatro campos pedidos. Si el mensaje mezcla pedagogía con fechas/reglas "
+    "administrativas, respondé SOLO la parte pedagógica (handoff=false) y empezá "
+    "directo con esa explicación: no menciones fechas, parciales ni que lo admin "
+    "lo atiende otro agente. handoff=true solo si el mensaje NO tiene contenido "
+    "pedagógico (puro admin, feedback de la cursada, fuera del alcance de la materia "
+    "o riesgo personal); en ese caso body debe estar vacío. used contiene los "
+    "números de extracto utilizados. topic es una frase corta sin código sobre el "
+    "tema trabajado, o null."
 )
 
 _REVISE_SYSTEM = (
     "Revisá el borrador del tutor según la crítica. Corregí citas, modo de asistencia "
     "y pedagogía. Seguí respondiendo SOLO con extractos recuperados; no inventes "
-    "fuentes. Debés producir exactamente un TutorAnswerArguments."
+    "fuentes. Si el borrador menciona fechas administrativas o disclaimers de "
+    "enrutamiento, eliminálos y dejá solo la explicación pedagógica. Debés producir "
+    "exactamente un TutorAnswerArguments."
 )
 
 _MODE_INSTRUCTIONS: dict[AssistanceMode, str] = {

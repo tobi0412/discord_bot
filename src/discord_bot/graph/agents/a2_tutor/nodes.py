@@ -259,6 +259,16 @@ def finalize_node(state: A2State, runtime: Runtime[A2Context]) -> dict[str, Spec
     if draft is not None and draft.handoff:
         return {"reply": SpecialistReply(body="", handoff_required=True)}
 
+    if draft is not None and draft.body.strip():
+        return {
+            "reply": _specialist_reply_from_draft(
+                draft=draft,
+                materials=materials,
+                assistance_mode=state.get("assistance_mode", AssistanceMode.NORMAL),
+                validated_code=runtime.context.validated_code,
+            )
+        }
+
     if not materials:
         if state.get("search_count", 0) > 0:
             return {
@@ -274,27 +284,34 @@ def finalize_node(state: A2State, runtime: Runtime[A2Context]) -> dict[str, Spec
             )
         }
 
-    if draft is None or not draft.body.strip():
-        return {
-            "reply": SpecialistReply(
-                body=UNAVAILABLE_BODY,
-                handoff_required=False,
-            )
-        }
-
-    assistance_mode = state.get("assistance_mode", AssistanceMode.NORMAL)
-    cited = _cited_materials(materials, tuple(draft.used))
     return {
         "reply": SpecialistReply(
-            body=f"{draft.body.strip()}\n\n{_citation_line(cited)}",
+            body=UNAVAILABLE_BODY,
             handoff_required=False,
-            requested_assistance_mode=assistance_mode,
-            proposed_memory_topic=_validated_topic(
-                draft.topic,
-                validated_code=runtime.context.validated_code,
-            ),
         )
     }
+
+
+def _specialist_reply_from_draft(
+    *,
+    draft: TutorAnswerArguments,
+    materials: tuple[KbMaterial, ...],
+    assistance_mode: AssistanceMode,
+    validated_code: ValidatedCode | None,
+) -> SpecialistReply:
+    cited = _cited_materials(materials, tuple(draft.used))
+    body = draft.body.strip()
+    if cited:
+        body = f"{body}\n\n{_citation_line(cited)}"
+    return SpecialistReply(
+        body=body,
+        handoff_required=False,
+        requested_assistance_mode=assistance_mode,
+        proposed_memory_topic=_validated_topic(
+            draft.topic,
+            validated_code=validated_code,
+        ),
+    )
 
 
 def _bounded_react_calls(

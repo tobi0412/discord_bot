@@ -483,7 +483,12 @@ def _make_worker(target: ActiveSpecialist) -> Any:
 
 
 async def worker_join(state: TurnState, runtime: Runtime[Context]) -> dict[str, Any]:
-    """Assemble fragments from executions; handle the post-reroute all-handoff fallback.
+    """Assemble fragments from executions; handle empty all-handoff fallback.
+
+    Parallel decomposition and the post-reroute pass must not go silent when every
+    specialist returns an empty handoff (A1 already split the turn; there is no
+    further reroute). Direct sticky handoffs still pass through so ``reroute_route``
+    can re-enter A1 once.
 
     No ``terminal_kind`` check here: on a worker hard fail-closed the assembled fragments
     are simply never consumed, because ``reroute_route`` diverts to ``fail_closed`` before
@@ -493,16 +498,26 @@ async def worker_join(state: TurnState, runtime: Runtime[Context]) -> dict[str, 
     if routing is not None and routing.preset_fragments() is not None:
         return {}  # boundary fragment already set by a1_router
     executions = state.get("executions", ())
-    if (
-        state.get("rerouted", False)
-        and executions
-        and all(item.reply.handoff_required for item in executions)
+    if _all_empty_handoffs(executions) and _should_fallback_empty_handoffs(
+        routing=routing, rerouted=state.get("rerouted", False)
     ):
         return {
             "fragments": (specialist_unavailable_reply(),),
             "executions": Overwrite(value=()),
         }
     return {"fragments": tuple(item.reply for item in executions)}
+
+
+def _all_empty_handoffs(executions: Sequence[SpecialistExecution]) -> bool:
+    return bool(executions) and all(
+        item.reply.handoff_required and not item.reply.body.strip() for item in executions
+    )
+
+
+def _should_fallback_empty_handoffs(*, routing: AgentRoutingResult | None, rerouted: bool) -> bool:
+    if rerouted:
+        return True
+    return isinstance(routing, AgentRoutingDecomposition)
 
 
 def reroute_route(state: TurnState) -> str:

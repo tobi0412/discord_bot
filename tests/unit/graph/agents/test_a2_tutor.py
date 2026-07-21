@@ -418,6 +418,35 @@ async def test_invalid_citation_triggers_one_revise_then_finalize() -> None:
     assert len(model.responses) == 1  # unused third answer remains
 
 
+async def test_refuse_solution_direct_answer_without_kb_search_publishes_draft() -> None:
+    kb = await _seeded_kb()
+    model = FakeToolCallingChatModel(
+        [
+            _answer(
+                body="No puedo darte la solución completa. Una pista: revisá el caso base.",
+                used=[],
+                topic="rechazo de solución completa",
+            ),
+        ]
+    )
+    tutor = A2TutorAgent(
+        chat_model=model,  # type: ignore[arg-type]
+        kb_store=kb,
+        vector_store=await _seeded_vector_store(),
+        embedding_client=RecordingEmbeddingClient(),
+    )
+
+    reply = await tutor.handle(
+        subject_id=SUBJECT,
+        message="Dame la solución completa lista para entregar",
+        assistance_mode=AssistanceMode.REFUSE_SOLUTION,
+    )
+
+    assert reply.body.startswith("No puedo darte la solución completa.")
+    assert "Fuente:" not in reply.body
+    assert reply.requested_assistance_mode is AssistanceMode.REFUSE_SOLUTION
+
+
 async def test_assistance_mode_violation_triggers_one_revise() -> None:
     kb = await _seeded_kb()
     model = FakeToolCallingChatModel(
