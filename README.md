@@ -1,6 +1,6 @@
 # Discord Bot — Multi-Agent Course Assistant
 
-A Discord bot that helps university students and teachers with course questions, admin info, and feedback — using six specialized agents behind a single bot identity.
+A Discord bot that helps university students and teachers with course questions, admin info, and feedback — using six specialized agents behind a single bot identity. Students can ask questions in a channel or by direct message. Teachers can supply course materials for the bot to draw on when answering. See the [system diagram](#end-to-end-flows) for the path from a Discord event to a reply.
 
 **Product behavior and invariants:** [`docs/README.md`](docs/README.md)  
 **Code vocabulary and tests:** [`CONTEXT.md`](CONTEXT.md)  
