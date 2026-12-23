@@ -8,6 +8,33 @@ A Discord bot that helps university students and teachers with course questions,
 
 ---
 
+## What happens if a reply fails?
+
+I worked on the student feedback command and outgoing message delivery. The dispatcher can retry a temporary send failure without repeating the agent's reasoning. It records a final outcome so observers can distinguish a recovered send from a failed one.
+
+```mermaid
+flowchart TD
+    A[Send reply] --> B{Result}
+    B -->|Delivered| C[Record success]
+    B -->|Temporary error| D{Attempts left?}
+    D -->|Yes| E[Wait before retry]
+    E --> A
+    D -->|No| F[Record failure]
+    B -->|Permission denied| F
+```
+
+The Discord client handles rate limits. The dispatcher deliberately avoids a second retry loop for HTTP 429 responses.
+
+### Reproduce a failed send locally
+
+Run the [delivery tests](tests/unit/adapters/discord/test_retrying_outbound_dispatcher.py) with uv and Python 3.12. Fake channels and a simulated wait let you check recovery without sending any Discord messages.
+
+```sh
+uv run --frozen --python 3.12 pytest -v tests/unit/adapters/discord/test_retrying_outbound_dispatcher.py
+```
+
+In the first scenario the channel fails once, then accepts the reply. Compare that with a permanent permission failure, where a second attempt would serve no purpose.
+
 ## Before you start
 
 Check off everything below before running the bot.
